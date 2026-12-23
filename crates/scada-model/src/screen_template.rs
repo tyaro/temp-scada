@@ -6,7 +6,7 @@
 //! 結果・同じ文言にする（共通の契約: `examples/screen-template-cases.json`）。
 
 use serde_json::{Map, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) struct Expansion {
     /// ひな形の画面を行ごとの画面に置き換えた Project。Runtime が使う。
@@ -63,18 +63,8 @@ pub(crate) fn expand(saved: &Value) -> Result<Option<Expansion>, String> {
                 ));
             }
         }
-        // T2（機器の置き換え）までの書込みの境界: 置けると、行のページの書込み・小窓・
-        // 札が、ひな形に置いた代表の機器を指す。host の id の照合では防げない。
-        if screen["objects"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(refers_to_equipment)
-        {
-            return Err(format!(
-                "ひな形「{title}」: 機器に結び付いた部品は、ひな形にまだ置けません"
-            ));
-        }
+        let mut equipment = EquipmentRows::new(saved, screen)
+            .map_err(|problem| format!("ひな形「{title}」: {problem}"))?;
         let mut plain = screen.clone();
         plain.as_object_mut().unwrap().remove("template");
         // 行が無くても、ひな形の中の書き方は確かめる。
@@ -97,9 +87,13 @@ pub(crate) fn expand(saved: &Value) -> Result<Option<Expansion>, String> {
                     "ひな形「{title}」の {number} 行目: 引数の値が宣言と合いません"
                 ));
             }
+            let targets = equipment
+                .row(row, number)
+                .map_err(|problem| format!("ひな形「{title}」の {number} 行目: {problem}"))?;
             let mut page = plain.clone();
             let row_id = row["id"].as_str().unwrap();
             renew_ids(&mut page, row_id);
+            replace_equipment(&mut page["objects"], &targets);
             substitute_screen(
                 &mut page,
                 &Fill {
@@ -147,14 +141,145 @@ pub(crate) fn expand(saved: &Value) -> Result<Option<Expansion>, String> {
 /// 展開後の画面の上限（schema の `screens` の `maxItems`）。
 const MAX_SCREENS: usize = 100;
 
-/// 機器を指す項目（Symbol 配置の `equipmentId`、表のセルの `equipmentSlot`）を持つか。
-fn refers_to_equipment(value: &Value) -> bool {
+/// 機器を指す項目（Symbol 配置の `equipmentId`、表のセルの `equipmentSlot`）の機器を、
+/// 重複なしで集める。
+fn used_equipment<'a>(value: &'a Value, used: &mut Vec<&'a str>) {
     match value {
-        Value::Object(map) => map
-            .iter()
-            .any(|(key, item)| key == "equipmentId" || refers_to_equipment(item)),
-        Value::Array(items) => items.iter().any(refers_to_equipment),
-        _ => false,
+        Value::Object(map) => {
+            for (key, item) in map {
+                match item.as_str() {
+                    Some(id) if key == "equipmentId" => {
+                        if !used.contains(&id) {
+                            used.push(id);
+                        }
+                    }
+                    _ => used_equipment(item, used),
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| used_equipment(item, used)),
+        _ => {}
+    }
+}
+
+/// `used_equipment` が集める項目を、この行の機器に替える。
+fn replace_equipment(value: &mut Value, targets: &HashMap<&str, &str>) {
+    match value {
+        Value::Object(map) => {
+            for (key, item) in map {
+                match item.as_str().and_then(|id| targets.get(id)) {
+                    Some(target) if key == "equipmentId" => *item = Value::String((*target).into()),
+                    _ => replace_equipment(item, targets),
+                }
+            }
+        }
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| replace_equipment(item, targets)),
+        _ => {}
+    }
+}
+
+/// ひな形に置いた機器の、行ごとの置き換え先の検査（書込みの境界）。画面で使う機器は、
+/// すべての行が別々の機器へ対応させる「ページごとの機器」か、`sharedEquipment` に明示
+/// した「全ページで共通の機器」のどちらかにする。どちらでもないまま展開すると、行の
+/// ページの書込み・小窓・札が代表の機器を指し、host の id の照合では防げない。
+struct EquipmentRows<'a> {
+    /// 機器の id →（種別の id、機器番号）。
+    ledger: HashMap<&'a str, (&'a str, &'a str)>,
+    shared: HashSet<&'a str>,
+    /// 画面で使う機器のうち、共通でないもの。
+    paged: Vec<&'a str>,
+    /// これまでの行が使った機器 → その行の番号。
+    taken: HashMap<&'a str, usize>,
+}
+impl<'a> EquipmentRows<'a> {
+    fn new(saved: &'a Value, screen: &'a Value) -> Result<Self, String> {
+        let ledger: HashMap<_, _> = saved["equipment"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| {
+                (
+                    item["id"].as_str().unwrap(),
+                    (
+                        item["typeId"].as_str().unwrap(),
+                        item["code"].as_str().unwrap(),
+                    ),
+                )
+            })
+            .collect();
+        let shared: HashSet<_> = screen["template"]["sharedEquipment"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|id| id.as_str().unwrap())
+            .collect();
+        if shared.iter().any(|id| !ledger.contains_key(id)) {
+            return Err("共通の機器が台帳に見つかりません".into());
+        }
+        let mut paged = Vec::new();
+        used_equipment(&screen["objects"], &mut paged);
+        paged.retain(|id| !shared.contains(id));
+        if paged.iter().any(|id| !ledger.contains_key(id)) {
+            return Err("関連付けた機器が見つかりません".into());
+        }
+        Ok(Self {
+            ledger,
+            shared,
+            paged,
+            taken: HashMap::new(),
+        })
+    }
+
+    /// 行の対応を確かめ、画面で使う機器の置き換え先を返す。画面で使っていない機器の
+    /// 対応は、台帳にあることだけを確かめて、展開には使わない。
+    fn row(&mut self, row: &'a Value, number: usize) -> Result<HashMap<&'a str, &'a str>, String> {
+        let given = row.get("equipment").and_then(Value::as_object);
+        let mut entries: Vec<(&str, &str)> = given
+            .into_iter()
+            .flatten()
+            .map(|(from, to)| (from.as_str(), to.as_str().unwrap()))
+            .collect();
+        entries.sort_unstable();
+        for (from, to) in entries {
+            let (Some((_, code)), true) = (self.ledger.get(from), self.ledger.contains_key(to))
+            else {
+                return Err("対応の機器が台帳に見つかりません".into());
+            };
+            if self.shared.contains(from) {
+                return Err(format!(
+                    "共通の機器「{code}」には、行ごとの機器を指定できません"
+                ));
+            }
+        }
+        let mut targets = HashMap::new();
+        for from in &self.paged {
+            let (kind, code) = self.ledger[from];
+            let Some(to) = given.and_then(|map| map.get(*from)).and_then(Value::as_str) else {
+                return Err(format!("機器「{code}」に対応する機器がありません"));
+            };
+            let (to_kind, to_code) = self.ledger[to];
+            if to_kind != kind {
+                return Err(format!(
+                    "機器「{code}」に、種別の違う機器「{to_code}」が対応しています"
+                ));
+            }
+            if self.shared.contains(to) {
+                return Err(format!(
+                    "機器「{to_code}」は共通の機器なので、行ごとの機器にできません"
+                ));
+            }
+            if let Some(other) = self.taken.insert(to, number) {
+                return Err(if other == number {
+                    format!("機器「{to_code}」が 1 つの行で重複しています")
+                } else {
+                    format!("機器「{to_code}」は {other} 行目でも使っています")
+                });
+            }
+            targets.insert(*from, to);
+        }
+        Ok(targets)
     }
 }
 
@@ -402,7 +527,7 @@ pub(crate) fn locate(origins: &[Option<(String, usize)>], path: &str, message: &
 
 #[cfg(test)]
 mod tests {
-    use super::derive_id;
+    use super::{derive_id, used_equipment};
     use crate::Project;
     use serde_json::Value;
 
@@ -459,6 +584,19 @@ mod tests {
                         case["name"]
                     );
                     assert_eq!(project.saved_value(), &input, "{}", case["name"]);
+                    if let Some(expected) = case.get("equipment") {
+                        let pages: Vec<Vec<&str>> = project.as_value()["screens"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|screen| {
+                                let mut used = Vec::new();
+                                used_equipment(&screen["objects"], &mut used);
+                                used
+                            })
+                            .collect();
+                        assert_eq!(&serde_json::json!(pages), expected, "{}", case["name"]);
+                    }
                     // 展開後の Project は、ひな形の無い普通の Project として読める
                     // （Runtime と host は展開後を読み直す）。
                     let plain = Project::from_json(&project.as_value().to_string())

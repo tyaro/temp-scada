@@ -12,10 +12,14 @@ export interface ScreenTemplateInstance {
   id: string;
   values: Record<string, string>;
   valueTranslations?: Partial<Record<ProjectLocale, Record<string, string>>>;
+  /** ひな形に置いた機器の id → この行の機器の id。 */
+  equipment?: Record<string, string>;
 }
 export interface ScreenTemplate {
   parameters: { name: string }[];
   instances: ScreenTemplateInstance[];
+  /** 全ページで同じ機器を指す、と明示した機器の id。 */
+  sharedEquipment?: string[];
 }
 
 /** 展開後の画面の出どころ（ひな形の名前と、何行目か）。 */
@@ -279,20 +283,112 @@ export function templateRowScreen(
 ): Screen {
   const shown = structuredClone(screen);
   delete shown.template;
+  // 共通の機器と、対応の無い機器はそのまま（対応の漏れは Project の検査が拒否する）。
+  const shared = new Set(screen.template?.sharedEquipment);
+  const targets = new Map(Object.entries(row.equipment ?? {}));
+  visitEquipment(shown.objects, (id) =>
+    shared.has(id) ? undefined : targets.get(id),
+  );
   substituteScreen(shown, screen.name, templateRowLookup(row));
   return shown;
+}
+
+/** エラーに場所を添える。 */
+function within<T>(place: string, run: () => T): T {
+  try {
+    return run();
+  } catch (error) {
+    throw new Error(`${place}: ${(error as Error).message}`);
+  }
 }
 
 /** 展開後の画面の上限（schema の `screens` の `maxItems`）。 */
 const MAX_SCREENS = 100;
 
-/** 機器を指す項目（Symbol 配置の `equipmentId`、表のセルの `equipmentSlot`）を持つか。 */
-function refersToEquipment(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(refersToEquipment);
-  if (!value || typeof value !== "object") return false;
-  return Object.entries(value).some(
-    ([key, item]) => key === "equipmentId" || refersToEquipment(item),
+/**
+ * 機器を指す項目（Symbol 配置の `equipmentId`、表のセルの `equipmentSlot`）を順に見て、
+ * `replace` が返す id に替える（`undefined` ならそのまま）。
+ */
+function visitEquipment(
+  value: unknown,
+  replace: (id: string) => string | undefined,
+): void {
+  if (!value || typeof value !== "object") return;
+  const owner = value as Record<string, unknown>;
+  for (const [key, item] of Object.entries(owner))
+    if (key === "equipmentId" && typeof item === "string") {
+      const next = replace(item);
+      if (next !== undefined) owner[key] = next;
+    } else visitEquipment(item, replace);
+}
+
+/** 画面に置いた部品が指す機器の id（重複なし）。 */
+export function screenEquipmentIds(screen: Pick<Screen, "objects">): string[] {
+  const used = new Set<string>();
+  visitEquipment(screen.objects, (id) => {
+    used.add(id);
+    return undefined;
+  });
+  return [...used];
+}
+
+/**
+ * ひな形に置いた機器の、行ごとの置き換え先の検査（書込みの境界）。画面で使う機器は、
+ * すべての行が別々の機器へ対応させる「ページごとの機器」か、`sharedEquipment` に明示
+ * した「全ページで共通の機器」のどちらかにする。返すのは、行の対応を確かめて置き換え
+ * 先を返す関数（行の順に呼ぶ）。画面で使っていない機器の対応は、台帳にあることだけを
+ * 確かめて、展開には使わない。
+ */
+function equipmentRows(saved: Project, screen: Screen) {
+  const ledger = new Map(
+    (saved.equipment ?? []).map((item) => [item.id, item]),
   );
+  const shared = new Set(screen.template?.sharedEquipment);
+  if ([...shared].some((id) => !ledger.has(id)))
+    throw new Error("共通の機器が台帳に見つかりません");
+  const paged = screenEquipmentIds(screen).filter((id) => !shared.has(id));
+  if (paged.some((id) => !ledger.has(id)))
+    throw new Error("関連付けた機器が見つかりません");
+  /** これまでの行が使った機器 → その行の番号。 */
+  const taken = new Map<string, number>();
+  return (row: ScreenTemplateInstance, number: number) => {
+    const given = new Map(Object.entries(row.equipment ?? {}));
+    for (const from of [...given.keys()].sort()) {
+      const source = ledger.get(from);
+      if (!source || !ledger.has(given.get(from)!))
+        throw new Error("対応の機器が台帳に見つかりません");
+      if (shared.has(from))
+        throw new Error(
+          `共通の機器「${source.code}」には、行ごとの機器を指定できません`,
+        );
+    }
+    const targets = new Map<string, string>();
+    for (const from of paged) {
+      const source = ledger.get(from)!;
+      const to = given.get(from);
+      if (to === undefined)
+        throw new Error(`機器「${source.code}」に対応する機器がありません`);
+      const target = ledger.get(to)!;
+      if (target.typeId !== source.typeId)
+        throw new Error(
+          `機器「${source.code}」に、種別の違う機器「${target.code}」が対応しています`,
+        );
+      if (shared.has(to))
+        throw new Error(
+          `機器「${target.code}」は共通の機器なので、行ごとの機器にできません`,
+        );
+      const other = taken.get(to);
+      if (other !== undefined)
+        throw new Error(
+          other === number
+            ? `機器「${target.code}」が 1 つの行で重複しています`
+            : `機器「${target.code}」は ${other} 行目でも使っています`,
+        );
+      taken.set(to, number);
+      targets.set(from, to);
+    }
+    return targets;
+  };
 }
 
 /** 画面を指す項目が、ひな形の画面を指しているか。 */
@@ -351,12 +447,9 @@ export function expandScreenTemplates(
         );
       names.add(name);
     }
-    // T2（機器の置き換え）までの書込みの境界: 置けると、行のページの書込み・小窓・
-    // 札が、ひな形に置いた代表の機器を指す。
-    if (screen.objects.some(refersToEquipment))
-      throw new Error(
-        `ひな形「${title}」: 機器に結び付いた部品は、ひな形にまだ置けません`,
-      );
+    const equipmentOf = within(`ひな形「${title}」`, () =>
+      equipmentRows(saved, screen),
+    );
     const plain = structuredClone(screen);
     delete plain.template;
     // 行が無くても、ひな形の中の書き方は確かめる。
@@ -376,8 +469,12 @@ export function expandScreenTemplates(
         throw new Error(
           `ひな形「${title}」の ${number} 行目: 引数の値が宣言と合いません`,
         );
+      const targets = within(`ひな形「${title}」の ${number} 行目`, () =>
+        equipmentOf(row, number),
+      );
       const page = structuredClone(plain);
       renewIds(page, row.id);
+      visitEquipment(page.objects, (id) => targets.get(id));
       substituteScreen(page, title, templateRowLookup(row));
       runtime.push(page);
       check.push(page);

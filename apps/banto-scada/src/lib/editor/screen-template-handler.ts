@@ -3,6 +3,7 @@ import type { Project, ProjectLocale, Screen } from "../project";
 import { enableProjectTranslation } from "../screen-localization";
 import {
   rewriteTemplateTexts,
+  screenEquipmentIds,
   substituteTemplateText,
   type ScreenTemplate,
 } from "../screen-template";
@@ -100,9 +101,19 @@ export function applyScreenTemplateCommand(
     rewriteTemplateTexts(screen, screen.name, (text) =>
       text.replace(/[{}]/gu, doubled),
     );
+    // 最初の行は、画面にもとからある機器自身へ対応させる（同じ表示・同じ書込み先）。
+    const equipment = screenEquipmentIds(screen);
     screen.template = {
       parameters: [],
-      instances: [{ id: newId(), values: {} }],
+      instances: [
+        {
+          id: newId(),
+          values: {},
+          ...(equipment.length
+            ? { equipment: Object.fromEntries(equipment.map((id) => [id, id])) }
+            : {}),
+        },
+      ],
     };
     return "finish";
   }

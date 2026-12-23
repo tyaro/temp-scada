@@ -1082,60 +1082,145 @@ fn tag_targets_are_the_bound_writable_slots_of_the_equipment() {
     );
 }
 
-/// 画面のひな形（#536）の T2 までの書込みの境界。機器に結び付いた部品のある
-/// ひな形は Project として読めないので、適用済みの Project にならず、行のページ
-/// から代表の機器へ書く経路が無い。普通の画面の書込みは変わらない。
+/// 画面のひな形（#536 T2）: 行のページの書込みは、その行の機器にだけ届く。対応の漏れ・
+/// 重なりは Project として読めないので、行のページから代表の機器へ書く経路が無い。
 #[test]
-fn a_template_never_writes_and_plain_screens_still_do() {
+fn a_template_page_writes_only_to_its_own_equipment() {
     const TEMPLATE: &str = "0199d3ff-0000-7000-8000-000000000001";
-    const PAGE: &str = "0199d3ff-0000-7000-8000-000000000002";
-    let base = project().saved_value().clone();
-
-    // ポンプを置いた画面をひな形にすると、読込みで拒否する（行が 0 件でも）。
-    for instances in [json!([{"id": PAGE, "values": {}}]), json!([])] {
-        let mut doc = base.clone();
-        let screen = doc["screens"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|screen| screen["id"] == SCREEN)
-            .unwrap();
-        screen["template"] = json!({"parameters": [], "instances": instances});
-        let error = scada_model::Project::from_json(&doc.to_string()).unwrap_err();
-        assert!(error.contains("機器に結び付いた部品"), "{error}");
-    }
-
-    // 機器の無いひな形を足しても、普通の画面の書込みはそのまま解決する。
-    let mut doc = base.clone();
-    doc["screens"].as_array_mut().unwrap().push(json!({
-        "id": TEMPLATE, "name": "計器 {unit}", "width": 960, "height": 540,
-        "background": "#0b1220", "folders": [], "groups": [],
-        "template": {
-            "parameters": [{"name": "unit"}],
-            "instances": [{"id": PAGE, "values": {"unit": "AN1"}}]
-        },
-        "objects": [{
-            "id": "0199d3ff-0000-7000-8000-000000000003", "order": 0,
-            "x": 10, "y": 10, "width": 200, "height": 40, "rotation": 0, "fill": "#e2e8f0",
-            "shape": {"type": "text", "text": "0.0", "binding": {"externalName": "{unit}.PV"},
-                "style": {"fontSize": 20, "fontWeight": "normal", "align": "left"}}
-        }]
-    }));
-    let project = scada_model::Project::from_json(&doc.to_string()).unwrap();
-    assert!(project.as_value()["screens"]
+    const PAGE_1: &str = "0199d3ff-0000-7000-8000-000000000002";
+    const PAGE_2: &str = "0199d3ff-0000-7000-8000-000000000003";
+    const OTHER_COMMAND: &str = "WWT.P102.Command";
+    const OTHER_SPEED: &str = "WWT.P102.SpeedSp";
+    let mut base = table_project().saved_value().clone();
+    let other = base["equipment"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|item| item["id"] == OTHER_PUMP)
+        .unwrap();
+    let bindings = other["bindings"].as_array_mut().unwrap();
+    bindings.push(json!({"slotName": "command", "externalName": OTHER_COMMAND}));
+    bindings.push(json!({"slotName": "speedSp", "externalName": OTHER_SPEED}));
+    // 代表のポンプの Symbol と、同じポンプの書込みのセルを置いたひな形。
+    let source = base["screens"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|screen| screen["id"] == PAGE));
-    let (resolved, _) = resolve_with(&project, &button("command", 1, json!(false)));
-    assert_eq!(resolved.unwrap().tag, COMMAND_TAG);
+        .find(|screen| screen["id"] == SCREEN)
+        .unwrap();
+    let find = |id: &str| {
+        let objects = source["objects"].as_array().unwrap();
+        objects
+            .iter()
+            .find(|item| item["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let mut placement = find(PLACEMENT);
+    placement["id"] = json!("0199d3ff-0000-7000-8000-000000000004");
+    placement.as_object_mut().unwrap().remove("folderId");
+    let mut table = find(TABLE);
+    table["id"] = json!("0199d3ff-0000-7000-8000-000000000005");
+    table["shape"]["cells"][1][1]["equipmentSlot"]["equipmentId"] = json!(PUMP);
+    let load = |template: Value| {
+        let mut doc = base.clone();
+        doc["screens"].as_array_mut().unwrap().push(json!({
+            "id": TEMPLATE, "name": "ポンプ", "width": 960, "height": 540,
+            "background": "#0b1220", "folders": [], "groups": [],
+            "template": template, "objects": [placement, table]
+        }));
+        scada_model::Project::from_json(&doc.to_string())
+    };
+    let rows = |first: Value, second: Value| {
+        json!({"parameters": [], "instances": [
+            {"id": PAGE_1, "values": {}, "equipment": first},
+            {"id": PAGE_2, "values": {}, "equipment": second}]})
+    };
+    // 展開後の配置の id（index 0 は Symbol、1 は表）。
+    let object = |project: &scada_model::Project, page: &str, index: usize| {
+        let screens = project.as_value()["screens"].as_array().unwrap();
+        let screen = screens.iter().find(|screen| screen["id"] == page).unwrap();
+        screen["objects"][index]["id"].as_str().unwrap().to_string()
+    };
+    let press = |page: &str, object_id: &str, equipment: &str| OperationWriteRequest {
+        screen_id: page.into(),
+        object_id: object_id.into(),
+        equipment_id: equipment.into(),
+        ..button("command", 1, json!(false))
+    };
+    let cell = |page: &str, object_id: &str, equipment: &str| OperationWriteRequest {
+        screen_id: page.into(),
+        object_id: object_id.into(),
+        equipment_id: equipment.into(),
+        ..cell_input("30", json!(30), 0, 1)
+    };
 
-    // 行のページやひな形の画面を名乗る要求は、機器の部品が無いので解決しない。
-    for screen_id in [PAGE, TEMPLATE] {
-        let request = OperationWriteRequest {
-            screen_id: screen_id.into(),
-            ..button("command", 1, json!(false))
-        };
-        assert!(resolve_with(&project, &request).0.is_err(), "{screen_id}");
+    let project = load(rows(json!({PUMP: PUMP}), json!({PUMP: OTHER_PUMP}))).unwrap();
+    let symbols = [object(&project, PAGE_1, 0), object(&project, PAGE_2, 0)];
+    let tables = [object(&project, PAGE_1, 1), object(&project, PAGE_2, 1)];
+    let tag = |project: &scada_model::Project, request: OperationWriteRequest| {
+        resolve_with(project, &request)
+            .0
+            .map(|resolved| resolved.tag)
+    };
+    assert_eq!(
+        tag(&project, press(PAGE_1, &symbols[0], PUMP)).unwrap(),
+        COMMAND_TAG
+    );
+    assert_eq!(
+        tag(&project, press(PAGE_2, &symbols[1], OTHER_PUMP)).unwrap(),
+        OTHER_COMMAND
+    );
+    assert_eq!(
+        tag(&project, cell(PAGE_1, &tables[0], PUMP)).unwrap(),
+        SPEED_TAG
+    );
+    assert_eq!(
+        tag(&project, cell(PAGE_2, &tables[1], OTHER_PUMP)).unwrap(),
+        OTHER_SPEED
+    );
+    // ほかの行の機器・ほかのページの配置・ひな形そのものを名乗る要求は解決しない。
+    for request in [
+        press(PAGE_2, &symbols[1], PUMP),
+        press(PAGE_1, &symbols[0], OTHER_PUMP),
+        press(PAGE_2, &symbols[0], PUMP),
+        press(TEMPLATE, "0199d3ff-0000-7000-8000-000000000004", PUMP),
+        cell(PAGE_2, &tables[1], PUMP),
+    ] {
+        assert!(tag(&project, request).is_err());
+    }
+    // 普通の画面の書込みは変わらない。
+    assert_eq!(
+        tag(&project, button("command", 1, json!(false))).unwrap(),
+        COMMAND_TAG
+    );
+
+    // 行の id を保って機器を差し替えると、差し替える前に開いた窓の書込みは解決しない。
+    let swapped = load(rows(json!({PUMP: OTHER_PUMP}), json!({PUMP: PUMP}))).unwrap();
+    assert_eq!(object(&swapped, PAGE_2, 0), symbols[1]);
+    assert!(tag(&swapped, press(PAGE_2, &symbols[1], OTHER_PUMP)).is_err());
+    assert!(tag(&swapped, cell(PAGE_2, &tables[1], OTHER_PUMP)).is_err());
+    assert_eq!(
+        tag(&swapped, press(PAGE_2, &symbols[1], PUMP)).unwrap(),
+        COMMAND_TAG
+    );
+
+    // 共通と明示した機器は、どのページからも同じ機器へ書く。
+    let shared = load(
+        json!({"parameters": [], "sharedEquipment": [PUMP], "instances": [
+        {"id": PAGE_1, "values": {}}, {"id": PAGE_2, "values": {}}]}),
+    )
+    .unwrap();
+    for (page, id) in [(PAGE_1, &symbols[0]), (PAGE_2, &symbols[1])] {
+        assert_eq!(tag(&shared, press(page, id, PUMP)).unwrap(), COMMAND_TAG);
+    }
+
+    // 対応の漏れと重なりは読み込まない。
+    for template in [
+        json!({"parameters": [], "instances": [{"id": PAGE_1, "values": {}}]}),
+        rows(json!({PUMP: PUMP}), json!({PUMP: PUMP})),
+    ] {
+        let error = load(template).unwrap_err();
+        assert!(error.contains("機器「P-101」"), "{error}");
     }
 }

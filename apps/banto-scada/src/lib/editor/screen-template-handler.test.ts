@@ -7,7 +7,11 @@ import { copyObjectSnapshot } from "../clipboard";
 import { templateTranslationLocale } from "../designer/forms/screen-template-form";
 import { parseProject, type Project } from "../project";
 import { screenViewOptions } from "../screen-references";
-import { expandProject, templateRowScreen } from "../screen-template";
+import {
+  expandProject,
+  screenEquipmentIds,
+  templateRowScreen,
+} from "../screen-template";
 import { templateFieldResult } from "../designer/template-row";
 
 const load = (value: unknown) => parseProject(JSON.stringify(value));
@@ -89,14 +93,43 @@ describe("ひな形にする・普通の画面に戻す", () => {
       }),
     ).toThrow("画面切替ボタンの行き先です");
   });
-  it("機器に結び付いた部品のある画面はひな形にできない", () => {
+  it("機器のある画面をひな形にすると、最初の行はその機器自身を指す", () => {
     const project = load(equipment);
     const screen = project.screens.find((s) =>
       s.objects.some((o) => o.shape.type === "symbol" && o.shape.equipmentId),
     )!;
+    const made = run(project, {
+      type: "make-screen-template",
+      screenId: screen.id,
+    });
+    const template = made.screens.find((s) => s.id === screen.id)!.template!;
+    const [row] = template.instances;
+    const used = screenEquipmentIds(screen);
+    expect(used.length).toBeGreaterThan(0);
+    expect(row.equipment).toEqual(
+      Object.fromEntries(used.map((id) => [id, id])),
+    );
+    const page = expandProject(made).screens.find((s) => s.id === row.id)!;
+    expect(screenEquipmentIds(page)).toEqual(used);
+    // 対応の無い行・同じ機器を指す行は足せない。
     expect(() =>
-      run(project, { type: "make-screen-template", screenId: screen.id }),
-    ).toThrow("機器に結び付いた部品は、ひな形にまだ置けません");
+      run(made, { type: "add-template-row", screenId: screen.id }),
+    ).toThrow(/2 行目: 機器「.+」に対応する機器がありません/u);
+    expect(() =>
+      run(made, {
+        type: "duplicate-template-row",
+        screenId: screen.id,
+        rowId: row.id,
+      }),
+    ).toThrow("は 1 行目でも使っています");
+    // 表だけが使う機器（部品を消した後など）も、台帳から消せない。
+    const target = made.screens.find((s) => s.id === screen.id)!;
+    const unused = structuredClone(made);
+    unused.screens.find((s) => s.id === screen.id)!.objects = [];
+    unused.screens.find((s) => s.id === screen.id)!.groups = [];
+    expect(() =>
+      run(load(unused), { type: "remove-equipment", equipmentId: used[0] }),
+    ).toThrow(`ひな形「${target.name}」の表で使用中の機器は削除できません`);
   });
 });
 
@@ -309,6 +342,25 @@ describe("表示する行", () => {
     expect(content(shown.objects)).toEqual(content(page.objects));
     // 元の画面は変えない。
     expect(template.name).toContain("{name}");
+  });
+  it("機器もその行の機器に替え、共通の機器は替えない", () => {
+    const project = load(equipment);
+    const source = project.screens.find((s) => screenEquipmentIds(s).length)!;
+    const [id] = screenEquipmentIds(source);
+    const row = { id: "row", values: {}, equipment: { [id]: "other" } };
+    const shown = (sharedEquipment?: string[]) =>
+      screenEquipmentIds(
+        templateRowScreen(
+          {
+            ...source,
+            template: { parameters: [], instances: [row], sharedEquipment },
+          },
+          row,
+        ),
+      );
+    expect(shown()[0]).toBe("other");
+    expect(shown([id])[0]).toBe(id);
+    expect(screenEquipmentIds(source)[0]).toBe(id);
   });
   const definition = {
     parameters: [{ name: "p" }],

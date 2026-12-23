@@ -6,6 +6,7 @@ import { parseProject, serializeProject, type Project } from "./project";
 import {
   deriveTemplateId,
   expandProject,
+  screenEquipmentIds,
   substituteTemplateText,
 } from "./screen-template";
 import { bindingReferences } from "./binding-references";
@@ -45,26 +46,32 @@ it.each(
     valid: boolean;
     error?: string;
     screens?: number;
+    equipment?: string[][];
   }[],
-)("screen template contract: $name", ({ edits, valid, error, screens }) => {
-  const input = structuredClone(sample) as unknown;
-  edit(input, edits);
-  const json = JSON.stringify(input);
-  if (!valid) {
-    if (error) expect(() => parseProject(json)).toThrow(error);
-    else expect(() => parseProject(json)).toThrow();
-    return;
-  }
-  const project = parseProject(json);
-  // 返るのは保存した形（ひな形と表の行）。
-  expect(project).toEqual(input);
-  const runtime = expandProject(project);
-  expect(runtime.screens).toHaveLength(screens!);
-  // 展開後の Project は、ひな形の無い普通の Project として読める（Runtime の
-  // 読取りの session と host は展開後を読み直す）。
-  expect(parseProject(JSON.stringify(runtime))).toEqual(runtime);
-  expect(parseProject(serializeProject(project))).toEqual(project);
-});
+)(
+  "screen template contract: $name",
+  ({ edits, valid, error, screens, equipment }) => {
+    const input = structuredClone(sample) as unknown;
+    edit(input, edits);
+    const json = JSON.stringify(input);
+    if (!valid) {
+      if (error) expect(() => parseProject(json)).toThrow(error);
+      else expect(() => parseProject(json)).toThrow();
+      return;
+    }
+    const project = parseProject(json);
+    // 返るのは保存した形（ひな形と表の行）。
+    expect(project).toEqual(input);
+    const runtime = expandProject(project);
+    expect(runtime.screens).toHaveLength(screens!);
+    if (equipment)
+      expect(runtime.screens.map(screenEquipmentIds)).toEqual(equipment);
+    // 展開後の Project は、ひな形の無い普通の Project として読める（Runtime の
+    // 読取りの session と host は展開後を読み直す）。
+    expect(parseProject(JSON.stringify(runtime))).toEqual(runtime);
+    expect(parseProject(serializeProject(project))).toEqual(project);
+  },
+);
 
 describe("expandProject", () => {
   const project = parseProject(JSON.stringify(sample));

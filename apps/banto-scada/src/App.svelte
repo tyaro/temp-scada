@@ -1155,7 +1155,7 @@
   const simulatedTagged = (equipmentId: string) =>
     simulatedTagout.tagged(project.manifest.projectId, equipmentId);
   const simulatedOperations = createSimulatedOperationHost({
-    project: () => project,
+    project: () => simulatedProject,
     simulation: () => simulation,
     readsHub: () => !!readSource,
     update: (next) => (simulation = next),
@@ -1165,7 +1165,7 @@
   simulatedOperations.tagout = simulatedTagout;
   // projectId は getter なので広げずに足す。
   simulatedOperations.batch = createSimulatedBatchHost({
-    project: () => project,
+    project: () => simulatedProject,
     simulation: () => simulation,
     readsHub: () => !!readSource,
     update: (next) => (simulation = next),
@@ -1548,6 +1548,15 @@
     templateRow && "background" in screen
       ? templateRowScreen(screen, templateRow)
       : screen,
+  );
+  // 模擬の操作の照合先: 行のページ（運転表示）と、キャンバスに出しているひな形。
+  const simulatedProject: Project = $derived(
+    template
+      ? {
+          ...operatorProject,
+          screens: [...operatorProject.screens, shownScreen as Screen],
+        }
+      : operatorProject,
   );
   const pageNames = $derived(
     new Map(operatorProject.screens.map((page) => [page.id, page.name])),
