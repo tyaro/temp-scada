@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { alarmBannerView } from "./alarm-banner";
 import { alarmConditionView } from "./alarm-view";
-import { browserAlarmView, type BrowserAlarmDisplay } from "./browser-alarms";
+import {
+  browserAlarmRowText,
+  browserAlarmView,
+  type BrowserAlarmDisplay,
+} from "./browser-alarms";
 import { SHARED_PROVISIONAL_TEXT } from "./provisional-gate";
 
 const display = (
@@ -75,5 +79,44 @@ describe("browser alarm display", () => {
     expect(
       banner(display({ source: "provisional", mirror: null })).main,
     ).toContain(SHARED_PROVISIONAL_TEXT);
+  });
+  it("keeps the originals and gives the texts beside them", () => {
+    const value = display();
+    const texts = { en: { name: "Overheat" } };
+    const [condition] = value.mirror!.conditions;
+    const { snapshot } = browserAlarmView({
+      ...value,
+      mirror: { ...value.mirror!, conditions: [{ ...condition!, texts }] },
+    });
+    expect(snapshot.applied?.displays.a?.name).toBe("高温");
+    expect(snapshot.applied?.texts).toEqual({ a: texts });
+    expect(browserAlarmView(value).snapshot.applied?.texts).toBeUndefined();
+    const selected = (locale: "ja" | "en") =>
+      alarmBannerView(snapshot, "p", null, locale).selected;
+    expect(selected("en")).toMatchObject({
+      name: "Overheat",
+      message: "温度が高い",
+    });
+    expect(selected("ja")?.name).toBe("高温");
+  });
+  it("picks each field of a row of the list", () => {
+    const row = {
+      name: "高温",
+      message: "温度が高い",
+      texts: { en: { message: "Too hot" } },
+    };
+    expect(browserAlarmRowText(row, "en")).toEqual({
+      name: "高温",
+      message: "Too hot",
+      messageLang: "en",
+    });
+    expect(browserAlarmRowText(row, "ja")).toEqual({
+      name: "高温",
+      message: "温度が高い",
+    });
+    // No original message: none is made up from the translation.
+    expect(browserAlarmRowText({ ...row, message: null }, "en").message).toBe(
+      "",
+    );
   });
 });

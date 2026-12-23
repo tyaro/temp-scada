@@ -22,10 +22,36 @@ import {
   setAlarmViewSnapshot,
 } from "./lib/alarm-view-state.svelte";
 import {
+  browserAlarmRowText,
   browserAlarmView,
   type BrowserAlarmDisplay,
 } from "./lib/browser-alarms";
 import type { ReadSource } from "./lib/designer/controllers/read-presentation.svelte";
+
+type Terminal = { id: string; personal?: PersonalLanguage };
+
+// The language belongs to this origin's registered terminal, never to another
+// registration.
+async function restoreLanguage(
+  terminal: Terminal | undefined,
+  message: (text: string) => void,
+) {
+  releaseLanguage();
+  if (
+    terminal &&
+    (await useTerminalLocale(createLocalUiSettings(), terminal.id, message))
+  )
+    await usePersonalLanguage(terminal.personal, message);
+}
+
+/** The language of the list of alarms outside the diagram. It stays the one the
+ * diagram's switch changes, so read it again after the diagram closed. */
+export const listLanguage = {
+  restore: restoreLanguage,
+  locale: () => appLanguage.locale,
+  text: (row: Parameters<typeof browserAlarmRowText>[0]) =>
+    browserAlarmRowText(row, appLanguage.locale),
+};
 
 // Supply only single-equipment operations when the server grants access.
 export async function open(
@@ -45,17 +71,11 @@ export async function open(
     theme: "light" | "dark";
     notify: (event: OperatorEvent) => void;
   },
-  terminal?: { id: string; personal?: PersonalLanguage },
+  terminal?: Terminal,
 ) {
-  // An embedded diagram follows its host page. Otherwise the language belongs to
-  // this origin's registered terminal, never to another registration.
-  releaseLanguage();
+  // An embedded diagram follows its host page.
+  await restoreLanguage(embed ? undefined : terminal, message);
   if (embed) appLanguage.locale = embed.locale;
-  else if (
-    terminal &&
-    (await useTerminalLocale(createLocalUiSettings(), terminal.id, message))
-  )
-    await usePersonalLanguage(terminal.personal, message);
   applyTheme(embed?.theme ?? "dark");
   applyDensity("standard");
   applyPreset("standard");

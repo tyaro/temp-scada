@@ -926,3 +926,128 @@ async fn an_unreadable_set_is_told_and_replaced_by_the_next_apply() {
         0
     );
 }
+
+/// A registered browser terminal without a login, and one call of it.
+struct Browser {
+    http: reqwest::Client,
+    base: String,
+    cookies: String,
+}
+
+impl Browser {
+    async fn post(&self, body: Value) -> reqwest::Response {
+        self.http
+            .post(format!("{}/api/v1/browser", self.base))
+            .header("origin", &self.base)
+            .header("sec-fetch-site", "same-origin")
+            .header("cookie", &self.cookies)
+            .json(&body)
+            .send()
+            .await
+            .expect("answered")
+    }
+
+    /// Keeps the cookie the answer sets.
+    async fn call(&mut self, body: Value) -> Value {
+        let answer = self.post(body).await;
+        assert_eq!(answer.status().as_u16(), 200);
+        for cookie in answer.headers().get_all("set-cookie") {
+            let pair = cookie.to_str().unwrap().split(';').next().unwrap();
+            self.cookies = format!("{}; {pair}", self.cookies);
+        }
+        answer.json().await.expect("json")
+    }
+
+    async fn register(core: &ServerCore, listener: &scada_server::LanListener) -> Self {
+        core.set_browser_mode(
+            core.service_id(),
+            scada_server::BrowserMode::FullOperationWithoutLogin,
+        )
+        .expect("mode");
+        let access = core.browser_access().unwrap().expect("a browser CA");
+        let address = listener.url().strip_prefix("https://").unwrap();
+        let address: std::net::SocketAddr = address.parse().unwrap();
+        let ca = reqwest::Certificate::from_der(&access.ca_certificate).unwrap();
+        let http = reqwest::Client::builder()
+            .add_root_certificate(ca)
+            .resolve(&access.host, address)
+            .build()
+            .unwrap();
+        let mut browser = Self {
+            http,
+            base: format!("https://{}:{}", access.host, address.port()),
+            cookies: "a=b".into(),
+        };
+        browser
+            .call(json!({ "action": "start", "name": "Panel" }))
+            .await;
+        let pending = core.pairings().unwrap().pop().expect("a request");
+        browser
+            .call(json!({ "action": "confirm", "number": pending.number }))
+            .await;
+        core.approve_pairing(pending.pairing_id).expect("approved");
+        browser.call(json!({ "action": "poll" })).await;
+        browser.call(json!({ "action": "open" })).await;
+        browser
+    }
+
+    /// The list and the diagram's alarms once the samples show `texts` for
+    /// `a1` in both.
+    async fn shows(&mut self, texts: Value) -> (Value, Value) {
+        tokio::time::timeout(WAIT, async {
+            loop {
+                let data = self.call(json!({ "action": "monitor" })).await;
+                let list = data["overview"]["alarms"].clone();
+                let diagram = data["alarmDisplay"]["mirror"].clone();
+                let shown = |rows: &Value| {
+                    let rows = rows.as_array().cloned().unwrap_or_default();
+                    !rows.is_empty() && rows.iter().any(|row| row["texts"] == texts)
+                };
+                if shown(&list["rows"]) && shown(&diagram["conditions"]) {
+                    return (list, diagram);
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("shown in time")
+    }
+}
+
+#[tokio::test]
+async fn a_browser_gets_the_applied_texts_beside_the_originals() {
+    let fake = FakeAlarmServer::default();
+    fake.connection(vec![
+        support::alarm::snapshot(HUB_A, 1, "s1", 1, 1),
+        support::alarm::Step::Wait(60_000),
+    ]);
+    let (_profile, core, _hub, connection) = configured(&fake).await;
+    may_define(&fake);
+    let client = core.client();
+    let (listener, _) = support::serve_lan(&core).await;
+    let mut browser = Browser::register(&core, &listener).await;
+    assert!(core.install_browser_view(b"p".to_vec(), vec![], vec![], || None));
+
+    let (list, diagram) = browser.shows(Value::Null).await;
+    assert_eq!(list["languages"], json!([]));
+    let name = &list["rows"][0]["name"];
+
+    // The same mirror, with the texts added and the originals kept.
+    let request = translations(connection, Some("Furnace"), None);
+    assert_eq!(apply_texts(&client, request).await, Ok(false));
+    let texts = json!({ "en": { "name": "Furnace", "message": "Furnace" } });
+    let (translated, now) = browser.shows(texts).await;
+    assert_eq!(translated["languages"], json!(["en"]));
+    assert_eq!(&translated["rows"][0]["name"], name);
+    assert_eq!(translated["rows"][0]["target"], list["rows"][0]["target"]);
+    assert_eq!(
+        (&now["session"], &now["seq"]),
+        (&diagram["session"], &diagram["seq"])
+    );
+
+    // Taking every translation out leaves the originals.
+    let none = translations(connection, None, basis(&client));
+    assert_eq!(apply_texts(&client, none).await, Ok(false));
+    let (list, _) = browser.shows(Value::Null).await;
+    assert_eq!(list["languages"], json!([]));
+}

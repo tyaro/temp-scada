@@ -71,6 +71,44 @@ function operate(binding, command, request) {
     return reply;
   });
 }
+// The server binds both calls to this login: another person's is refused.
+function languageOwner(binding) {
+  const language = async (action, fields) => {
+    const reply = await call(action, { binding, ...fields });
+    if (!reply) throw new Error();
+    return reply.locale;
+  };
+  const personal = latestDisplay?.access?.username
+    ? {
+        load: () => language("language"),
+        save: (locale) => language("setLanguage", { locale }),
+      }
+    : undefined;
+  return { id: terminalId, personal };
+}
+// The language of the list, for one login: `use` once it is restored. Until
+// then, and when that fails, the alarms show their originals.
+let listLanguage;
+async function restoreListLanguage(binding) {
+  const own = (listLanguage = { binding });
+  const notice = find("#language-notice");
+  notice.textContent = "";
+  try {
+    const module = await import("/browser/operator.js");
+    if (listLanguage !== own) return;
+    await module.listLanguage.restore(languageOwner(binding), (message) => {
+      if (listLanguage === own) notice.textContent = message;
+    });
+    own.use = module.listLanguage;
+    if (listLanguage === own) renderAlarms();
+  } catch {
+    setTimeout(() => {
+      if (listLanguage !== own) return;
+      listLanguage = undefined;
+      renderAlarms();
+    }, 5000);
+  }
+}
 async function openDiagram() {
   const generation = diagramGeneration;
   const binding = activeBinding;
@@ -88,18 +126,11 @@ async function openDiagram() {
         },
       }
     : undefined;
-  // The server binds both calls to this login: another person's is refused.
-  const language = async (action, fields) => {
-    const reply = await call(action, { binding, ...fields });
-    if (!reply) throw new Error();
-    return reply.locale;
-  };
-  const personal = latestDisplay?.access?.username
-    ? {
-        load: () => language("language"),
-        save: (locale) => language("setLanguage", { locale }),
-      }
-    : undefined;
+  // The diagram restores the language itself; the list then follows it.
+  const own = (listLanguage = {
+    binding,
+    use: listLanguage?.binding === binding ? listLanguage.use : undefined,
+  });
   const [module, file] = await Promise.all([
     import("/browser/operator.js"),
     call("project"),
@@ -115,8 +146,9 @@ async function openDiagram() {
     },
     access,
     embedOptions,
-    { id: terminalId, personal },
+    languageOwner(binding),
   );
+  own.use = module.listLanguage;
   if (generation !== diagramGeneration) {
     opened.close();
     return;
@@ -126,6 +158,8 @@ async function openDiagram() {
 }
 find("#back").onclick = () => {
   closeDiagram();
+  // The language may have been changed in the diagram.
+  renderAlarms();
   view.focus();
 };
 find("#picker").onclick = (event) => operator?.picker(event.currentTarget);
@@ -135,6 +169,7 @@ view.onclick = async () => {
   try {
     await openDiagram();
   } catch {
+    listLanguage = undefined;
     await run("status");
   } finally {
     view.disabled = false;
@@ -164,6 +199,7 @@ function renderHistory(events) {
   }
 }
 async function alarmAction(action, fields) {
+  listHeld = true;
   stopDelivery?.();
   clearTimeout(timer);
   for (const button of document.querySelectorAll("main button"))
@@ -225,7 +261,6 @@ function monitor({
   access,
   binding,
   operationDigest: digest,
-  ackAvailable,
   overview: status,
 }) {
   if (activeBinding !== binding || operationDigest !== digest) {
@@ -246,17 +281,37 @@ function monitor({
     (grants.length ? "権限　" + grants.join("・") : "ReadOnly（閲覧のみ）");
   find("#hub").textContent =
     status.hub === "connected" ? "Hub 接続中" : "Hub 接続を確認できません";
-  const ackBinding = access.ack && ackAvailable ? binding : null;
-  const key = JSON.stringify([status.alarms, ackBinding]);
-  if (key !== alarmRowsKey) {
-    renderAlarmRows(status.alarms, ackBinding);
-    alarmRowsKey = key;
-  }
   find("#updated").textContent =
     "最終受信 " + new Date().toLocaleTimeString("ja-JP");
 }
 let alarmRowsKey;
-function renderAlarmRows(alarms, binding) {
+// While an action or a read is under way its buttons are disabled: a language
+// that is restored meanwhile must not draw the rows again with live ones. The
+// answer of `run` draws them.
+let listHeld = false;
+function renderAlarms() {
+  if (listHeld || overview.hidden || !latestDisplay) return;
+  const { access, ackAvailable, binding, hasProject } = latestDisplay;
+  const alarms = latestDisplay.overview.alarms;
+  if (
+    hasProject &&
+    alarms?.languages?.length &&
+    listLanguage?.binding !== binding
+  )
+    void restoreListLanguage(binding);
+  const language =
+    hasProject && listLanguage?.binding === binding
+      ? listLanguage.use
+      : undefined;
+  const locale = language?.locale();
+  const ackBinding = access.ack && ackAvailable ? binding : null;
+  const key = JSON.stringify([alarms, ackBinding, locale]);
+  if (key === alarmRowsKey) return;
+  find("#history-original").hidden = !alarms?.languages?.includes(locale);
+  renderAlarmRows(alarms, ackBinding, language);
+  alarmRowsKey = key;
+}
+function renderAlarmRows(alarms, binding, language) {
   const rows = find("#rows");
   rows.replaceChildren();
   const states = {
@@ -278,26 +333,33 @@ function renderAlarmRows(alarms, binding) {
       (alarms.storageError ? " ／ 履歴の保存エラー" : "");
   for (const row of alarms?.rows ?? []) {
     const item = document.createElement("li");
+    const shown = language?.text(row) ?? row;
+    const text = (value, lang) => {
+      const node = document.createElement("span");
+      node.textContent = value;
+      if (lang) node.lang = lang;
+      return node;
+    };
     const heading = document.createElement("strong");
-    heading.textContent =
-      row.name +
+    heading.append(
+      text(shown.name, shown.nameLang),
       "　" +
-      (states[row.state] ?? "不明") +
-      (row.unavailable ? " ／ 評価不能" : "");
+        (states[row.state] ?? "不明") +
+        (row.unavailable ? " ／ 評価不能" : ""),
+    );
+    const details = [
+      shown.message && text(shown.message, shown.messageLang),
+      row.severity && "重要度 " + (severity[row.severity] ?? "不明"),
+      row.time != null && new Date(row.time).toLocaleString("ja-JP"),
+    ].filter(Boolean);
     item.append(
       heading,
-      [
-        row.message,
-        row.severity && "重要度 " + (severity[row.severity] ?? "不明"),
-        row.time != null && new Date(row.time).toLocaleString("ja-JP"),
-      ]
-        .filter(Boolean)
-        .join(" ／ "),
+      ...details.flatMap((part, index) => (index ? [" ／ ", part] : [part])),
     );
     if (binding && row.target) {
       const ack = document.createElement("button");
       ack.textContent = "ACK";
-      ack.setAttribute("aria-label", row.name + " を ACK");
+      ack.setAttribute("aria-label", shown.name + " を ACK");
       ack.onclick = () => alarmAction("ack", { target: row.target, binding });
       item.append(ack);
     }
@@ -394,6 +456,7 @@ function renderDisplay(data) {
   }
   monitor(data);
   latestDisplay = data;
+  renderAlarms();
   view.hidden = !data.hasProject;
   openEmbeddedDiagram();
   if (operator) {
@@ -411,6 +474,7 @@ function renderDisplay(data) {
 }
 async function run(action, fields, verifiedStatus) {
   const generation = ++requestGeneration;
+  listHeld = true;
   stopDelivery?.();
   stopDelivery = undefined;
   clearTimeout(timer);
@@ -435,6 +499,7 @@ async function run(action, fields, verifiedStatus) {
     if (data?.state === "registered" && !data.terminalId)
       data = await call("open");
     if (generation !== requestGeneration) return;
+    listHeld = false;
     if (embed && (!data?.access?.username || data.state !== "registered")) {
       show(
         "この端末で /browser を開き、登録と個人ログインを完了してから状態を確認してください。",

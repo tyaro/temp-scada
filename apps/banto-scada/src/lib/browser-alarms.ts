@@ -1,4 +1,6 @@
 import type { AlarmSnapshot } from "./alarm-mirror";
+import { alarmTextOf, type AlarmText, type AlarmTexts } from "./alarm-text";
+import type { DisplayLocale } from "./localization.svelte";
 import {
   provisionalGateView,
   SHARED_PROVISIONAL_TEXT,
@@ -8,6 +10,7 @@ import {
   type AlarmSourceName,
   type ProvisionalGateStatus,
   type ServerAlarmSnapshot,
+  type ServerMirrorCondition,
 } from "./server-alarm-feed";
 
 /**
@@ -21,7 +24,44 @@ export interface BrowserAlarmDisplay {
   readonly lastReceivedMs: number | null;
   readonly provisionalGate: ProvisionalGateStatus | null;
   /** 今の状態の写し。server が持っていなければ null（理由は `state`）。 */
-  readonly mirror: ServerAlarmSnapshot["mirror"];
+  readonly mirror: BrowserMirror | null;
+}
+
+/**
+ * condition には、適用済みの訳のうち今の写しの定義に合うものを server が `texts` として
+ * 添える（#607 L5b-3）。`name`・`message` は原文のまま。言語を選ぶのは画面。
+ */
+type BrowserMirror = Omit<
+  NonNullable<ServerAlarmSnapshot["mirror"]>,
+  "conditions"
+> & {
+  readonly conditions: readonly (ServerMirrorCondition & {
+    readonly texts?: AlarmTexts[string];
+  })[];
+};
+
+function textsOf(mirror: BrowserMirror | null): AlarmTexts | null {
+  const entries = (mirror?.conditions ?? []).flatMap(({ id, texts }) =>
+    texts ? [[id, texts] as const] : [],
+  );
+  return entries.length ? Object.fromEntries(entries) : null;
+}
+
+/** 監視一覧（`browser.js`）の 1 行の名前とメッセージ。選び方は工程図の帯と同じ。 */
+export function browserAlarmRowText(
+  row: {
+    readonly name: string;
+    readonly message?: string | null;
+    readonly texts?: AlarmTexts[string];
+  },
+  locale: DisplayLocale,
+): AlarmText {
+  const display = { name: row.name, message: row.message ?? "" };
+  return alarmTextOf(
+    { displays: { row: display }, texts: row.texts ? { row: row.texts } : {} },
+    "row",
+    locale,
+  );
 }
 
 export function browserAlarmView(display: BrowserAlarmDisplay | undefined): {
@@ -50,6 +90,7 @@ export function browserAlarmView(display: BrowserAlarmDisplay | undefined): {
           }
         : null,
       mirror,
+      texts: textsOf(mirror),
       buzzer: "quiet",
       buzzerSound: null,
     }),
