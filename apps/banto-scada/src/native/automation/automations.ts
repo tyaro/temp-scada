@@ -4,6 +4,8 @@
  * 型は Rust の `crates/scada-server/src/automation/{status,ledger}.rs`。
  */
 import type { Automation } from "../../lib/automations";
+import type { DisplayLocale } from "../../lib/localization.svelte";
+import * as m from "../../lib/paraglide/messages.js";
 import { formatTagTime } from "../../lib/tagout";
 import { serverSettingsRefusedText } from "../server/settings-permission";
 
@@ -277,18 +279,24 @@ export type IssueKind =
 /** 重い順。上端の並びと一覧の並びに使う。 */
 const ISSUE_KINDS: readonly {
   kind: IssueKind;
-  label: string;
+  label: typeof m.auto_issue_uncertain;
   variant: "danger" | "warning";
 }[] = [
-  { kind: "clearFailed", label: "後始末の失敗", variant: "danger" },
-  { kind: "uncertain", label: "結果不明", variant: "danger" },
-  { kind: "otherHub", label: "別の Hub", variant: "warning" },
-  { kind: "stopped", label: "止まった処理", variant: "warning" },
-  { kind: "requestLate", label: "要求が落ちない", variant: "warning" },
-  { kind: "standing", label: "受けていない要求", variant: "warning" },
+  { kind: "clearFailed", label: m.auto_issue_clear_failed, variant: "danger" },
+  { kind: "uncertain", label: m.auto_issue_uncertain, variant: "danger" },
+  { kind: "otherHub", label: m.auto_issue_other_hub, variant: "warning" },
+  { kind: "stopped", label: m.auto_issue_stopped, variant: "warning" },
+  { kind: "requestLate", label: m.auto_issue_request_late, variant: "warning" },
+  { kind: "standing", label: m.auto_issue_standing, variant: "warning" },
 ];
-export function issueLabel(kind: IssueKind): string {
-  return ISSUE_KINDS.find((entry) => entry.kind === kind)!.label;
+export function issueLabel(
+  kind: IssueKind,
+  locale: DisplayLocale = "ja",
+): string {
+  return ISSUE_KINDS.find((entry) => entry.kind === kind)!.label(
+    {},
+    { locale },
+  );
 }
 
 /** 管理者がその行からできること。 */
@@ -460,14 +468,17 @@ export interface AutomationBadge {
  */
 export function automationBadge(
   snapshot: AutomationSnapshot,
+  locale: DisplayLocale = "ja",
 ): AutomationBadge | null {
+  const say = { locale };
   if (snapshot.kind === "loading" || snapshot.kind === "absent") return null;
   const unknown = snapshot.kind === "failed" ? snapshot.reason : snapshot.stale;
   if (snapshot.kind === "failed" || unknown !== null)
     return {
       variant: "danger",
-      label: "自動: 確かめられません",
-      title: `自動の処理の状態を確かめられません（${unknown}）。押すと一覧を開きます`,
+      label: m.auto_unknown({}, say),
+      // The reason is in Japanese only: the English text leaves it to the list.
+      title: m.auto_unknown_title({ reason: unknown ?? "" }, say),
     };
   const { status } = snapshot;
   const issues = automationIssues(status);
@@ -477,17 +488,22 @@ export function automationBadge(
       count: issues.filter((issue) => issue.kind === entry.kind).length,
     })).filter((entry) => entry.count);
     const labels = kinds.map((entry) =>
-      entry.kind === "otherHub" ? entry.label : `${entry.label} ${entry.count}`,
+      entry.kind === "otherHub"
+        ? issueLabel(entry.kind, locale)
+        : `${issueLabel(entry.kind, locale)} ${entry.count}`,
     );
     const lines = issues.map((issue) =>
-      [issueLabel(issue.kind), issue.name].filter(Boolean).join(": "),
+      [issueLabel(issue.kind, locale), issue.name].filter(Boolean).join(": "),
     );
     return {
       variant: kinds.some((entry) => entry.variant === "danger")
         ? "danger"
         : "warning",
-      label: `自動: ${labels.join("・")}`,
-      title: `${lines.join("\n")}\n押すと一覧を開きます`,
+      label: m.auto_issues(
+        { issues: labels.join(locale === "ja" ? "・" : ", ") },
+        say,
+      ),
+      title: m.auto_issues_title({ lines: lines.join("\n") }, say),
     };
   }
   if (!status.applied && !status.openExecutions.length) return null;
@@ -496,8 +512,8 @@ export function automationBadge(
   ).length;
   return {
     variant: "neutral",
-    label: `自動 ${enabled}`,
-    title: `server に適用した有効な処理は ${enabled} 件です。押すと一覧を開きます`,
+    label: m.auto_count({ count: enabled }, say),
+    title: m.auto_count_title({ count: enabled }, say),
   };
 }
 

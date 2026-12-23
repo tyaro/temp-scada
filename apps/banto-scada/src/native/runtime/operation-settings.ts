@@ -8,6 +8,8 @@
  * 端末ではこの窓の鍵が server の Hub の書き用キーで、共有の端末は鍵を持たない
  * （書込みは server を通る）。どちらの端末かは `server_status` で見分ける。
  */
+import type { DisplayLocale } from "../../lib/localization.svelte";
+import * as m from "../../lib/paraglide/messages.js";
 import type { TerminalServerStatus } from "../server/server-status";
 
 export type WriteState = "ready" | "stopped" | "key_invalid";
@@ -134,86 +136,87 @@ export interface WriteBadge {
 export function writeBadge(
   view: { status: OperationKeyStatus } | { error: string } | undefined,
   server?: TerminalServerStatus | null,
+  locale: DisplayLocale = "ja",
 ): WriteBadge {
-  if (!view) return { variant: "neutral", label: "書込み: 確認中", title: "" };
+  const say = { locale };
+  if (!view)
+    return { variant: "neutral", label: m.write_loading({}, say), title: "" };
   if ("error" in view)
     return view.error === "record_failed"
       ? {
           variant: "danger",
-          label: "書込み: 停止",
-          title: "操作の記録ができないため書込みを止めています",
+          label: m.write_record_failed({}, say),
+          title: m.write_record_failed_title({}, say),
         }
       : {
           variant: "warning",
-          label: "書込み: 状態不明",
-          title: "書込みの設定を読めません",
+          label: m.write_unreadable({}, say),
+          title: m.write_unreadable_title({}, say),
         };
   // 共有の端末は鍵を持たず、server の答えで出す（S9b-5c）。
-  if (keyRole(server) === "shared") return sharedWriteBadge(server);
+  if (keyRole(server) === "shared") return sharedWriteBadge(server, locale);
   const { status } = view;
   const pairing = keyPairing(status);
   if (pairing === "none")
     return {
       variant: "neutral",
-      label: "書込み: キー未登録",
-      title:
-        "server の書き用キーが登録されていないため、どの端末からも書込みしません",
+      label: m.write_no_key({}, say),
+      title: m.write_no_key_title({}, say),
     };
   if (pairing === "mismatch")
     return {
       variant: "warning",
-      label: "書込み: 接続先違い",
-      title: "書き用キーが別の接続先のものです。登録し直してください",
+      label: m.write_mismatch({}, say),
+      title: m.write_mismatch_title({}, say),
     };
   if (status.write.state === "stopped")
     return {
       variant: "danger",
-      label: "書込み: 停止中",
-      title: "Hub が書き用キーを止めました",
+      label: m.write_stopped({}, say),
+      title: m.write_stopped_title({}, say),
     };
   if (status.write.state === "key_invalid")
     return {
       variant: "danger",
-      label: "書込み: キー無効",
-      title: "Hub が書き用キーを認めませんでした。登録し直してください",
+      label: m.write_key_invalid({}, say),
+      title: m.write_key_invalid_title({}, say),
     };
   return {
     variant: "success",
-    label: "書込み: キー登録済み",
-    title: "書き用キーが登録されています",
+    label: m.write_key_ready({}, say),
+    title: m.write_key_ready_title({}, say),
   };
 }
 
 function sharedWriteBadge(
   server: TerminalServerStatus | null | undefined,
+  locale: DisplayLocale,
 ): WriteBadge {
+  const say = { locale };
   if (server?.state !== "connected" || !server.server)
     return {
       variant: "warning",
-      label: "書込み: server 未接続",
-      title:
-        "書込みは scada-server を通ります。server に接続できない間は書けません",
+      label: m.write_server_down({}, say),
+      title: m.write_server_down_title({}, say),
     };
   switch (server.server.writer) {
     case "ready":
       return {
         variant: "success",
-        label: "書込み: server 経由",
-        title:
-          "書込みは scada-server を通り、server の書き用キーで Hub へ送ります",
+        label: m.write_server_ready({}, say),
+        title: m.write_server_ready_title({}, say),
       };
     case "no_writer":
       return {
         variant: "warning",
-        label: "書込み: server にキー無し",
-        title: "scada-server に Hub の書き用キーが無いため書けません",
+        label: m.write_server_no_key({}, say),
+        title: m.write_server_no_key_title({}, say),
       };
     default:
       return {
         variant: "neutral",
-        label: "書込み: server 経由",
-        title:
-          "書込みは scada-server を通ります（server は書けるかを知らせません）",
+        label: m.write_server_unknown({}, say),
+        title: m.write_server_unknown_title({}, say),
       };
   }
 }

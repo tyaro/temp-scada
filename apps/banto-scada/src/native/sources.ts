@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Project } from "../lib/project";
+import type { DisplayLocale } from "../lib/localization.svelte";
+import * as m from "../lib/paraglide/messages.js";
 import { reasonText } from "../lib/operation";
 import type {
   ReadDelivery,
@@ -93,18 +95,72 @@ export function hubReadLost(
   return lost || state?.connection === "reconnecting";
 }
 
+/** What a read is doing. `reason`: no values, for the state's `lastError`. */
+export type ReadPhase =
+  | "preparing"
+  | "invalid"
+  | "live"
+  | "stopped"
+  | "unbound"
+  | "unauthorized"
+  | "connecting"
+  | "startFailed"
+  | "noTags"
+  | "reason";
+
+const PHASE_TEXTS = {
+  preparing: m.read_preparing,
+  invalid: m.read_invalid,
+  live: m.read_live,
+  stopped: m.read_stopped,
+  unbound: m.read_unbound,
+  unauthorized: m.read_unauthorized,
+  connecting: m.read_connecting,
+  startFailed: m.read_start_failed,
+  noTags: m.read_no_tags,
+} satisfies Record<Exclude<ReadPhase, "reason">, unknown>;
+
+/** The phase in words. */
+export function readPhaseText(
+  phase: ReadPhase,
+  state?: StreamState,
+  locale: DisplayLocale = "ja",
+): string {
+  return phase === "reason"
+    ? reasonText(state?.lastError ?? "", locale)
+    : PHASE_TEXTS[phase]({}, { locale });
+}
+
+function acceptedPhase(runtime: boolean, state: StreamState): ReadPhase {
+  const { connection, lastError } = state;
+  // Runtime reads through scada-server (PR-R3): without values, say why
+  // (server or its Hub not reached).
+  if (runtime && lastError && connection !== "live" && connection !== "unbound")
+    return "reason";
+  if (runtime && idle(state)) return "noTags";
+  switch (connection) {
+    case "live":
+    case "stopped":
+    case "unbound":
+    case "unauthorized":
+      return connection;
+    default:
+      return "connecting";
+  }
+}
+
 /** The read source over the host's `scada:read` events; `start` picks the
- * command that begins a subscription. `onStream` gets the phase in words, and
+ * command that begins a subscription. `onStream` gets the phase, and
  * the state behind it when a frame gave it. */
 export function nativeReadSource(
   start: ReadStart,
-  onStream?: (phase: string, state?: StreamState) => void,
+  onStream?: (phase: ReadPhase, state?: StreamState) => void,
 ): ReadSource {
   return {
     subscribe(project: Project, begin: () => ReadDelivery) {
       const subscriptionId = crypto.randomUUID();
       const delivery = begin();
-      onStream?.("購読準備");
+      onStream?.("preparing");
       let active = true;
       let unlisten: (() => void) | undefined;
       void (async () => {
@@ -117,26 +173,10 @@ export function nativeReadSource(
               const state = accepted
                 ? streamState(event.payload.update as ReadUpdate)
                 : undefined;
-              const phase = state?.connection;
-              const why = state?.lastError;
               onStream?.(
-                !accepted
-                  ? "表示データを検証できません"
-                  : // Runtime reads through scada-server (PR-R3): without
-                    // values, say why (server or its Hub not reached).
-                    start === runtimeReadStart &&
-                      why &&
-                      phase !== "live" &&
-                      phase !== "unbound"
-                    ? reasonText(why)
-                    : start === runtimeReadStart && idle(state)
-                      ? "表示するタグなし"
-                      : ({
-                          live: "受信中",
-                          stopped: "停止",
-                          unbound: "タグ待ち",
-                          unauthorized: "認証が必要",
-                        }[phase ?? ""] ?? "接続中"),
+                state
+                  ? acceptedPhase(start === runtimeReadStart, state)
+                  : "invalid",
                 state,
               );
             }
@@ -154,8 +194,8 @@ export function nativeReadSource(
             onStream?.(
               error === "unauthorized" ||
                 (error instanceof Error && error.message === "unauthorized")
-                ? "認証が必要"
-                : "購読開始失敗",
+                ? "unauthorized"
+                : "startFailed",
             );
           }
         }
@@ -174,7 +214,7 @@ export function nativeReadSource(
 
 /** Editor's sources: reads with the shown Project, and the tag catalog. */
 export function nativeSources(
-  onStream?: (phase: string, state?: StreamState) => void,
+  onStream?: (phase: ReadPhase, state?: StreamState) => void,
 ): {
   readSource: ReadSource;
   catalogSource: CatalogSource;

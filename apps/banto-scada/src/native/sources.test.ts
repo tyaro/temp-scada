@@ -130,13 +130,10 @@ it.each([
       listener({ payload: { subscriptionId, update } });
 
     send({ text: { connection: "live", readings: {} }, slots: { slots: {} } });
-    expect(onStream).toHaveBeenLastCalledWith(
-      "表示データを検証できません",
-      undefined,
-    );
+    expect(onStream).toHaveBeenLastCalledWith("invalid", undefined);
     send({ text: { connection: "live", readings: {} }, slots: { slots: [] } });
     expect(onStream).toHaveBeenLastCalledWith(
-      "受信中",
+      "live",
       expect.objectContaining({ connection: "live", noTags: true }),
     );
     retire();

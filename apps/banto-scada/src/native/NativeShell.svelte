@@ -13,7 +13,7 @@
   import { createNativeRecordingOperations } from "./recording/operations";
   import type { AsyncOperationsClient } from "../lib/recording-async/coordinator";
   import type { Project } from "../lib/project";
-  import { hubReadLost, nativeSources } from "./sources";
+  import { hubReadLost, nativeSources, readPhaseText } from "./sources";
   import { nativeProjectFiles } from "./project-file";
   import AuthControls from "./auth/AuthControls.svelte";
   import CloseConfirm from "./CloseConfirm.svelte";
@@ -250,9 +250,9 @@
       tagCount = connected ? (result.tagCount ?? 0) : 0;
       if (connected)
         sources = nativeSources((phase, state) => {
-          streamStatus = phase;
+          streamStatus = readPhaseText(phase, state);
           hubLost = hubReadLost(hubLost, state);
-          if (phase === "認証が必要") {
+          if (phase === "unauthorized") {
             sources = undefined;
             connected = false;
             error = true;

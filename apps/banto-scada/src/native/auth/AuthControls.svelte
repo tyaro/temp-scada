@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import type { DisplayLocale } from "../../lib/localization.svelte";
+  import * as m from "../../lib/paraglide/messages.js";
   import { NO_ADMIN_ACCOUNT_MESSAGE, roleLabel } from "./client";
   import {
     canEditSettings,
@@ -22,10 +24,13 @@
     session,
     align = "start",
     runtime = false,
+    locale = "ja",
   }: {
     session: AuthSession;
     align?: "start" | "end";
     runtime?: boolean;
+    /** The language of the summary (Runtime gives it); the rest is Japanese. */
+    locale?: DisplayLocale;
   } = $props();
 
   let details: HTMLDetailsElement;
@@ -56,12 +61,14 @@
   );
 
   const summary = $derived.by(() => {
-    if (view.status === "loading") return "確認中";
-    if (view.status === "unavailable") return "利用不可";
-    if (view.phase.phase === "transitioning") return "移行途中";
-    if (view.session?.kind === "local") return "認証無効";
+    if (view.status === "loading") return m.auth_loading({}, { locale });
+    if (view.status === "unavailable")
+      return m.auth_unavailable({}, { locale });
+    if (view.phase.phase === "transitioning")
+      return m.auth_transitioning({}, { locale });
+    if (view.session?.kind === "local") return m.auth_disabled({}, { locale });
     if (view.session) return view.session.identity.name;
-    return "未ログイン";
+    return m.auth_signed_out({}, { locale });
   });
 
   function clearForms() {
@@ -130,15 +137,21 @@
 </script>
 
 <details class="auth-control" bind:this={details}>
-  <summary aria-label={`認証: ${summary}。認証の操作を開く`} title={summary}>
+  <summary
+    aria-label={m.auth_open({ summary }, { locale })}
+    title={summary}
+    lang={locale}
+  >
     <span
       class="auth-dot"
       class:active={!!ready?.session}
       class:error={view.status === "unavailable" ||
         ready?.phase.phase === "transitioning"}
     ></span>
-    <span>認証</span>
-    <span class="auth-summary-state">{busy ? "処理中" : summary}</span>
+    <span>{m.auth_title({}, { locale })}</span>
+    <span class="auth-summary-state"
+      >{busy ? m.auth_busy({}, { locale }) : summary}</span
+    >
   </summary>
   <div class="auth-popover" class:align-end={align === "end"}>
     {#if view.status === "loading"}

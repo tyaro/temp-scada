@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { StatusBadge } from "@banto/ui";
+  import type { DisplayLocale } from "../../lib/localization.svelte";
   import AutomationWindow from "./AutomationWindow.svelte";
   import {
     automationBadge,
@@ -20,10 +21,13 @@
   let {
     host,
     allowed,
+    locale = "ja",
   }: {
     host: AutomationHost;
     /** 処理を止める・再開してよい人か。決めるのは host。 */
     allowed: boolean;
+    /** 上端の表示の言語（Runtime が渡す）。窓の中は日本語。 */
+    locale?: DisplayLocale;
   } = $props();
 
   const POLL_MS = 3000;
@@ -31,7 +35,7 @@
   let snapshot = $state.raw<AutomationSnapshot>({ kind: "loading" });
   let open = $state(false);
   let entry = $state<HTMLButtonElement>();
-  const badge = $derived(automationBadge(snapshot));
+  const badge = $derived(automationBadge(snapshot, locale));
 
   // 操作の後に読み直すと、操作の前に始めた読みの答えは採らない。
   const reader = createReader<AutomationStatus>(
@@ -59,6 +63,7 @@
     bind:this={entry}
     onclick={() => (open = true)}
     title={badge.title}
+    lang={locale}
     data-automation-entry
     ><StatusBadge variant={badge.variant} label={badge.label} /></button
   >

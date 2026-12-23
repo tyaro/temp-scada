@@ -19,6 +19,8 @@
  * 短い形・状態・残りの秒だけが来る（乱数・token・鍵・指紋は来ない）。
  */
 
+import type { DisplayLocale } from "../../lib/localization.svelte";
+import * as m from "../../lib/paraglide/messages.js";
 import {
   serverSettingsRefusedText,
   type Recovery,
@@ -470,46 +472,60 @@ export function createServerSettingsHost(
 export type BadgeVariant = "success" | "warning" | "danger" | "neutral";
 
 /** 上端の短い文。届かないときは §3.3 の文のまま、ほかは「Hub を使えません」。 */
-function hubShortText(status: TerminalServerStatus): string {
+function hubShortText(
+  status: TerminalServerStatus,
+  locale: DisplayLocale,
+): string {
   return status.server?.hub?.state === "unreachable"
-    ? "server から Hub に届きません"
-    : "Hub を使えません";
+    ? m.server_hub_unreachable({}, { locale })
+    : m.server_hub_unavailable({}, { locale });
 }
 
 /** 上端の表示（設計 §3 の 12: 「server: この端末」「接続中（名前）」「未接続」）。 */
 export function serverBadge(
   status: TerminalServerStatus | null,
   failed: boolean,
+  locale: DisplayLocale = "ja",
 ): { label: string; variant: BadgeVariant } {
-  if (failed) return { label: "server: 状態不明", variant: "warning" };
-  if (!status) return { label: "server: 確認中", variant: "neutral" };
+  const say = { locale };
+  if (failed) return { label: m.server_unknown({}, say), variant: "warning" };
+  if (!status) return { label: m.server_loading({}, say), variant: "neutral" };
   // server には届くが、server から Hub に届かない（§3.3）。
   const hub = hubLinkText(status);
   switch (status.state) {
     case "embedded":
       return hub
         ? {
-            label: `server: この端末（${hubShortText(status)}）`,
+            label: m.server_embedded_hub(
+              { hub: hubShortText(status, locale) },
+              say,
+            ),
             variant: "warning",
           }
-        : { label: "server: この端末", variant: "success" };
+        : { label: m.server_embedded({}, say), variant: "success" };
     case "connected":
       return hub
         ? {
-            label: `server: 接続中（${hubShortText(status)}）`,
+            label: m.server_connected(
+              { name: hubShortText(status, locale) },
+              say,
+            ),
             variant: "warning",
           }
         : {
-            label: `server: 接続中（${targetName(status.target?.url)}）`,
+            label: m.server_connected(
+              { name: targetName(status.target?.url, locale) },
+              say,
+            ),
             variant: "success",
           };
     case "disconnected":
       // 指紋の違いは接続し直しても直らないので、上端でも分ける（S9b-4b2）。
       if (status.reason === "certificate_mismatch")
-        return { label: "server: 証明書が違う", variant: "danger" };
-      return { label: "server: 未接続", variant: "danger" };
+        return { label: m.server_certificate({}, say), variant: "danger" };
+      return { label: m.server_disconnected({}, say), variant: "danger" };
     case "failed":
-      return { label: "server: 起動できない", variant: "danger" };
+      return { label: m.server_failed({}, say), variant: "danger" };
   }
 }
 
@@ -520,17 +536,21 @@ export function serverBadge(
  */
 export function hubLinkText(
   status: TerminalServerStatus | null,
+  locale: DisplayLocale = "ja",
 ): string | null {
   if (!status || (status.state !== "embedded" && status.state !== "connected"))
     return null;
   const state = status.server?.hub?.state;
   if (!state || state === "connected" || state === "unknown") return null;
-  return reasonText(`hub_${state}`);
+  return reasonText(`hub_${state}`, locale);
 }
 
 /** 接続先の URL のホスト（と既定でないポート）。読めなければ URL のまま。 */
-export function targetName(url: string | undefined): string {
-  if (!url) return "不明";
+export function targetName(
+  url: string | undefined,
+  locale: DisplayLocale = "ja",
+): string {
+  if (!url) return m.server_name_unknown({}, { locale });
   try {
     return new URL(url).host || url;
   } catch {
@@ -565,6 +585,34 @@ const REASONS: Record<string, string> = {
   server_stopped: "server は停止しました。",
 };
 
+const REASONS_EN: Record<string, string> = {
+  not_connected:
+    "Connecting to the server (the connection has just started, or is being made again).",
+  not_registered:
+    "This terminal is not registered with the server. Ask for approval in the server window of Editor, and have it approved on the server's terminal.",
+  unknown_terminal:
+    "The server no longer accepts this terminal's key. Ask for approval again in the server window of Editor.",
+  wrong_service:
+    "This is not the server in the settings (its serviceId differs). Check the connection settings.",
+  unreachable:
+    "The server cannot be reached. It reconnects automatically when it can be reached.",
+  invalid_setting:
+    "This connection setting cannot be used (the URL needs an IP address, and a server on another computer needs https:// and an approved registration). Check the server settings in Editor.",
+  certificate_mismatch:
+    "The server's certificate is different (nothing was sent). If the certificate was replaced, register again in the server window of Editor.",
+  setting_missing:
+    "There is no server connection setting. This terminal does not start a server until it is set in Editor.",
+  setting_unreadable:
+    "The server connection setting could not be read. This terminal does not start a server until it is set again in Editor.",
+  service_undetermined:
+    "The server was not started because the state of this terminal's server service is unknown.",
+  already_running:
+    "Another server is already running on the same data (an app of another user or session).",
+  profile_corrupt: "The server's data files could not be read.",
+  storage_failed: "The server's data or connection setting could not be saved.",
+  server_stopped: "The server has stopped.",
+};
+
 /** 埋め込みの server が待ち受けられなかったとき（この端末では使える）。 */
 export function listenErrorText(status: TerminalServerStatus): string | null {
   if (!status.listenError) return null;
@@ -572,10 +620,19 @@ export function listenErrorText(status: TerminalServerStatus): string | null {
 }
 
 /** 使えない理由の文。知らない理由はコードをそのまま添える。 */
-export function serverReasonText(status: TerminalServerStatus): string | null {
+export function serverReasonText(
+  status: TerminalServerStatus,
+  locale: DisplayLocale = "ja",
+): string | null {
   if (status.state === "embedded" || status.state === "connected") return null;
   const reason = status.reason ?? "";
-  return REASONS[reason] ?? `server を使えません（${reason || "理由不明"}）。`;
+  return (
+    (locale === "en" ? REASONS_EN : REASONS)[reason] ??
+    m.server_reason_unknown(
+      { reason: reason || m.server_reason_none({}, { locale }) },
+      { locale },
+    )
+  );
 }
 
 export function modeText(mode: ConnectionMode | null | undefined): string {

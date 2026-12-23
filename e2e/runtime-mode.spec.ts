@@ -1511,6 +1511,45 @@ test("a malformed frame is shown as such and the next good one recovers", async 
   await expect(stream).toHaveText("読取: 受信中");
 });
 
+test("the top bar follows the display language at once", async ({ page }) => {
+  const { without, send, badge, stream } = await openReading(page);
+  const bar = page.locator("header.runtime-bar");
+  await page.getByLabel("表示言語", { exact: true }).selectOption("en");
+  await expect(badge).toContainText("Hub: connected (tags: 3)");
+  await expect(badge).toHaveAttribute("lang", "en");
+  await expect(stream).toHaveText("Reading: receiving");
+  await expect(bar).toHaveAttribute("aria-label", "Runtime status");
+  // The alarm status and the alarm notice are not in the dictionary yet.
+  const texts = await bar.locator('[lang="en"]').evaluateAll((all) =>
+    all.map((e) => {
+      const shown = e.matches("summary") || !e.querySelector("[lang]");
+      return shown
+        ? `${(e as HTMLElement).innerText} ${e.getAttribute("title") ?? ""} ${e.getAttribute("aria-label") ?? ""}`
+        : "";
+    }),
+  );
+  expect(texts.length).toBeGreaterThan(8);
+  for (const text of texts) expect(text).not.toMatch(/[ぁ-んァ-ヶ一-龠]/);
+  await expect(page.locator("[data-server-entry]")).toContainText("Server:");
+  await expect(page.locator("[data-runtime-tagout-entry]")).toContainText(
+    "Tags",
+  );
+  await expect(page.locator("[data-runtime-write-entry]")).toContainText(
+    "Writes:",
+  );
+  await expect(page.locator("[data-runtime-recording]")).toContainText(
+    "Recording",
+  );
+
+  // What is shown already is told in the other language, not only what comes.
+  await send(without("reconnecting", "hub_unreachable"));
+  await expect(stream).toHaveText("Reading: the server cannot reach the Hub");
+  await expect(badge).toHaveText("Hub: reconnecting");
+  await page.getByLabel("Display language", { exact: true }).selectOption("ja");
+  await expect(stream).toHaveText("読取: server から Hub に届きません");
+  await expect(badge).toHaveText("Hub 再接続中");
+});
+
 test("a key revoked while Runtime reads drops the Hub badge and asks for Editor", async ({
   page,
 }) => {

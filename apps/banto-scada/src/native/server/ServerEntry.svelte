@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { StatusBadge } from "@banto/ui";
+  import type { DisplayLocale } from "../../lib/localization.svelte";
+  import * as m from "../../lib/paraglide/messages.js";
   import ServerStatusWindow from "./ServerStatusWindow.svelte";
   import { pairingsWaitingText, waitingCount } from "./pairing-approval";
   import {
@@ -25,12 +27,15 @@
     host,
     settings,
     allowed = false,
+    locale = "ja",
   }: {
     host: ServerHost;
     /** Editor だけが渡す（接続の設定の変更）。 */
     settings?: ServerSettingsHost;
     /** server の設定を変えてよい人か（Editor が渡す）。決めるのは host。 */
     allowed?: boolean;
+    /** 上端の表示の言語（Runtime が渡す）。窓の中は日本語。 */
+    locale?: DisplayLocale;
   } = $props();
 
   let status = $state.raw<TerminalServerStatus | null>(null);
@@ -45,13 +50,15 @@
   let waiting = $state(0);
   let pairingGeneration = 0;
   const waitingText = $derived(
-    pairingsWaitingText(waiting, settings !== undefined),
+    pairingsWaitingText(waiting, settings !== undefined, locale),
   );
 
-  const badge = $derived(serverBadge(status, statusError !== null));
+  const badge = $derived(serverBadge(status, statusError !== null, locale));
   /** 使えない理由（上端の title にも出す、S9b-4b2: 証明書の違いなど）。 */
   const reason = $derived(
-    status ? (serverReasonText(status) ?? hubLinkText(status)) : null,
+    status
+      ? (serverReasonText(status, locale) ?? hubLinkText(status, locale))
+      : null,
   );
 
   async function refresh() {
@@ -120,9 +127,11 @@
   class="server-entry"
   bind:this={entry}
   onclick={show}
-  title={status?.state === "embedded"
-    ? `${reason ? `${reason}\n` : ""}この端末で server を動かしています。押すと状態の窓を開きます`
-    : `${reason ? `${reason}\n` : ""}押すと server の状態の窓を開きます`}
+  title={(reason ? `${reason}\n` : "") +
+    (status?.state === "embedded"
+      ? m.server_open_embedded({}, { locale })
+      : m.server_open({}, { locale }))}
+  lang={locale}
   data-server-entry
   data-server-state={statusError ? "unknown" : (status?.state ?? "loading")}
   ><StatusBadge

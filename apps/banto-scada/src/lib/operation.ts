@@ -5,6 +5,7 @@
  * 送る前に同じ結果を画面に出すためだけに使う。
  */
 import type { EquipmentSlot, SlotType } from "./equipment";
+import type { DisplayLocale } from "./localization.svelte";
 import type { Project } from "./project";
 import type { SlotPresentation } from "./slot-presentation";
 import { tagSummary, type EquipmentTag } from "./tagout";
@@ -698,7 +699,54 @@ const reasonTexts: Record<string, string> = {
   key_not_found: "キーが見つかりません",
   credential_rejected: "Hub がキーを認めませんでした",
 };
-export function reasonText(code: string): string {
+/** The reasons the top bar shows of the Hub and the read: the server's link to
+ * its Hub, this terminal's to the server, and the SDK's error kinds. */
+const readReasonTextsEn: Record<string, string> = {
+  hub_unreachable: "the server cannot reach the Hub",
+  hub_key_invalid: "the Hub does not accept the server's read key",
+  hub_no_reader: "the server has no connection to a Hub",
+  hub_unsupported: "the Hub is not supported",
+  hub_unidentified: "the Hub cannot be identified (it needs an update)",
+  hub_changed: "the Hub has changed",
+  hub_unavailable: "the server cannot use the Hub now",
+  hub_pending: "waiting for values from the Hub",
+  server_unavailable: "scada-server cannot be used",
+  too_many_tags:
+    "too many tags (at most 4096 per terminal and 8192 per server)",
+  frame_too_large: "some tags are too large for the server to send",
+  section_timeout: "scada-server did not answer in time",
+  unknown_terminal: "scada-server does not accept this terminal",
+  not_registered: "this terminal is not registered with scada-server",
+  not_embedded: "this terminal does not run scada-server",
+  unreachable: "scada-server cannot be reached",
+  server_stopped: "scada-server has stopped",
+  wrong_service: "this is not the scada-server in the settings",
+  certificate_mismatch: "the certificate of scada-server is different",
+  setting_corrupt: "the scada-server settings could not be read",
+  setting_missing: "there are no scada-server settings",
+  invalid_setting: "the scada-server settings are not valid",
+  storage_failed: "scada-server cannot save its records",
+  internal: "internal error of scada-server",
+  invalid_secret: "the key format is not valid",
+  invalid_endpoint: "the connection setting is not valid",
+  invalid_tag_selection: "the tag selection is not valid",
+  duplicate_binding_key: "a tag is selected twice",
+  duplicate_requested_external_name: "a tag is selected twice",
+  duplicate_catalog_external_name: "the Hub has two tags with the same name",
+  binding_unresolved: "a tag was not found",
+  catalog_unavailable: "the tag list could not be read",
+  unauthorized: "the Hub did not accept the key",
+  transport: "cannot communicate with the Hub",
+  protocol_error: "the Hub's answer is not valid",
+  revision_mismatch: "the tag list versions do not match",
+  runtime_metadata_mismatch: "the Hub information does not match",
+  stopped: "the connection to the Hub has stopped",
+};
+export function reasonText(code: string, locale: DisplayLocale = "ja"): string {
+  if (locale === "en")
+    return Object.hasOwn(readReasonTextsEn, code)
+      ? readReasonTextsEn[code]
+      : `reason: ${code}`;
   return Object.hasOwn(reasonTexts, code)
     ? reasonTexts[code]
     : `不明な理由（${code}）`;
