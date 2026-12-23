@@ -11,7 +11,7 @@ import {
 } from "../../project-file-service";
 
 /** A host whose adopt behaves as App's: it calls `adopted` on the controller. */
-function setup(service?: ProjectFileService) {
+function setup(service?: ProjectFileService, draftPending = false) {
   const reports: { kind: string; text: string }[] = [];
   const refresh = vi.fn();
   let chosen = 0;
@@ -25,7 +25,7 @@ function setup(service?: ProjectFileService) {
         return state.generation;
       },
       store: new AssetStore(),
-      draftPending: false,
+      draftPending,
       fileService: service,
       alarmRefresh: refresh,
       chooseFile: () => chosen++,
@@ -540,4 +540,99 @@ it("requires a separate first save for an older Project, including after cancell
   await settle();
   expect(saves[0]).toMatchObject({ fileId: 77, saveAs: false });
   expect(opened.manifest.schemaVersion).toBe("0.37.0");
+});
+
+// デスクトップ版では、dialog プラグインが `window.confirm` を Promise を返す関数に
+// 差し替える。答える前に進まないこと、キャンセルでは適用の要求を送らないことを確かめる。
+describe("the alarm apply waits for the desktop confirmation", () => {
+  const occurrence = {
+    conditionId: "alarm:a",
+    occurrence: "round-1",
+    recurrence: 0,
+  };
+  /** 答えるまで決まらない確認の窓。 */
+  function desktopConfirm() {
+    const answers: ((ok: boolean) => void)[] = [];
+    const confirm = vi.fn(
+      () => new Promise<boolean>((resolve) => answers.push(resolve)),
+    );
+    vi.stubGlobal("window", { confirm });
+    return { confirm, answer: (ok: boolean) => answers.shift()!(ok) };
+  }
+  const cases: {
+    name: string;
+    draft: boolean;
+    first: AlarmApplyResult;
+    /** 確認の前に送ってよい要求の数（状態を尋ねる最初の 1 回）。 */
+    before: number;
+    confirmed: unknown;
+  }[] = [
+    {
+      name: "監視する Project の切替",
+      draft: false,
+      first: {
+        status: "switchConfirmationRequired",
+        monitoredProjectId: "project-a",
+      },
+      before: 1,
+      confirmed: {
+        fileId: 12,
+        confirmed: [],
+        confirmedSwitchFrom: "project-a",
+      },
+    },
+    {
+      name: "未確認の警報が終了する適用",
+      draft: false,
+      first: { status: "confirmationRequired", occurrences: [occurrence] },
+      before: 1,
+      confirmed: {
+        fileId: 12,
+        confirmed: [occurrence],
+        confirmedSwitchFrom: undefined,
+      },
+    },
+    {
+      name: "未保存の変更を除いた適用",
+      draft: true,
+      first: { status: "applied" },
+      before: 0,
+      confirmed: { fileId: 12, confirmed: [], confirmedSwitchFrom: undefined },
+    },
+  ];
+  for (const { name, draft, first, before, confirmed } of cases)
+    for (const ok of [false, true])
+      it(`${name}: ${ok ? "OK のときだけ送る" : "キャンセルでは送らない"}`, async () => {
+        const { confirm, answer } = desktopConfirm();
+        try {
+          const calls: unknown[] = [];
+          const { controller } = setup(
+            {
+              open: async () => null,
+              save: async () => ({ fileId: 12, fileName: "plant.json" }),
+              apply: async (fileId, confirmed, confirmedSwitchFrom) => {
+                calls.push({ fileId, confirmed, confirmedSwitchFrom });
+                return calls.length === 1 && before === 1
+                  ? first
+                  : { status: "applied" };
+              },
+            },
+            draft,
+          );
+          controller.save();
+          await settle();
+          const pending = controller.applyAlarm();
+          await settle();
+          // 窓は出ているが、まだ誰も答えていない。
+          expect(confirm).toHaveBeenCalledTimes(1);
+          expect(calls).toHaveLength(before);
+          expect(controller.alarmApplying).toBe(true);
+          answer(ok);
+          await pending;
+          expect(calls.slice(before)).toEqual(ok ? [confirmed] : []);
+          expect(controller.alarmApplying).toBe(false);
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      });
 });

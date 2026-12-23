@@ -1,4 +1,5 @@
 import { untrack } from "svelte";
+import { confirmDialog } from "../../confirm-dialog";
 import { downloadBlob } from "../../download";
 import { AssetStore } from "../../image-assets";
 import { readProjectFile, writeProjectPackage } from "../../project-package";
@@ -355,11 +356,19 @@ export function createProjectFilesController(host: ProjectFilesHost) {
         return;
       }
       if (
-        !window.confirm(
+        !(await confirmDialog(
           "現在のProjectの警報監視を停止し、このProjectへ切り替えますか？",
-        )
+        ))
       ) {
         host.report("info", "警報の監視先は切り替えていません。");
+        return;
+      }
+      // 答えを待つ間に、開いている Project が変わっていたら送らない。
+      if (fileId !== savedFileId) {
+        host.report(
+          "info",
+          "開いているProjectが変わりました。警報の状態を確認して再度適用してください。",
+        );
         return;
       }
       try {
@@ -382,7 +391,7 @@ export function createProjectFilesController(host: ProjectFilesHost) {
       return;
     }
     if (!host.fileService?.apply) return;
-    const yes = window.confirm(
+    const yes = await confirmDialog(
       `未確認 ${result.occurrences.length} 件が終了します。警報定義を適用しますか？`,
     );
     if (!yes) {
@@ -391,6 +400,13 @@ export function createProjectFilesController(host: ProjectFilesHost) {
         saved
           ? "Projectは保存しました。警報定義は適用していません。"
           : "警報定義は適用していません。",
+      );
+      return;
+    }
+    if (fileId !== savedFileId) {
+      host.report(
+        "info",
+        "開いているProjectが変わりました。警報の状態を確認して再度適用してください。",
       );
       return;
     }
@@ -429,21 +445,29 @@ export function createProjectFilesController(host: ProjectFilesHost) {
       );
       return;
     }
-    // host が読むのは保存済みのファイルなので、画面上の未保存の編集は適用されない。
-    if (
-      (projectChanged || host.draftPending) &&
-      !window.confirm(
-        "未保存の変更は適用されません。保存済みの内容で警報定義を適用しますか？",
-      )
-    ) {
-      host.report(
-        "info",
-        "警報定義は適用していません。保存してから適用してください。",
-      );
-      return;
-    }
+    // 確認の答えを待つ間も、次の適用を受けない。
     alarmApplying = true;
     try {
+      // host が読むのは保存済みのファイルなので、画面上の未保存の編集は適用されない。
+      if (
+        (projectChanged || host.draftPending) &&
+        !(await confirmDialog(
+          "未保存の変更は適用されません。保存済みの内容で警報定義を適用しますか？",
+        ))
+      ) {
+        host.report(
+          "info",
+          "警報定義は適用していません。保存してから適用してください。",
+        );
+        return;
+      }
+      if (fileId !== requestedFileId) {
+        host.report(
+          "info",
+          "開いているProjectが変わりました。警報の状態を確認して再度適用してください。",
+        );
+        return;
+      }
       await reportAlarmApply(
         await host.fileService.apply(requestedFileId, []),
         requestedFileId,
