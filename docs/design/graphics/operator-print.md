@@ -25,8 +25,8 @@
 `print-sheet.ts` の `createPrintSheet` が、表示中の枠の DOM を写して `body` の直下に置き、`print-sheet.css` の `@media print` が写しだけを見せる。画面を描き直さないので、刷るものは押した時点の見た目と同じになる。
 
 - 写しの `id` は付け替え、模様・切り抜きの参照を写しの中へ向ける。元の画面は印刷の間 `display: none` になり、元の側を指したままだと描かれない。
-- 写しは画面では見えず、操作も読み上げもされない（`visibility: hidden`・`inert`）。画像の読込みを待ってから（上限 3 秒）`window.print()` を呼ぶ。
-- 片付けは `afterprint`、次の印刷、運転表示を閉じたときに行う。
+- 写しは画面では見えず、操作も読み上げもされない（`visibility: hidden`・`inert`）。画像の読込みを待ってから（上限 3 秒）`window.print()` を呼ぶ。読めない画像があるときは、写しの上端とアプリの知らせに「読み込めない画像があります。図が欠けています。」を出して刷る。
+- 片付けは `afterprint` か、運転表示を閉じたときに行う。それまでは次の印刷を受け付けない。`window.print()` がすぐ返る環境で終わりの知らせが来ないときは、バーの「印刷を終了」で片付ける。`afterprint` は `window.print()` を呼ぶ直前から聞くので、前の印刷の遅れた知らせで準備中の写しは消えない。
 - 用紙の指定は名前付きの `@page operator-print` なので、ほかの画面の印刷には効かない。
 
 ## 印刷の窓を開いている間
@@ -45,7 +45,7 @@ Chromium 系では、`window.print()` の窓を閉じるまでページの処理
 ## 検証
 
 - 用紙への収まり: `print-sheet.test.ts`。行き先の判定: `nav-button.test.ts`、共通の契約 `examples/nav-button-cases.json`。
-- ブラウザ: `e2e/operator-print.spec.ts`（ボタンとバーから刷る、A4 横 1 枚の PDF になる、画面名と日時、id の参照、値が止まる、片付け、失敗の知らせ）。`window.print` は差し替えているので、OS の印刷の窓は通らない。
+- ブラウザ: `e2e/operator-print.spec.ts`（ボタンとバーから刷る、A4 横 1 枚の PDF になる、画面名と日時、id の参照、値が止まる、`window.print` がすぐ返る環境での重複の抑止と終了、背景と切抜きの画像、画像が読めないときの断り、失敗の知らせ）。`window.print` は差し替えているので、OS の印刷の窓は通らない。
 
 ## 未確認・後続
 

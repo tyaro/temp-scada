@@ -39,7 +39,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-[data-print-sheet] > header > time {
+[data-print-sheet] > header > time,
+[data-print-sheet] > header > strong {
   flex: none;
 }
 [data-print-sheet] > [data-print-frame] {

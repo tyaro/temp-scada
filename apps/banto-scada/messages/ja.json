@@ -8,6 +8,8 @@
   "operator_alarms": "アラーム一覧",
   "operator_print": "印刷",
   "operator_printing": "印刷の画面を閉じるまで、値と警報の表示は更新されません。",
+  "operator_print_end": "印刷を終了",
+  "operator_print_image_missing": "読み込めない画像があります。図が欠けています。",
   "operator_print_failed": "印刷の画面を開けませんでした。",
   "operator_exit": "運転表示を終了（Esc）",
   "operator_missing": "表示する画面が見つかりません。",

@@ -237,28 +237,33 @@
   // 印刷（#314）。押した時点の枠と主画面の写しを A4 横 1 枚で刷る。
   let frame = $state<HTMLElement>();
   let printing = $state(false);
+  /** 印刷の窓を開く命令が戻ったのに、刷り終わりの知らせがまだ来ていない。 */
+  let printPending = $state(false);
   let discardSheet: (() => void) | undefined;
   async function print() {
     if (printing || !frame || !main || !layout) return;
     printing = true;
-    discardSheet?.();
     const sheet = createPrintSheet(frame, layout.frame, {
       name: main.name,
       nameLang: screenDisplayName(main, defaultLocale, locale).lang,
       at: new Date(),
       locale,
+      imageMissing: m.operator_print_image_missing({}, { locale }),
     });
     discardSheet = sheet.discard;
     try {
       // 印刷の窓を開いている間は画面が止まるので、画像と断りの帯を先に描かせる。
-      await sheet.ready();
+      const complete = await sheet.ready();
       if (sheet.discarded()) return;
-      await window.print();
+      if (!complete) onmessage(m.operator_print_image_missing({}, { locale }));
+      const printed = sheet.print();
+      printPending = true;
+      await printed;
     } catch {
       sheet.discard();
       onmessage(m.operator_print_failed({}, { locale }));
     } finally {
-      printing = false;
+      printing = printPending = false;
     }
   }
   onDestroy(() => discardSheet?.());
@@ -392,6 +397,9 @@
       >{/if}
     {#if printing}<span class="printing" role="status"
         >{m.operator_printing({}, { locale })}</span
+      >{/if}
+    {#if printPending}<button type="button" onclick={() => discardSheet?.()}
+        >{m.operator_print_end({}, { locale })}</button
       >{/if}
     <div class="actions">
       <select

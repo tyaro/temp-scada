@@ -82,9 +82,22 @@ const nextPaint = () =>
     );
   });
 
+/** 写しの画像が描ける状態になるのを待つ。読めなければ失敗にする。 */
+async function loadImage(
+  image: HTMLImageElement | SVGImageElement,
+): Promise<void> {
+  // SVG の image に decode があるのは Chromium 系だけ。ほかは同じ URL を読んで確かめる。
+  if ("decode" in image) return (image as HTMLImageElement).decode();
+  const probe = new Image();
+  probe.src = (image as SVGImageElement).href.baseVal;
+  return probe.decode();
+}
+
 export interface PrintSheet {
-  /** 画像の読込みと、画面の描き直しを待つ。 */
-  ready(): Promise<void>;
+  /** 画像の読込みと、画面の描き直しを待つ。読めない画像があれば写しに断りを入れて false。 */
+  ready(): Promise<boolean>;
+  /** 印刷の窓を開き、刷り終わる（`afterprint`）か片付けるまで待つ。 */
+  print(): Promise<void>;
   discard(): void;
   discarded(): boolean;
 }
@@ -92,7 +105,14 @@ export interface PrintSheet {
 export function createPrintSheet(
   frame: HTMLElement,
   size: Size,
-  title: { name: string; nameLang: string; at: Date; locale: string },
+  title: {
+    name: string;
+    nameLang: string;
+    at: Date;
+    locale: string;
+    /** 読めない画像があるときに刷る断り。 */
+    imageMissing: string;
+  },
 ): PrintSheet {
   const sheet = document.createElement("section");
   sheet.dataset.printSheet = "";
@@ -127,15 +147,16 @@ export function createPrintSheet(
   document.documentElement.dataset.printingOperator = "";
 
   let discarded = false;
+  let finish!: () => void;
+  const finished = new Promise<void>((resolve) => (finish = resolve));
   const discard = () => {
     if (discarded) return;
     discarded = true;
     window.removeEventListener("afterprint", discard);
     sheet.remove();
     delete document.documentElement.dataset.printingOperator;
+    finish();
   };
-  // 印刷の窓をすぐ返す環境でも刷り終わるまで残すため、片付けは afterprint で行う。
-  window.addEventListener("afterprint", discard);
 
   return {
     async ready() {
@@ -143,20 +164,33 @@ export function createPrintSheet(
         ...copy.querySelectorAll<HTMLImageElement | SVGImageElement>(
           "img, image",
         ),
-      ].map((image) =>
-        "decode" in image
-          ? (image as HTMLImageElement).decode().catch(() => {})
-          : undefined,
-      );
+      ];
       let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        Promise.all(images),
-        new Promise((resolve) => {
-          timer = setTimeout(resolve, IMAGE_TIMEOUT_MS);
+      const complete = await Promise.race([
+        Promise.all(images.map(loadImage)).then(
+          () => true,
+          () => false,
+        ),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), IMAGE_TIMEOUT_MS);
         }),
       ]);
       clearTimeout(timer);
+      if (!complete) {
+        // 欠けた図を正常な記録と取り違えないよう、刷る側にも断りを入れる。
+        const note = document.createElement("strong");
+        note.textContent = title.imageMissing;
+        time.before(note);
+      }
       await nextPaint();
+      return complete;
+    },
+    async print() {
+      // 呼ぶ直前から聞く。前の印刷の遅れた afterprint で、準備中の写しを消さない。
+      window.addEventListener("afterprint", discard);
+      await window.print();
+      // すぐ返る環境では、刷り終わる（または取り消す）まで写しを残す。
+      await finished;
     },
     discard,
     discarded: () => discarded,
