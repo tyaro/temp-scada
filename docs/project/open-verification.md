@@ -26,6 +26,7 @@
 
 更新の前に、[運用手順書](../guides/operations-runbook.md) §7.2 の控えを必ず取る。
 
+- [ ] **先に確かめる: デスクトップ版の確認の窓**。上流の banto-industrial#1646（確認の窓が出ずに削除などが実行される）と同じ形が SCADA にある。`src-tauri` の dialog プラグインは 2.8.4 で、`project-files.svelte.ts` の 3 か所（監視する Project の切替、未確認の警報の終了を伴う適用、未保存の変更を除いた適用）が `window.confirm` の戻り値を真偽値として使う。戻り値が Promise なら常に真になり、確認が素通りする。SCADA での再現は未確認。隔離した実 Windows・WebView2 で、3 か所とも「キャンセルでは適用の要求を送らない」「OK のときだけ送る」を確かめ、素通りするなら直す。**これが済むまで、実機の最新版への更新と警報の適用を始めない**
 - [ ] SCADA を最新の `work` に上げる
 - [ ] V1: 既存の DB の Windows・WebView2 で起動・ログイン・メニューとドック、Hub が応答しなくても読取りが続くこと
 - [ ] #595: トレンドの 1 時間の連続表示
@@ -71,8 +72,8 @@
 
 - **S10b**（[設計](../design/runtime/server-automation.md)）:
   - 実機受入の前に決める: server が止まっている間に PLC が要求を落として次を立てると、起動後に前の未送信の結果を返し得る。PLC 側の運用条件で防ぐか、停止時の回復の仕様を変えるか。
-  - C（レシピ）: Hub の口は 2026-12-19 に上流へ入った（banto-industrial#1581・#1590）。公開済みの alpha.9 には入っていないので、結合の確認には次の版が要る。
-  - B（バッチ記録）: Hub の口（banto-industrial#1580）を待つ。始める前に、バッチの識別を再利用する現場が無いかを確かめる。
+  - B（バッチ記録）・C（レシピ）: Hub の口は、2026-12-24 に公開された [alpha.10](https://github.com/tyaro/banto-industrial/releases/tag/v0.3.0-alpha.10) に両方入った（レシピの照会 banto-industrial#1581、バッチの登録 banto-industrial#1580）。上流の実装待ちではなくなった。残りは SCADA 側の実装と、alpha.10 との結合の受入: DB 操作専用キーの配備、起動時はバッチの登録の受付が止まっていること、結果が分からないときの受付の停止と照合・復旧。PLC・実 DB との結合は未実施。
+  - B を始める前に、バッチの識別を再利用する現場が無いかを確かめる。
   - アンサー回路を模擬 PLC 側に置く案は未決。
   - 制約: 適用の直前に別のアプリが Project ファイルを書き換えた場合は検出しない。
 - **日締め**（industrial#1209、[実装状況](implementation-status.md#確定履歴の日別転記industrial-1209)）: 既定は無効（feature `committed-day` と環境変数の両方が要る）。実運用のデータ・負荷と電源断は未検証。
@@ -89,5 +90,5 @@
 
 - **banto-industrial#1622**（警報の名前と文言の日英）: 決まった形と、SCADA は訳を警報サーバーへ送っていないことを[伝えた](https://github.com/tyaro/banto-industrial/issues/1622#issuecomment-7983963311)。返事待ち: 欄の形、訳だけの変更で hash・revision を進めるか、履歴に写しを残すか。決まったら SCADA の送り方を合わせる。
 - **banto-industrial#1209**（SCADA Host への組み込み）: 日締めの結合が終わったことを[伝えた](https://github.com/tyaro/banto-industrial/issues/1209#issuecomment-7983964403)。残る部品の時期と、別リポジトリのまま続けるかはオーナーの判断待ち。
-- **banto-industrial#1580**（バッチ記録の DB Command）: 必要なことは伝えてある。対応待ち。
+- **banto-industrial#1580**（バッチ記録の DB Command）: alpha.10 で公開された。返事待ちではなくなり、残りは上の「残課題」の S10b の結合の受入。
 - Banto へ出した件はすべて閉じている。
