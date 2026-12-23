@@ -16,7 +16,11 @@ import {
   runtimeRecordingBadge,
   type RuntimeRecordingView,
 } from "./recording-status";
-import { projectFailureText, runtimeHubView } from "./runtime-state";
+import {
+  alarmDefinitionNotice,
+  projectFailureText,
+  runtimeHubView,
+} from "./runtime-state";
 
 const japanese = /[ぁ-んァ-ヶ一-龠]/;
 const server = (value: object) => value as unknown as TerminalServerStatus;
@@ -132,6 +136,9 @@ it("gives every status of the top bar in English, with no Japanese left", () => 
     pairingsWaitingText(2, false, "en"),
     pairingsWaitingText(2, true, "en"),
     automationBadge({ kind: "failed", reason: "読めません" } as never, "en"),
+    ...["notApplied", "otherProject", "differs", "x"].map((match) =>
+      alarmDefinitionNotice(match, "en"),
+    ),
     ...["unreadable", "invalidFormat", "x"].map((reason) =>
       projectFailureText(reason, "en"),
     ),

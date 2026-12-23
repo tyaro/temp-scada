@@ -17,9 +17,18 @@
   const patternId = `alarm-banner-unknown-${uid}`;
   // 運転表示の中では、その言語の訳を出す。編集の画面は原文。
   const displayLocale = getDisplayLocale();
-  const view: AlarmBannerView = $derived(
-    alarmBannerViewOf(displayLocale?.() ?? null),
-  );
+  const locale = $derived(displayLocale?.() ?? null);
+  const view: AlarmBannerView = $derived(alarmBannerViewOf(locale));
+  // 名前とメッセージは別々に訳があり、無い方は原文。両方が表示言語のときだけその言語とし、
+  // 原文が混ざる文には付けない（親の `lang` は Project の原文の言語）。
+  const language = $derived.by(() => {
+    const selected = view.selected;
+    if (!locale || !selected) return locale ?? undefined;
+    const translated =
+      selected.nameLang === locale &&
+      (!selected.message || selected.messageLang === locale);
+    return translated ? locale : undefined;
+  });
 
   /** 小札と同じ severity の配色（発生中の地と文字、復帰・未確認の文字と枠）。 */
   const SEVERITY = {
@@ -161,6 +170,7 @@
   data-alarm-condition={view.selected?.conditionId}
   role="img"
   aria-label={view.label}
+  lang={language}
   class:blink
 >
   <title>{view.label}</title>
@@ -227,7 +237,7 @@
       aria-hidden="true"
       ><text
         data-alarm-banner-main
-        lang={view.selected?.nameLang}
+        lang={language}
         x={PAD}
         y={height / 2}
         dominant-baseline="central"
@@ -241,6 +251,7 @@
     {#if view.count}
       <text
         data-alarm-banner-count
+        lang={locale ?? undefined}
         aria-hidden="true"
         x={layout.countEnd}
         y={height / 2}
@@ -254,7 +265,11 @@
       >
     {/if}
     {#if view.unavailable}
-      <g data-alarm-banner-unavailable aria-hidden="true">
+      <g
+        data-alarm-banner-unavailable
+        lang={locale ?? undefined}
+        aria-hidden="true"
+      >
         <rect
           x={layout.chipX}
           y={chipInset}

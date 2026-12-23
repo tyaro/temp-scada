@@ -1590,7 +1590,7 @@
     feed: () => alarmFeed,
     projectId: () => project.manifest.projectId,
     onerror: (message) => report("error", message),
-    override: () => provisionalGate.view?.heading ?? null,
+    override: () => provisionalGate.view?.kind ?? null,
   });
   const alarmSnapshot = $derived(alarms.snapshot);
   const refreshAlarm = alarms.refresh;

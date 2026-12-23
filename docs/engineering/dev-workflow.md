@@ -41,6 +41,7 @@
 
 ## 不安定な試験と CI
 
+- 試験の途中で窓が閉じる・要素が消えて戻らないときは、負荷と決める前に trace の console を見る。`[vite] hot updated` があれば、試験の最中に開発サーバーの読むファイルが書き換わっている。`[vite] connecting...` が 2 回出ていれば、ページごと読み込み直されている。`operator-embed.spec.ts` と `release-csp.spec.ts` は試験中にビルドをするので、辞書の生成物（`src/lib/paraglide/`）は作り方で中身が変わらないようにしてある（`vite.i18n.ts` の `isDevelopment`、#658）。`--fully-parallel` では、この spec のビルドどうしが同じ出力を消し合って落ちるので付けない。
 - e2e（ローカルの全体実行で負荷に依存して落ちる。再実行で合格）: `selection-context.spec.ts:169`、asset-clipboard、background-image、binding-references、favorites、image-crop-gesture、panel-visibility、selection-paint-alpha。初回の light-theme の試験は dev server の初回ビルドで 30 秒の時間切れになることがある。runtime-mode の購読の失敗の 2 件（763・1055 行目）は全体実行で 1 回落ち、単独で合格した。
 - Rust（負荷に依存。単独や `--test-threads=2` では合格。CI で落ちたら再実行）: `the_first_setup_maps_applies_and_records_ticks`、`registry_call_inspection_recovers_lost_cancel_attach_and_control_acks`、`registry_discard_lease_registered_then_expired_is_never_reissued`。src-tauri の `a_known_file_is_overwritten_without_a_dialog` も 1 回だけ落ちた。
 - GitHub の runner が `*.ubuntu.com` を名前解決できず、`playwright install --with-deps` で止まることがある。失敗した job だけ再実行する。

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   ALARM_SETTINGS_DEFAULTS,
-  ALARM_SOUND_FALLBACK_NOTICE,
   alarmRetentionStatusText,
   alarmSettingsEntryReason,
   alarmSettingsForm,
@@ -137,7 +136,7 @@ describe("文言", () => {
     ).toBeNull();
     expect(
       alarmSoundFallbackNotice({ kind: "custom", fallback: "hashMismatch" }),
-    ).toBe(ALARM_SOUND_FALLBACK_NOTICE);
+    ).toBe("設定の音を鳴らせないため、既定の音で鳴らしています");
   });
 
   it("保持の現況", () => {

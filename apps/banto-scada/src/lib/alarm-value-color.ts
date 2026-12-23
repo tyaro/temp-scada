@@ -1,5 +1,8 @@
 import type { AlarmSnapshot } from "./alarm-mirror";
+import type { DisplayLocale } from "./localization.svelte";
+import * as m from "./paraglide/messages.js";
 import {
+  alarmStateText,
   alarmConditionView,
   alarmViewText,
   type AlarmView,
@@ -59,8 +62,8 @@ function isActive(view: AlarmView): boolean {
   return view.state === "activeUnacked" || view.state === "activeAcked";
 }
 
-function rowText(row: Row): string {
-  const text = alarmViewText(row.view);
+function rowText(row: Row, locale: DisplayLocale): string {
+  const text = alarmViewText(row.view, locale);
   return row.limit ? `${LIMIT_LABELS[row.limit]} ${text}` : text;
 }
 
@@ -74,6 +77,7 @@ export function alarmValueColor(
   snapshot: AlarmSnapshot | null,
   projectId: string,
   blinkUnacked: boolean,
+  locale: DisplayLocale = "ja",
 ): AlarmValueColor {
   const { id } = definition;
   const candidates = new Map<string, AlarmLimitKey | null>();
@@ -94,7 +98,8 @@ export function alarmValueColor(
   });
   rows.sort(compareRows);
 
-  const prefix = `警報 ${definition.name}: `;
+  const prefix = m.value_color_prefix({ name: definition.name }, { locale });
+  const normal = alarmStateText("normal", locale);
   if (rows.length === 0) {
     // 限界の無いしきい値の定義。Engine 側の状態が不明のときだけ不明にする。
     const probe = alarmConditionView(snapshot, projectId, id);
@@ -102,7 +107,7 @@ export function alarmValueColor(
     return {
       tone: unknown ? "unknown" : "normal",
       blink: false,
-      title: prefix + (unknown ? alarmViewText(probe) : "正常"),
+      title: prefix + (unknown ? alarmViewText(probe, locale) : normal),
     };
   }
 
@@ -120,10 +125,12 @@ export function alarmValueColor(
   const title =
     prefix +
     (abnormal.length === 0
-      ? "正常"
+      ? normal
       : allUnknown
-        ? alarmViewText(rows[0].view)
-        : abnormal.map(rowText).join("、"));
+        ? alarmViewText(rows[0].view, locale)
+        : abnormal
+            .map((row) => rowText(row, locale))
+            .join(locale === "en" ? "; " : "、"));
 
   return {
     tone: active ? "severity" : uncertain ? "unknown" : "normal",

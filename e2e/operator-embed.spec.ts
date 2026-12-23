@@ -5,6 +5,8 @@ import { resolve } from "node:path";
 
 test.beforeAll(() => {
   test.setTimeout(120_000);
+  const generated = "apps/banto-scada/src/lib/paraglide/runtime.js";
+  const before = readFileSync(generated, "utf8");
   execFileSync(
     process.execPath,
     [
@@ -15,6 +17,9 @@ test.beforeAll(() => {
     ],
     { cwd: resolve("apps/banto-scada") },
   );
+  // The dev server reads the same generated file: rewritten here, it would
+  // hot-update the pages of the tests that run beside these (vite.i18n.ts).
+  expect(readFileSync(generated, "utf8") === before).toBe(true);
 });
 test("embedded diagrams isolate language, report the initial screen, and survive sibling teardown", async ({
   page,
@@ -461,7 +466,10 @@ test("a browser terminal shows the applied alarm translations in its language, t
   await page.locator("#view").click();
   await expect(banner).toHaveAttribute("aria-label", /ポンプ 1/);
   await page.getByLabel("表示言語", { exact: true }).selectOption("en");
-  await expect(banner).toHaveAttribute("aria-label", /Pump 1 Pump has failed/);
+  await expect(banner).toHaveAttribute(
+    "aria-label",
+    /^Latest alarm: .+ Pump 1 Pump has failed \/ Alarms: 1 \(unacked: 1\)$/,
+  );
 
   // The list follows the language chosen in the diagram at once.
   await page.locator("#back").click();
