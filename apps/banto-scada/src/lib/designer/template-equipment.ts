@@ -31,6 +31,39 @@ export function sameTypeEquipment(
   return items.filter((item) => item.typeId === typeId);
 }
 
+type Field = { key: string; from: string };
+
+/** 今の表が使っている機器。共通から行ごとへ替える機器は、もう共通でないと見る。 */
+const sharedIds = (template: ScreenTemplate, fields: readonly Field[]) =>
+  (template.sharedEquipment ?? []).filter(
+    (id) => !fields.some(({ from }) => from === id),
+  );
+const rowIds = (template: ScreenTemplate) =>
+  template.instances.flatMap((row) => Object.values(row.equipment ?? {}));
+
+/** 選んだ機器の重なり・共通との衝突の説明。確定できるときは `null`。 */
+export function templateEquipmentProblem(
+  project: Pick<Project, "equipment">,
+  template: ScreenTemplate,
+  fields: readonly Field[],
+  chosen: Readonly<Record<string, string>>,
+): string | null {
+  const shared = new Set(sharedIds(template, fields));
+  const taken = new Set(rowIds(template));
+  const seen = new Set<string>();
+  for (const { key } of fields) {
+    const id = chosen[key];
+    if (!id) continue;
+    const code = project.equipment?.find((item) => item.id === id)?.code;
+    if (shared.has(id))
+      return `機器「${code}」は全ページで共通の機器なので選べません`;
+    if (taken.has(id)) return `機器「${code}」はほかの行で使っています`;
+    if (seen.has(id)) return `機器「${code}」を 2 か所で選んでいます`;
+    seen.add(id);
+  }
+  return null;
+}
+
 /**
  * 機器を選ぶ欄の候補。欄ごとに、まだどの行も使っていない同じ種別の機器を台帳の順に
  * 割り当てる（ひな形に置いた機器自身が空いていれば、それを先に使う）。無ければ空。
@@ -39,15 +72,9 @@ export function sameTypeEquipment(
 export function suggestTemplateEquipment(
   project: Pick<Project, "equipment">,
   template: ScreenTemplate,
-  fields: readonly { key: string; from: string }[],
+  fields: readonly Field[],
 ): Record<string, string> {
-  const taken = new Set([
-    // 共通から行ごとへ替える機器は、もう共通ではないものとして選べる。
-    ...(template.sharedEquipment ?? []).filter(
-      (id) => !fields.some(({ from }) => from === id),
-    ),
-    ...template.instances.flatMap((row) => Object.values(row.equipment ?? {})),
-  ]);
+  const taken = new Set([...sharedIds(template, fields), ...rowIds(template)]);
   return Object.fromEntries(
     fields.map(({ key, from }) => {
       const free = sameTypeEquipment(project, from).filter(

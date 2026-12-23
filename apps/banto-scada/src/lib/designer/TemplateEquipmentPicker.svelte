@@ -5,6 +5,7 @@
   import {
     sameTypeEquipment,
     suggestTemplateEquipment,
+    templateEquipmentProblem,
   } from "./template-equipment";
   // 行を足す・機器の列を足すときに、行ごとの機器を選ぶ欄（#536 T2）。書込みの宛先に
   // なるので、候補は入れておくが、決めるのは利用者が確定のボタンを押したとき。
@@ -32,6 +33,9 @@
     untrack(() => suggestTemplateEquipment(project, template, fields)),
   );
   const complete = $derived(fields.every(({ key }) => chosen[key]));
+  const problem = $derived(
+    templateEquipmentProblem(project, template, fields, chosen),
+  );
 </script>
 
 <div class="picker" role="group" aria-label={title}>
@@ -49,11 +53,13 @@
   {/each}
   <button
     type="button"
-    disabled={disabled || !complete}
+    disabled={disabled || !complete || !!problem}
     onclick={() => onconfirm({ ...chosen })}>{confirm}</button
   >
   <button type="button" onclick={oncancel}>やめる</button>
-  {#if !complete}
+  {#if problem}
+    <p class="problem" role="alert">{problem}</p>
+  {:else if !complete}
     <p>
       同じ種別の空いている機器が足りないときは、機器台帳で機器を足してください。
     </p>
@@ -80,6 +86,9 @@
     flex-basis: 100%;
     margin: 0;
     color: var(--banto-text-muted);
+  }
+  .problem {
+    color: var(--banto-danger);
   }
   select,
   button {

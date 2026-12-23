@@ -2,6 +2,7 @@ import { operatorFrameRole } from "../operator-frame";
 import type { Project, ProjectLocale, Screen } from "../project";
 import { enableProjectTranslation } from "../screen-localization";
 import {
+  checkTemplateEquipment,
   rewriteTemplateTexts,
   screenEquipmentIds,
   substituteTemplateText,
@@ -186,6 +187,7 @@ export function applyScreenTemplateCommand(
       ...(command.equipment ? { equipment: { ...command.equipment } } : {}),
     });
     dropEmptyEquipment(template);
+    if (command.equipment) checkTemplateEquipment(next, screen);
     return "finish";
   }
   if (command.type === "set-template-equipment") {
@@ -204,15 +206,24 @@ export function applyScreenTemplateCommand(
       row.equipment = equipment;
     }
     dropEmptyEquipment(template);
+    if (targets) checkTemplateEquipment(next, screen);
     return "finish";
   }
   if (command.type === "set-template-values") {
+    const before = JSON.stringify(
+      template.instances.map((row) => row.equipment ?? {}),
+    );
     for (const [rowId, given] of Object.entries(command.equipment ?? {})) {
       const row = findRow(template, rowId);
       row.equipment = Object.fromEntries(
         Object.entries({ ...row.equipment, ...given }).filter(([, id]) => id),
       );
     }
+    if (
+      before !==
+      JSON.stringify(template.instances.map((row) => row.equipment ?? {}))
+    )
+      checkTemplateEquipment(next, screen);
     dropEmptyEquipment(template);
     for (const [rowId, values] of Object.entries(command.values))
       Object.assign(findRow(template, rowId).values, values);
@@ -248,6 +259,7 @@ export function applyScreenTemplateCommand(
       ...(command.equipment ? { equipment: { ...command.equipment } } : {}),
     });
     dropEmptyEquipment(template);
+    if (command.equipment) checkTemplateEquipment(next, screen);
     return "finish";
   }
   if (command.type === "remove-template-row") {

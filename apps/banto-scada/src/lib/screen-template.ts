@@ -293,6 +293,22 @@ export function templateRowScreen(
   return shown;
 }
 
+/**
+ * 行の機器を選ぶ編集の検査（#669 レビュー）。展開の検査は画面で使う機器の対応だけを
+ * 見るが、新しく選ぶときは、まだ部品を置いていない機器の重なり・共通との衝突も断る。
+ */
+export function checkTemplateEquipment(project: Project, screen: Screen): void {
+  const rows = screen.template?.instances ?? [];
+  const check = equipmentRows(
+    project,
+    screen,
+    rows.flatMap((row) => Object.keys(row.equipment ?? {})),
+  );
+  rows.forEach((row, index) =>
+    within(`${index + 1} 行目`, () => check(row, index + 1)),
+  );
+}
+
 /** エラーに場所を添える。 */
 function within<T>(place: string, run: () => T): T {
   try {
@@ -339,7 +355,12 @@ export function screenEquipmentIds(screen: Pick<Screen, "objects">): string[] {
  * 先を返す関数（行の順に呼ぶ）。画面で使っていない機器の対応は、台帳にあることだけを
  * 確かめて、展開には使わない。
  */
-function equipmentRows(saved: Project, screen: Screen) {
+function equipmentRows(
+  saved: Project,
+  screen: Screen,
+  /** 画面で使っていなくても確かめる機器（対応の無い行は許す）。 */
+  unused: readonly string[] = [],
+) {
   const ledger = new Map(
     (saved.equipment ?? []).map((item) => [item.id, item]),
   );
@@ -363,9 +384,10 @@ function equipmentRows(saved: Project, screen: Screen) {
         );
     }
     const targets = new Map<string, string>();
-    for (const from of paged) {
+    for (const from of new Set([...paged, ...unused])) {
       const source = ledger.get(from)!;
       const to = given.get(from);
+      if (to === undefined && !paged.includes(from)) continue;
       if (to === undefined)
         throw new Error(
           `機器「${source.code}」に対応する機器がありません。ひな形の表で、行ごとの機器か全ページで共通かを選んでください`,

@@ -101,6 +101,13 @@
       ? `${template.instances.findIndex(({ id }) => id === copyOf) + 1} 行目を写した行の機器`
       : "足す行の機器";
   });
+  /**
+   * 未適用の入力を片付けてから行う。`edit` に任せると、片付けた後の適用の成否が
+   * 戻らず、成功した後の後始末（欄を閉じるなど）ができない（#669 レビュー）。
+   */
+  function settled(run: () => void) {
+    if (drafts.allow(run)) run();
+  }
   function addRow(copyOf?: string) {
     if (columns.length) picking = { kind: "row", copyOf };
     else insertRow(copyOf);
@@ -129,20 +136,25 @@
     });
   }
   function confirmPick(chosen: Record<string, string>) {
-    if (!picking) return;
-    if (
-      picking.kind === "column"
-        ? setEquipment(picking.from, chosen)
-        : insertRow(picking.copyOf, chosen)
-    ) {
-      picking = null;
-      newEquipment = "";
-    }
+    const target = picking;
+    if (!target) return;
+    settled(() => {
+      if (
+        target.kind === "column"
+          ? setEquipment(target.from, chosen)
+          : insertRow(target.copyOf, chosen)
+      ) {
+        picking = null;
+        newEquipment = "";
+      }
+    });
   }
   function addParameter() {
     const name = newName.trim();
-    if (edit({ type: "add-template-parameter", screenId: screen.id, name }))
-      newName = "";
+    settled(() => {
+      if (edit({ type: "add-template-parameter", screenId: screen.id, name }))
+        newName = "";
+    });
   }
   function startRename(name: string) {
     renaming = name;
@@ -154,16 +166,19 @@
     );
   }
   function rename() {
-    if (disabled || renaming === null) return;
-    if (
-      edit({
-        type: "rename-template-parameter",
-        screenId: screen.id,
-        name: renaming,
-        newName: renamed.trim(),
-      })
-    )
-      renaming = null;
+    const name = renaming;
+    if (disabled || name === null) return;
+    settled(() => {
+      if (
+        edit({
+          type: "rename-template-parameter",
+          screenId: screen.id,
+          name,
+          newName: renamed.trim(),
+        })
+      )
+        renaming = null;
+    });
   }
   function enter(event: KeyboardEvent, run: () => void) {
     if (event.key !== "Enter" || event.isComposing || event.keyCode === 229)
@@ -300,7 +315,10 @@
           type="button"
           disabled={disabled || !newEquipment}
           onclick={() => {
-            if (setEquipment(newEquipment, "shared")) newEquipment = "";
+            const equipmentId = newEquipment;
+            settled(() => {
+              if (setEquipment(equipmentId, "shared")) newEquipment = "";
+            });
           }}>全ページで共通にする</button
         >
       </span>
