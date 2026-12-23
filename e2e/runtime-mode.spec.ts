@@ -8,7 +8,7 @@ import rawCases from "../examples/history-query-cases.json" with { type: "json" 
  * with the wire shapes of `runtime.rs` / `main.rs` / `app_mode.rs`.
  */
 interface RuntimeHostOptions {
-  project?: "opened" | "unreadable" | "invalidBody" | "noScreen";
+  project?: "opened" | "unreadable" | "invalidBody" | "noScreen" | "noTags";
   hub?: "connected" | "reconnectInEditor";
   alarm?: "notApplied" | "otherProject" | "differs" | "same";
   /** `failOnce`: the first `runtime_read_start` fails, later ones succeed. */
@@ -879,29 +879,43 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         projectId: sample.manifest.projectId,
       },
       projectJson: JSON.stringify(
-        options.project === "noScreen"
+        options.project === "noTags"
           ? {
               ...sample,
+              equipment: [],
+              equipmentTypes: [],
               screens: [
                 {
                   ...sample.screens[0],
                   objects: sample.screens[0].objects.filter(
-                    (o) =>
-                      o.shape.type !== "navButton" &&
-                      o.shape.type !== "screenView",
+                    (o) => o.shape.type === "text" && !("binding" in o.shape),
                   ),
                 },
               ],
-              operatorFrame: { headerScreenId: sample.screens[0].id },
             }
-          : options.operation
-            ? operationProject(
-                options.pressWrite,
-                options.switchShape,
-                options.tableCell,
-                options.batchTable,
-              )
-            : sample,
+          : options.project === "noScreen"
+            ? {
+                ...sample,
+                screens: [
+                  {
+                    ...sample.screens[0],
+                    objects: sample.screens[0].objects.filter(
+                      (o) =>
+                        o.shape.type !== "navButton" &&
+                        o.shape.type !== "screenView",
+                    ),
+                  },
+                ],
+                operatorFrame: { headerScreenId: sample.screens[0].id },
+              }
+            : options.operation
+              ? operationProject(
+                  options.pressWrite,
+                  options.switchShape,
+                  options.tableCell,
+                  options.batchTable,
+                )
+              : sample,
       ),
       historyResult: rawCases[0].expected as any,
       readUpdate:
@@ -1383,8 +1397,8 @@ test("the authentication popover at the right of the bar stays inside the window
 });
 
 /** Runtime reading from the mock Hub, and the frames of a read that lost it. */
-async function openReading(page: Page) {
-  await mockRuntimeHost(page);
+async function openReading(page: Page, project?: "noTags") {
+  await mockRuntimeHost(page, { project });
   await page.goto("/runtime.html");
   await expect
     .poll(() =>
@@ -1429,8 +1443,10 @@ async function openReading(page: Page) {
   const message = page.locator("[data-runtime-hub-message]");
   const stream = page.locator("[data-runtime-stream]");
 
-  await send(good);
-  await expect(stream).toHaveText("読取: 受信中");
+  if (!project) {
+    await send(good);
+    await expect(stream).toHaveText("読取: 受信中");
+  }
   await expect(badge).toContainText("Hub 接続中（3 件）");
   return { good, without, send, badge, message, stream };
 }
@@ -1462,6 +1478,26 @@ test("the Hub badge warns while the Hub is down and comes back by itself", async
   await send({ ...good, sdkGeneration: 2 });
   await expect(stream).toHaveText("読取: 受信中");
   await expect(badge).toContainText("Hub 接続中（3 件）");
+});
+
+test("the Hub badge comes back in a Project that shows no tag", async ({
+  page,
+}) => {
+  const { without, send, badge, stream } = await openReading(page, "noTags");
+  // Nothing is read, so the server never says that values are live.
+  const none = (connection: string, lastError: string | null) => {
+    const update = without(connection, lastError);
+    update.text.readings = {};
+    update.slots.slots = [];
+    return update;
+  };
+  for (const why of ["hub_no_reader", "hub_unreachable"]) {
+    await send(none("reconnecting", why));
+    await expect(badge).toHaveText("Hub 再接続中");
+    await send(none("connecting", null));
+    await expect(stream).toHaveText("読取: 表示するタグなし");
+    await expect(badge).toContainText("Hub 接続中（3 件）");
+  }
 });
 
 test("a key revoked while Runtime reads drops the Hub badge and asks for Editor", async ({
