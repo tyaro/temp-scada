@@ -17,6 +17,7 @@
 //!   the host's lock nor the auth's transition lock held; the file and the
 //!   applied revision are checked again before the definition is stored.
 
+use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
@@ -40,11 +41,17 @@ use crate::settings_admin::SettingsAdmin;
 
 /// The most runs a window lists.
 const RUNS_SHOWN: u32 = 200;
-/// How long the saved file is waited for (it may be on a share that does
-/// not answer).
-const FILE_WAIT: Duration = Duration::from_secs(5);
+/// How long the disk is waited for the saved file (it may be on a share that
+/// does not answer). Checking what was read is not counted: the first check
+/// of the process builds the schema, which takes seconds on a slow machine.
+pub(crate) const FILE_WAIT: Duration = Duration::from_secs(5);
 /// The reads of saved files at one time, those given up included.
 static FILE_READS: Semaphore = Semaphore::const_new(4);
+/// The saved files held at one time, from before the read to the end of the
+/// check. A turn is waited for without a limit: who has one gives it back
+/// after [`FILE_WAIT`] and a check at the longest, so a wait says nothing
+/// about the disk.
+static FILES_HELD: Semaphore = Semaphore::const_new(4);
 
 /// The automations of the saved Project, as the apply screen shows them.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -96,20 +103,36 @@ pub enum ApplyAnswer {
     },
 }
 
-/// Reads the saved file: its document as JSON text, and what is shown of it.
-fn read_saved(path: &Path) -> Option<(String, SavedAutomations)> {
-    if std::fs::metadata(path).ok()?.len() > FILE_LIMIT {
+/// All of `from`; `None` over `limit`, of which no more than one byte is read.
+fn read_within(from: impl Read, limit: u64) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    from.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
+}
+
+fn read_file(path: &Path) -> Option<Vec<u8>> {
+    let file = std::fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() > FILE_LIMIT {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
+    // It can grow after the length was asked.
+    let bytes = read_within(file, FILE_LIMIT)?;
     #[cfg(test)]
     crate::automation_tests::file_was_read(path);
-    let text = project_document(path, &bytes).ok()?.to_string();
+    Some(bytes)
+}
+
+/// What the saved file holds: its document as JSON text, and what is shown
+/// of it.
+fn check_saved(path: &Path, bytes: &[u8]) -> Option<(String, SavedAutomations)> {
+    #[cfg(test)]
+    crate::automation_tests::file_is_checked(path);
+    let text = project_document(path, bytes).ok()?.to_string();
     let project = Project::from_json(&text).ok()?;
     let automations = project.as_value().get("automations").cloned();
     let saved = SavedAutomations {
         project_id: project.id().to_owned(),
-        project_digest: file_hash(&bytes),
+        project_digest: file_hash(bytes),
         automations: automations.unwrap_or_else(|| Value::Array(Vec::new())),
     };
     Some((text, saved))
@@ -121,19 +144,43 @@ async fn saved_of(
     file_id: u64,
 ) -> Result<(String, SavedAutomations), SavedRefusal> {
     let path = files.0.path(file_id).ok_or(SavedRefusal::UnknownFile)?;
+    let held = FILES_HELD
+        .acquire()
+        .await
+        .map_err(|_| SavedRefusal::NotRead)?;
+    let of = path.clone();
     let read = async {
         let turn = FILE_READS.acquire().await.ok()?;
         tauri::async_runtime::spawn_blocking(move || {
             let _turn = turn;
-            read_saved(&path)
+            read_file(&of)
         })
         .await
         .ok()?
     };
-    match tokio::time::timeout(FILE_WAIT, read).await {
-        Ok(saved) => saved.ok_or(SavedRefusal::InvalidProject),
-        Err(_) => Err(SavedRefusal::NotRead),
-    }
+    let bytes = tokio::time::timeout(FILE_WAIT, read)
+        .await
+        .map_err(|_| SavedRefusal::NotRead)?
+        .ok_or(SavedRefusal::InvalidProject)?;
+    let check = tauri::async_runtime::spawn_blocking(move || {
+        let _held = held;
+        let bytes = bytes;
+        check_saved(&path, &bytes)
+    });
+    check
+        .await
+        .ok()
+        .flatten()
+        .ok_or(SavedRefusal::InvalidProject)
+}
+
+#[cfg(test)]
+#[test]
+fn a_file_that_grew_over_the_limit_is_not_read_whole() {
+    let mut from = std::io::Cursor::new([0; 9]);
+    assert_eq!(read_within(&mut from, 4), None);
+    assert_eq!(from.position(), 5);
+    assert_eq!(read_within(&[1; 4][..], 4), Some(vec![1; 4]));
 }
 
 #[tauri::command]
