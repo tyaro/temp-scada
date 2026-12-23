@@ -468,6 +468,12 @@ export function createProjectFilesController(host: ProjectFilesHost) {
     if (!host.fileService?.apply) return;
     // 連打で同じ適用を重ねて送らない。切替の確認と再送も含めて 1 回が終わるまで受けない。
     if (alarmApplying) return;
+    // 保存の途中（保存に続く適用と確認を含む）は始めない。host の応答の前にファイルが
+    // 書き換わっていると、確認した内容と適用される内容が違ってしまう。
+    if (exporting) {
+      host.report("info", "保存が終わってから警報定義を適用してください。");
+      return;
+    }
     const requestedFileId = fileId;
     if (requestedFileId === null) {
       host.report(
@@ -515,6 +521,11 @@ export function createProjectFilesController(host: ProjectFilesHost) {
   }
   async function writeProject(asNew = false) {
     if (confirmPending()) return;
+    // 明示の警報の適用の途中は、適用するファイルを書き換えない。
+    if (alarmApplying) {
+      host.report("info", "警報定義の適用が終わってから保存してください。");
+      return;
+    }
     if (exporting) {
       host.report(
         "info",

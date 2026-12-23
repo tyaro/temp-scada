@@ -727,4 +727,54 @@ describe("the alarm apply waits for the answer", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("保存の途中は明示の適用を始めず、適用の途中は保存を始めない", async () => {
+    let saved!: () => void;
+    let applied!: () => void;
+    const save = vi.fn(
+      () =>
+        new Promise<{ fileId: number; fileName: string }>(
+          (resolve) =>
+            (saved = () => resolve({ fileId: 12, fileName: "plant.json" })),
+        ),
+    );
+    const apply = vi.fn(
+      () =>
+        new Promise<AlarmApplyResult>(
+          (resolve) => (applied = () => resolve({ status: "applied" })),
+        ),
+    );
+    const { controller, reports } = setup({
+      open: async () => null,
+      save,
+      apply,
+    });
+    controller.save();
+    await settle();
+    saved();
+    await settle();
+    // 2 回目の保存は host の応答がまだ（ファイルは書き換わっているかもしれない）。
+    controller.save();
+    await settle();
+    expect(save).toHaveBeenCalledTimes(2);
+    await controller.applyAlarm();
+    expect(apply).not.toHaveBeenCalled();
+    expect(reports.at(-1)?.text).toContain("保存が終わってから");
+    saved();
+    await settle();
+    // 明示の適用の途中は、保存を始めない。
+    const pending = controller.applyAlarm();
+    await settle();
+    expect(apply).toHaveBeenCalledTimes(1);
+    controller.save();
+    controller.saveAs();
+    await settle();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(reports.at(-1)?.text).toContain("適用が終わってから");
+    applied();
+    await pending;
+    controller.save();
+    await settle();
+    expect(save).toHaveBeenCalledTimes(3);
+  });
 });
