@@ -119,12 +119,24 @@ async function publish(
 ) {
   const update = structuredClone(
     fixtures.find(
-      (item) => item.name === (name === "unauthorized" ? "disconnected" : name),
+      (item) =>
+        item.name ===
+        (["unauthorized", "reconnecting"].includes(name)
+          ? "disconnected"
+          : name),
     )!.update,
   );
   update.sequence = sequence;
   update.sdkGeneration =
-    name === "disconnected" || name === "unauthorized" ? null : sequence;
+    name === "disconnected" ||
+    name === "unauthorized" ||
+    name === "reconnecting"
+      ? null
+      : sequence;
+  if (name === "reconnecting") {
+    update.text.connection = "reconnecting";
+    update.slots.connection = "reconnecting";
+  }
   if (name === "unauthorized") {
     update.text.connection = "unauthorized";
     update.slots.connection = "unauthorized";
@@ -209,6 +221,16 @@ test("native shell delivers mock Hub values and retires old IPC sessions", async
   await expect(number).toHaveAttribute("data-tag-state", "disconnected");
   await publish(page, second, "good", 1);
   await expect(number).toHaveAttribute("data-tag-state", "good");
+
+  // Hub の停止中は上端の表示を警告に変え、値が読めたら戻す。
+  const hubState = page.locator(".app-header .hub-summary-state");
+  await expect(hubState).toHaveText("3 件");
+  await publish(page, second, "reconnecting", 2);
+  await expect(number).toHaveAttribute("data-tag-state", "disconnected");
+  await expect(hubState).toHaveText("再接続中");
+  await publish(page, second, "good", 3);
+  await expect(number).toHaveAttribute("data-tag-state", "good");
+  await expect(hubState).toHaveText("3 件");
 
   const hub = page.locator(".app-header .hub-connection summary");
   await hub.click();

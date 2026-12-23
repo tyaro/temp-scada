@@ -51,6 +51,18 @@ export interface StreamState {
   lastError?: string | null;
 }
 
+/** Whether the read has lost the Hub, after one frame of it. The
+ * first connection (`connecting`) is not a loss, and a loss holds through the
+ * retries (`handshaking`) until values can be read again. */
+export function hubReadLost(
+  lost: boolean,
+  state: StreamState | undefined,
+): boolean {
+  if (state?.connection === "live" || state?.connection === "unbound")
+    return false;
+  return lost || state?.connection === "reconnecting";
+}
+
 /** The read source over the host's `scada:read` events; `start` picks the
  * command that begins a subscription. `onStream` gets the phase in words, and
  * the state behind it when a frame gave it. */
@@ -127,7 +139,9 @@ export function nativeReadSource(
 }
 
 /** Editor's sources: reads with the shown Project, and the tag catalog. */
-export function nativeSources(onStream?: (phase: string) => void): {
+export function nativeSources(
+  onStream?: (phase: string, state?: StreamState) => void,
+): {
   readSource: ReadSource;
   catalogSource: CatalogSource;
 } {

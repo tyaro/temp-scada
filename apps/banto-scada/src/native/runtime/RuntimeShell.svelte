@@ -25,7 +25,7 @@
     scadaAckGeneration,
     tagOperatorAuth,
   } from "../auth/session.svelte";
-  import { nativeReadSource, runtimeReadStart } from "../sources";
+  import { hubReadLost, nativeReadSource, runtimeReadStart } from "../sources";
   import type { ReadSource } from "../../lib/designer/controllers/read-presentation.svelte";
   import { applyWindowTitle } from "../../lib/window-title";
   import { runtimeAlarmFeed, runtimeServerAlarmFeed } from "../project-file";
@@ -175,6 +175,8 @@
   // subscription start leaves the Hub connected but values stopped, so it
   // gets its own state and a retry that only re-creates the subscription.
   let readFailed = $state(false);
+  /** 読んでいる間に Hub へ届かなくなった。値が読めるまで自動でつなぎ直す。 */
+  let hubLost = $state(false);
 
   const project = $derived(
     loaded?.status === "opened" ? loaded.project : undefined,
@@ -518,6 +520,7 @@
     readSource = undefined;
     streamStatus = "";
     readFailed = false;
+    hubLost = false;
     try {
       const status = await invoke<HubStatus>("runtime_hub_connect");
       hubAnswer = runtimeHubView({ ok: true, status });
@@ -545,10 +548,12 @@
   function startReading() {
     readFailed = false;
     keyRefused = false;
+    hubLost = false;
     streamStatus = "";
     readSource = nativeReadSource(runtimeReadStart, (phase, state) => {
       streamStatus = phase;
       keyRefused = hubKeyRefused(keyRefused, state);
+      hubLost = hubReadLost(hubLost, state);
       if (phase === "認証が必要") {
         readSource = undefined;
         readFailed = false;
@@ -675,12 +680,16 @@
         >{loaded.project.manifest.name || loaded.fileName}</strong
       >
       {#if !shared}
-        <span data-hub-status title={hub.text}
+        <span
+          data-hub-status
+          title={!hubBusy && hub.connected && hubLost
+            ? "Hub に届きません。自動でつなぎ直しています"
+            : hub.text}
           ><StatusBadge
             variant={hubBusy
               ? "neutral"
               : hub.connected
-                ? readFailed
+                ? readFailed || hubLost
                   ? "warning"
                   : "success"
                 : hub.needsEditor
@@ -691,7 +700,9 @@
               : hub.connected
                 ? readFailed
                   ? "Hub 接続中・読取停止"
-                  : `Hub 接続中（${hub.tagCount} 件）`
+                  : hubLost
+                    ? "Hub 再接続中"
+                    : `Hub 接続中（${hub.tagCount} 件）`
                 : "Hub 未接続"}
           /></span
         >

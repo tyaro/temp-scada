@@ -13,7 +13,7 @@
   import { createNativeRecordingOperations } from "./recording/operations";
   import type { AsyncOperationsClient } from "../lib/recording-async/coordinator";
   import type { Project } from "../lib/project";
-  import { nativeSources } from "./sources";
+  import { hubReadLost, nativeSources } from "./sources";
   import { nativeProjectFiles } from "./project-file";
   import AuthControls from "./auth/AuthControls.svelte";
   import CloseConfirm from "./CloseConfirm.svelte";
@@ -68,6 +68,8 @@
   let streamStatus = $state("");
   let connected = $state(false);
   let error = $state(false);
+  /** 読んでいる間に Hub へ届かなくなった。値が読めるまで自動でつなぎ直す。 */
+  let hubLost = $state(false);
   /** Why the last change of the Hub was not made. */
   let hubRefusal = $state("");
   let tagCount = $state(0);
@@ -217,6 +219,7 @@
     streamStatus = "";
     connected = false;
     error = false;
+    hubLost = false;
     await tick();
     try {
       const result = await invoke<HubStatus>("hub_connect", {
@@ -232,8 +235,9 @@
       error = !connected;
       tagCount = connected ? (result.tagCount ?? 0) : 0;
       if (connected)
-        sources = nativeSources((phase) => {
+        sources = nativeSources((phase, state) => {
           streamStatus = phase;
+          hubLost = hubReadLost(hubLost, state);
           if (phase === "認証が必要") {
             sources = undefined;
             connected = false;
@@ -307,19 +311,27 @@
 </script>
 
 {#snippet hubBadge()}
-  <span data-hub-status title={status}
+  <span
+    data-hub-status
+    title={!busy && connected && hubLost
+      ? "Hub に届きません。自動でつなぎ直しています"
+      : status}
     ><StatusBadge
       variant={busy
         ? "neutral"
         : connected
-          ? "success"
+          ? hubLost
+            ? "warning"
+            : "success"
           : error
             ? "danger"
             : "warning"}
       label={busy
         ? "Hub 処理中"
         : connected
-          ? `Hub 接続中（${tagCount} 件）`
+          ? hubLost
+            ? "Hub 再接続中"
+            : `Hub 接続中（${tagCount} 件）`
           : error
             ? "Hub 要確認"
             : "Hub 未接続"}
@@ -337,13 +349,19 @@
       }}
     >
       <summary aria-label={`Hub: ${status}。接続設定を開く`} title={status}>
-        <span class="hub-dot" class:connected class:error></span>
+        <span
+          class="hub-dot"
+          class:connected={connected && !hubLost}
+          class:error
+        ></span>
         <span>Hub</span>
         <span class="hub-summary-state"
           >{busy
             ? "処理中"
             : connected
-              ? `${tagCount} 件`
+              ? hubLost
+                ? "再接続中"
+                : `${tagCount} 件`
               : error
                 ? "要確認"
                 : "未接続"}</span

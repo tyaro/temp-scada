@@ -1,7 +1,12 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import sample from "../../../../examples/read-presentation.project.json";
 import { parseProject } from "../lib/project";
-import { nativeReadSource, nativeSources, runtimeReadStart } from "./sources";
+import {
+  hubReadLost,
+  nativeReadSource,
+  nativeSources,
+  runtimeReadStart,
+} from "./sources";
 
 const tauri = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -100,5 +105,21 @@ it("starts a Runtime read without sending the Project", async () => {
   expect(tauri.invoke).not.toHaveBeenCalledWith(
     "hub_read_start",
     expect.anything(),
+  );
+});
+
+it("holds a lost Hub through the retries until values can be read", () => {
+  // The first connection, and a frame that was not accepted, are not a loss.
+  expect(hubReadLost(false, { connection: "connecting" })).toBe(false);
+  expect(hubReadLost(false, undefined)).toBe(false);
+  const lost = { connection: "reconnecting", lastError: "hub_unreachable" };
+  expect(hubReadLost(false, lost)).toBe(true);
+  expect(hubReadLost(true, { connection: "handshaking" })).toBe(true);
+  expect(hubReadLost(true, undefined)).toBe(true);
+  expect(hubReadLost(true, { connection: "live" })).toBe(false);
+  expect(hubReadLost(true, { connection: "unbound" })).toBe(false);
+  // A read the server refused is not being connected again.
+  expect(hubReadLost(false, { connection: "stopped", lastError: "x" })).toBe(
+    false,
   );
 });

@@ -108,19 +108,21 @@ const clean = Object.fromEntries(
   ),
 );
 const log = openSync(join(root, "hub.log"), "a");
-const hub = spawn(exe, [], {
-  env: {
-    ...clean,
-    BANTO_HUB_ROOT: join(root, "hub"),
-    BANTO_HUB_PROFILE: "acceptance",
-    BANTO_DB: join(profile, "config/hub.sqlite3"),
-    BANTO_HUB_DATA: join(profile, "data"),
-    BANTO_BIND: "127.0.0.1",
-    PORT: String(port),
-  },
-  stdio: ["ignore", log, log],
-  windowsHide: true,
-});
+const startHub = () =>
+  spawn(exe, [], {
+    env: {
+      ...clean,
+      BANTO_HUB_ROOT: join(root, "hub"),
+      BANTO_HUB_PROFILE: "acceptance",
+      BANTO_DB: join(profile, "config/hub.sqlite3"),
+      BANTO_HUB_DATA: join(profile, "data"),
+      BANTO_BIND: "127.0.0.1",
+      PORT: String(port),
+    },
+    stdio: ["ignore", log, log],
+    windowsHide: true,
+  });
+let hub = startHub();
 
 let token;
 async function api(method, path, body) {
@@ -247,16 +249,45 @@ async function openProject(p) {
 }
 
 let stopping = false;
-let writer;
-try {
+// The Hub is stopped on purpose: the writer waits.
+let hubDown = false;
+async function hubAnswers() {
   for (let i = 0; ; i++) {
     if (hub.exitCode !== null) throw Error("Hub exited");
     try {
-      if ((await fetch(url + "/api/v1/openapi.json")).ok) break;
+      if ((await fetch(url + "/api/v1/openapi.json")).ok) return;
     } catch {}
     if (i > 300) throw Error("Hub did not start");
     await delay(200);
   }
+}
+/** Stops the Hub while `p` reads, then starts it again; `badge` shows both. */
+async function hubOutage(p, badge, name) {
+  await expect(badge).toHaveText(/\d 件/);
+  hubDown = true;
+  await delay(1000);
+  hub.kill();
+  await expect(badge).toContainText("再接続中");
+  await expect(value(p, 1)).toContainText("未接続");
+  // It must last through the retries, with no value left.
+  for (let i = 0; i < 20; i++) {
+    await expect(badge).toContainText("再接続中");
+    await expect(value(p, 1)).not.toHaveText(/1\d{3}$/);
+    await delay(400);
+  }
+  await shot(p, name);
+  hub = startHub();
+  await hubAnswers();
+  token = undefined;
+  token = (await api("POST", "/api/auth/grant/localAdmin", {})).token;
+  await api("POST", "/api/collection/start", {});
+  hubDown = false;
+  await expect(badge).toHaveText(/\d 件/, { timeout: 60000 });
+  return reads(p);
+}
+let writer;
+try {
+  await hubAnswers();
   say(`Hub ${sha(exe)} on ${url}`);
   say(
     `SCADA ${execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim()} test binary ${sha(desktop)}`,
@@ -297,6 +328,7 @@ try {
   // Values come from the Hub's own admin write: no extra API key.
   writer = (async () => {
     for (let n = 0; !stopping; n = (n + 1) % 900) {
+      while (hubDown && !stopping) await delay(100);
       for (const t of tags)
         try {
           const target = await api("GET", `/api/tags/${t.id}/write-target`);
@@ -305,7 +337,7 @@ try {
             expectedTarget: target.expectedTarget ?? target.target,
           });
         } catch (e) {
-          if (!stopping) writeErrors.push(String(e));
+          if (!stopping && !hubDown) writeErrors.push(String(e));
         }
       await delay(700);
     }
@@ -349,6 +381,12 @@ try {
   const editorValues = await reads(p);
   await shot(p, "2-editor-values");
   pass(2, `list has pub_a only; ${editorValues}`);
+  // 7: the Hub stops and comes back while Editor, then Runtime, reads
+  const editorBack = await hubOutage(
+    p,
+    p.locator(".app-header .hub-summary-state"),
+    "7-editor-hub-down",
+  );
   await close();
 
   // 3: Runtime
@@ -359,6 +397,12 @@ try {
   expect(await keys()).toEqual(first);
   await shot(p, "3-runtime-values");
   pass(3, `${runtimeValues}; keys unchanged`);
+  const runtimeBack = await hubOutage(p, badge, "7-runtime-hub-down");
+  expect(await keys()).toEqual(first);
+  pass(
+    7,
+    `warns while the Hub is down; Editor ${editorBack}; Runtime ${runtimeBack}; keys unchanged`,
+  );
 
   // 6: unpublish and publish again while Runtime keeps reading
   await publish(groups.pub_a, false);
