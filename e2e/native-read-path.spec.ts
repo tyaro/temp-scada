@@ -15,6 +15,7 @@ async function mockNativeHost(page: Page) {
       catalogRequests: 0,
       connected: false,
       rejectStart: false,
+      refuseConnect: "",
       emit(subscriptionId: string, update: unknown) {
         for (const { event, handler } of listeners.values())
           if (event === "scada:read")
@@ -67,6 +68,7 @@ async function mockNativeHost(page: Page) {
             return "permit";
           }
           if (command === "hub_connect") {
+            if (host.refuseConnect) throw host.refuseConnect;
             host.connected = true;
             return { state: "connected", tagCount: 3 };
           }
@@ -121,7 +123,7 @@ async function publish(
     fixtures.find(
       (item) =>
         item.name ===
-        (["unauthorized", "reconnecting"].includes(name)
+        (["unauthorized", "reconnecting", "handshaking"].includes(name)
           ? "disconnected"
           : name),
     )!.update,
@@ -130,12 +132,13 @@ async function publish(
   update.sdkGeneration =
     name === "disconnected" ||
     name === "unauthorized" ||
-    name === "reconnecting"
+    name === "reconnecting" ||
+    name === "handshaking"
       ? null
       : sequence;
-  if (name === "reconnecting") {
-    update.text.connection = "reconnecting";
-    update.slots.connection = "reconnecting";
+  if (name === "reconnecting" || name === "handshaking") {
+    update.text.connection = name;
+    update.slots.connection = name;
   }
   if (name === "unauthorized") {
     update.text.connection = "unauthorized";
@@ -228,9 +231,18 @@ test("native shell delivers mock Hub values and retires old IPC sessions", async
   await publish(page, second, "reconnecting", 2);
   await expect(number).toHaveAttribute("data-tag-state", "disconnected");
   await expect(hubState).toHaveText("再接続中");
+  // 読み上げ・補足・設定の中の文も同じ状態を言う。
+  const summary = page.locator(".app-header .hub-connection summary");
+  const lost = "Hub に届きません。自動でつなぎ直しています";
+  await expect(summary).toHaveAccessibleName(`Hub: ${lost}。接続設定を開く`);
+  await expect(summary).toHaveAttribute("title", lost);
   await publish(page, second, "good", 3);
   await expect(number).toHaveAttribute("data-tag-state", "good");
   await expect(hubState).toHaveText("3 件");
+  await expect(summary).toHaveAccessibleName(
+    "Hub: Hub接続済み（タグ 3 件）。接続設定を開く",
+  );
+  await expect(summary).toHaveAttribute("title", "Hub接続済み（タグ 3 件）");
 
   const hub = page.locator(".app-header .hub-connection summary");
   await hub.click();
@@ -305,4 +317,52 @@ test("native shell delivers mock Hub values and retires old IPC sessions", async
   await expect(number).toHaveAttribute("data-tag-state", "disconnected");
   await publish(page, restarted, "good", 1);
   await expect(number).toHaveAttribute("data-tag-state", "good");
+});
+
+test("a refused Hub change goes on saying that the old Hub is not reached", async ({
+  page,
+}) => {
+  await mockNativeHost(page);
+  await page.goto("/");
+  await openProject(page, {
+    name: "read-presentation.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(sample)),
+  });
+  const summary = page.locator(".app-header .hub-connection summary");
+  const hubState = summary.locator(".hub-summary-state");
+  const first = await currentSubscription(page);
+  await publish(page, first, "good", 1);
+  await expect(hubState).toHaveText("3 件");
+  await publish(page, first, "reconnecting", 2);
+  await expect(hubState).toHaveText("再接続中");
+
+  // The check passes, then the session ends: nothing was changed.
+  await page.evaluate(
+    () => ((window as any).__nativeReadHost.refuseConnect = "auth_changed"),
+  );
+  await summary.click();
+  await page.getByRole("button", { name: "接続", exact: true }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Hub を変更していません" }),
+  ).toBeVisible();
+  await expect
+    .poll(() => currentSubscription(page).then((id) => id !== first))
+    .toBe(true);
+  const second = await currentSubscription(page);
+  await expect(hubState).toHaveText("再接続中");
+  await publish(page, second, "handshaking", 1);
+  await expect(
+    page.getByRole("status").filter({ hasText: "読取: 接続中" }),
+  ).toBeVisible();
+  await expect(hubState).toHaveText("再接続中");
+  await expect(summary).toHaveAttribute(
+    "title",
+    "Hub に届きません。自動でつなぎ直しています",
+  );
+
+  // The old Hub comes back by itself.
+  await publish(page, second, "good", 2);
+  await expect(hubState).toHaveText("3 件");
+  await expect(summary).toHaveAttribute("title", "Hub接続済み（タグ 3 件）");
 });

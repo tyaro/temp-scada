@@ -70,6 +70,12 @@
   let error = $state(false);
   /** 読んでいる間に Hub へ届かなくなった。値が読めるまで自動でつなぎ直す。 */
   let hubLost = $state(false);
+  /** 今の状態の文。見出しの読み上げ・補足と、設定の中で同じものを使う。 */
+  const statusText = $derived(
+    connected && hubLost
+      ? "Hub に届きません。自動でつなぎ直しています"
+      : status,
+  );
   /** Why the last change of the Hub was not made. */
   let hubRefusal = $state("");
   let tagCount = $state(0);
@@ -182,7 +188,14 @@
   async function connect(explicitReconnect = false) {
     if (busy) return;
     busy = true;
-    const before = { sources, status, streamStatus, connected, error };
+    const before = {
+      sources,
+      status,
+      streamStatus,
+      connected,
+      error,
+      hubLost,
+    };
     // The operation is for what was pressed: the field may change when the
     // session does, and the permit ties the two commands to one Admin.
     const target = endpoint;
@@ -213,6 +226,7 @@
         streamStatus,
         connected,
         error,
+        hubLost,
       });
     }
     sources = undefined;
@@ -251,7 +265,7 @@
       if (refused) {
         // Nothing was changed and the host's connection is as it was: read
         // on with it, and show why (the session ended meanwhile).
-        ({ sources, status, streamStatus, connected, error } = before);
+        ({ sources, status, streamStatus, connected, error, hubLost } = before);
         hubRefusal = refused;
         void authSession.refresh();
       } else {
@@ -311,11 +325,7 @@
 </script>
 
 {#snippet hubBadge()}
-  <span
-    data-hub-status
-    title={!busy && connected && hubLost
-      ? "Hub に届きません。自動でつなぎ直しています"
-      : status}
+  <span data-hub-status title={statusText}
     ><StatusBadge
       variant={busy
         ? "neutral"
@@ -348,7 +358,10 @@
         if (hubDetails.open) void hubApply.refresh();
       }}
     >
-      <summary aria-label={`Hub: ${status}。接続設定を開く`} title={status}>
+      <summary
+        aria-label={`Hub: ${statusText}。接続設定を開く`}
+        title={statusText}
+      >
         <span
           class="hub-dot"
           class:connected={connected && !hubLost}
@@ -394,7 +407,7 @@
           <button disabled={busy} onclick={() => void disconnect()}>切断</button
           >
         </div>
-        <p role="status">{status}</p>
+        <p role="status">{statusText}</p>
         {#if hubRefusal}<p role="alert">{hubRefusal}</p>{/if}
         {#if streamStatus}<p role="status">読取: {streamStatus}</p>{/if}
         <HubApplySection apply={hubApply} allowed={settingsChangeable} />
