@@ -1,17 +1,13 @@
+import type { DisplayLocale } from "./localization.svelte";
 import {
   createGateRecheck,
   followProvisionalGate,
   provisionalGateView,
+  type GateRecheckShown,
   type ProvisionalGatePort,
   type ProvisionalGateView,
 } from "./provisional-gate";
 import type { ProvisionalGateStatus } from "./server-alarm-feed";
-
-export interface GateRecheckShown {
-  readonly busy: boolean;
-  readonly text: string | null;
-  readonly failed: boolean;
-}
 
 /**
  * 窓ごとの暫定 Engine の扱い（#480 P6b-5b）。gate の口を見張り、「確かめ直す」の
@@ -25,12 +21,14 @@ export function createProvisionalGateState(
   let status = $state.raw<ProvisionalGateStatus | null>(null);
   let recheckShown = $state.raw<GateRecheckShown>({
     busy: false,
-    text: null,
-    failed: false,
+    answer: null,
   });
-  const view = $derived(
-    provisionalGateView(status, { shared: options.shared?.() ?? false }),
-  );
+  const viewIn = (locale?: DisplayLocale) =>
+    provisionalGateView(status, {
+      shared: options.shared?.() ?? false,
+      locale,
+    });
+  const view = $derived(viewIn());
   const recheck = createGateRecheck({
     port,
     adopt: (next) => (status = next),
@@ -56,6 +54,8 @@ export function createProvisionalGateState(
     get view(): ProvisionalGateView | null {
       return view;
     },
+    /** 扱いの文をその言語で。`view` は日本語。 */
+    viewIn,
     get recheck(): GateRecheckShown {
       return recheckShown;
     },

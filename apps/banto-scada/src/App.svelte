@@ -1273,14 +1273,16 @@
     report,
   });
   const openOperatorView = runtimeWindows.openOperatorView;
-  const openAlarmList = runtimeWindows.openAlarmList;
-  /** 運転表示から開いた一覧はその言語、編集のプレビューから開いた一覧は原文。 */
+  /** 運転表示から開いた一覧はその言語、編集のプレビューから開いた一覧は原文と日本語。 */
   let alarmListLocale = $state<
     import("./lib/localization.svelte").DisplayLocale | null
   >(null);
-  $effect(() => {
-    if (!runtimeWindows.alarmListOpen) alarmListLocale = null;
-  });
+  // 言語は開くときに決める（閉じるときに変えると、消えるまでの間に文が変わって見える）。
+  function openAlarmListIn(locale: typeof alarmListLocale) {
+    alarmListLocale = locale;
+    runtimeWindows.openAlarmList();
+  }
+  const openAlarmList = () => openAlarmListIn(null);
   const openAlarmSettings = runtimeWindows.openAlarmSettings;
   // 起動時の表示が運転表示なら、最初の描画の後に一度だけ開く。
   onMount(() => {
@@ -4413,10 +4415,7 @@
     tagout={simulatedTagDisplay}
     onopentrend={recordingTrend.openTrendHistory}
     onretiretrend={recordingTrend.retirePopupTrend}
-    onopenalarms={(locale) => {
-      openAlarmList();
-      if (runtimeWindows.alarmListOpen) alarmListLocale = locale;
-    }}
+    onopenalarms={openAlarmListIn}
     onsilencebuzzer={alarmFeed?.silenceBuzzer ? silenceBuzzer : undefined}
     overlay={overlays}
     live={liveTrend?.host}

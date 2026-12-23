@@ -1,4 +1,9 @@
-import { stopAlarmBuzzer, type SilencePolicy } from "./silence";
+import {
+  silenceNoteText,
+  stopAlarmBuzzer,
+  type SilencePolicy,
+  type SilenceNote,
+} from "./silence";
 import type { AlarmServerSession } from "../alarm-server-session";
 import { untrack } from "svelte";
 import { AlarmMirror, type AlarmSnapshot } from "../alarm-mirror";
@@ -187,7 +192,9 @@ export function createAlarmFeedController(options: {
     };
   });
 
-  async function stopBuzzer(session?: AlarmServerSession | null) {
+  async function stopBuzzer(
+    session?: AlarmServerSession | null,
+  ): Promise<SilenceNote | null> {
     const feed = options.feed();
     if (!feed?.silenceBuzzer) return null;
     const shown = readError || subscribeError || resyncing ? null : snapshot;
@@ -206,7 +213,7 @@ export function createAlarmFeedController(options: {
         () => feed === options.feed(),
       );
     } catch {
-      return "ブザーを止められませんでした。";
+      return "failed";
     } finally {
       refresh();
     }
@@ -253,7 +260,7 @@ export function createAlarmFeedController(options: {
     stopBuzzer,
     silenceBuzzer() {
       void stopBuzzer().then((issue) => {
-        if (issue) options.onerror(issue);
+        if (issue) options.onerror(silenceNoteText(issue));
       });
     },
   };

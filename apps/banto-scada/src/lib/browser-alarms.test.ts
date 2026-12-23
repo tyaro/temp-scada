@@ -6,7 +6,7 @@ import {
   browserAlarmView,
   type BrowserAlarmDisplay,
 } from "./browser-alarms";
-import { SHARED_PROVISIONAL_TEXT } from "./provisional-gate";
+import { GATE_TEXTS } from "./provisional-gate";
 
 const display = (
   patch: Partial<BrowserAlarmDisplay> = {},
@@ -78,7 +78,7 @@ describe("browser alarm display", () => {
   it("points to the server PC while the provisional engine judges", () => {
     expect(
       banner(display({ source: "provisional", mirror: null })).main,
-    ).toContain(SHARED_PROVISIONAL_TEXT);
+    ).toContain(GATE_TEXTS.ja.sharedProvisional);
   });
   it("keeps the originals and gives the texts beside them", () => {
     const value = display();

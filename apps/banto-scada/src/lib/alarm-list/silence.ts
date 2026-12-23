@@ -2,6 +2,8 @@ import { sha256Hex } from "@banto/image-assets";
 import type { AlarmServerSession } from "../alarm-server-session";
 import { alarmListCurrent, alarmAckTargets } from "../alarm-list";
 import type { AlarmSnapshot } from "../alarm-mirror";
+import type { DisplayLocale } from "../localization.svelte";
+import * as m from "../paraglide/messages.js";
 import type { AlarmFeed, AlarmAckTarget } from "../project-file-service";
 import type { Project } from "../project";
 
@@ -34,6 +36,28 @@ export interface SilencePolicy {
   ackGeneration?: number;
 }
 
+/**
+ * ブザー停止の後に知らせること。`failed` はブザーを止められなかった、ほかはブザーは
+ * 止めたが自動 ACK を送らなかった・受理を確かめられなかった。
+ */
+export type SilenceNote = "definitions" | "notAllowed" | "check" | "failed";
+
+export function silenceNoteText(
+  note: SilenceNote,
+  locale: DisplayLocale = "ja",
+): string {
+  switch (note) {
+    case "definitions":
+      return m.alarm_silence_definitions({}, { locale });
+    case "notAllowed":
+      return m.alarm_silence_not_allowed({}, { locale });
+    case "check":
+      return m.alarm_silence_check({}, { locale });
+    case "failed":
+      return m.alarm_buzzer_failed({}, { locale });
+  }
+}
+
 // Freeze the displayed occurrences at the press and start the local stop independently of the actor lookup.
 // Never turn a rejected personal ACK into a viewer ACK.
 export async function stopAlarmBuzzer(
@@ -42,7 +66,7 @@ export async function stopAlarmBuzzer(
   policy: SilencePolicy,
   actor: AlarmServerSession | null | (() => Promise<AlarmServerSession | null>),
   isCurrentFeed: () => boolean,
-): Promise<string | null> {
+): Promise<Exclude<SilenceNote, "failed"> | null> {
   if (!feed.silenceBuzzer) return null;
   const { project, allowScadaAck, ackGeneration } = policy;
   const enabled = new Set<string>();
@@ -100,7 +124,7 @@ export async function stopAlarmBuzzer(
     ? !!fingerprint && (await fingerprint) === applied?.definitionsHash
     : applied?.projectRevision === manifest?.projectRevision;
   if (!sameDefinitions) {
-    return "この端末のブザーを停止しました。適用中の警報定義を確認できないため、自動 ACK は実行しませんでした。";
+    return "definitions";
   }
   const session = typeof actor === "function" ? await pendingSession : actor;
   if (
@@ -119,7 +143,7 @@ export async function stopAlarmBuzzer(
         (session &&
           (!session.canAck || session.connectionId !== server.connectionId))))
   ) {
-    return "この端末のブザーを停止しました。自動 ACK は実行できません。権限と警報の状態を確認してください。";
+    return "notAllowed";
   }
   const target: AlarmAckTarget | undefined = server
     ? {
@@ -147,5 +171,5 @@ export async function stopAlarmBuzzer(
   } catch {
     // An uncertain ACK must never be replayed.
   }
-  return "この端末のブザーを停止しました。自動 ACK の結果をアラーム一覧と履歴で確認してください。";
+  return "check";
 }

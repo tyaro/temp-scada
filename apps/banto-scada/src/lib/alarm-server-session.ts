@@ -7,6 +7,8 @@
  * - ログインの後に ACK を自動で送らない。小窓を閉じたら写しを取り直し、操作員が
  *   もう一度押す。ACK・ログイン・ログアウトは送り直さない。
  */
+import type { DisplayLocale } from "./localization.svelte";
+import * as m from "./paraglide/messages.js";
 import type { AlarmAckResult } from "./project-file-service";
 
 /** host の `server_alarm_session` が返すログイン中の人（トークンは無い）。 */
@@ -115,67 +117,122 @@ export interface ServerAckItemResult {
 /** 結果の文（§6.2）。`accepted` は何も出さず写しの変化で示す。 */
 const SERVER_ACK_RESULTS: Record<
   string,
-  { kind: AlarmAckResult["result"]["kind"]; text: string }
+  { kind: AlarmAckResult["result"]["kind"]; ja: string; en: string }
 > = {
-  accepted: { kind: "accepted", text: "" },
+  accepted: { kind: "accepted", ja: "", en: "" },
   other_occurrence: {
     kind: "otherOccurrence",
-    text: "別の回になっていました。もう一度確かめてください",
+    ja: "別の回になっていました。もう一度確かめてください",
+    en: "This is now another occurrence. Check it again",
   },
-  already_acknowledged: { kind: "alreadyAcked", text: "既に確認済みです" },
+  already_acknowledged: {
+    kind: "alreadyAcked",
+    ja: "既に確認済みです",
+    en: "Already acknowledged",
+  },
   not_found: {
     kind: "notFound",
-    text: "警報が見つかりません（定義が変わりました）",
+    ja: "警報が見つかりません（定義が変わりました）",
+    en: "The alarm was not found (the definitions changed)",
   },
   store_error: {
     kind: "historyUnavailable",
-    text: "警報サーバーが履歴に書けないため確認できませんでした",
+    ja: "警報サーバーが履歴に書けないため確認できませんでした",
+    en: "Not acknowledged because the alarm server cannot write the history",
   },
   engine_stopped: {
     kind: "engineStopped",
-    text: "定義が未適用か、判定が止まっています",
+    ja: "定義が未適用か、判定が止まっています",
+    en: "The definitions are not applied, or the evaluation is stopped",
   },
   hub_mismatch: {
     kind: "failed",
-    text: "警報サーバーが別の Hub を検出しています",
+    ja: "警報サーバーが別の Hub を検出しています",
+    en: "The alarm server detects another Hub",
   },
-  internal_error: { kind: "failed", text: "警報サーバーの内部の誤り" },
+  internal_error: {
+    kind: "failed",
+    ja: "警報サーバーの内部の誤り",
+    en: "Internal error of the alarm server",
+  },
 };
+const serverAckResult = (result: string) =>
+  Object.hasOwn(SERVER_ACK_RESULTS, result) ? SERVER_ACK_RESULTS[result] : null;
 
-/** server の ACK の結果を一覧の結果へ。知らない結果は「結果不明」。 */
+/** server の ACK の結果を一覧の結果へ。文は `serverAckResultText` が作る。 */
 export function serverAckResultOf(row: ServerAckItemResult): AlarmAckResult {
-  const known = Object.hasOwn(SERVER_ACK_RESULTS, row.result)
-    ? SERVER_ACK_RESULTS[row.result]
-    : { kind: "failed" as const, text: `結果不明（${row.result}）` };
   return {
     conditionId: row.id,
-    result: { kind: known.kind, text: known.text },
+    result: {
+      kind: serverAckResult(row.result)?.kind ?? "failed",
+      server: row.result,
+    },
   };
 }
 
+/** server の ACK の結果の文。知らない結果は「結果不明」。 */
+export function serverAckResultText(
+  result: string,
+  locale: DisplayLocale = "ja",
+): string {
+  const known = serverAckResult(result);
+  if (known) return known[locale];
+  return locale === "en"
+    ? `Result unknown (${result})`
+    : `結果不明（${result}）`;
+}
+
 /** 要求ごと断られた ACK の文（§6.2）。 */
-export function alarmServerAckRefusalText(code: string): string {
+export function alarmServerAckRefusalText(
+  code: string,
+  locale: DisplayLocale = "ja",
+): string {
+  const text = (ja: string, en: string) => (locale === "en" ? en : ja);
   switch (code) {
     case "alarm_session_expired":
-      return "ログインが切れました。もう一度ログインしてから、最新の表示で ACK してください。";
+      return text(
+        "ログインが切れました。もう一度ログインしてから、最新の表示で ACK してください。",
+        "The sign-in has expired. Sign in again, then ACK on the latest list.",
+      );
     case "alarm_permission_denied":
-      return "この利用者には権限がありません。";
+      return text(
+        "この利用者には権限がありません。",
+        "This user has no permission.",
+      );
     case "alarm_connection_changed":
-      return "警報サーバーの接続が変わりました。表示とログインからやり直してください。";
+      return text(
+        "警報サーバーの接続が変わりました。表示とログインからやり直してください。",
+        "The connection to the alarm server changed. Check the list and sign in again.",
+      );
     case "alarm_session_changed":
-      return "ログインしている人が変わりました。表示とログインを確かめてから、もう一度押してください。";
+      return text(
+        "ログインしている人が変わりました。表示とログインを確かめてから、もう一度押してください。",
+        "Another person is signed in now. Check the list and who is signed in, then press again.",
+      );
     case "alarm_key_invalid":
-      return "警報サーバーの API キーが無効です。管理者にキーの更新を依頼してください。";
+      return text(
+        "警報サーバーの API キーが無効です。管理者にキーの更新を依頼してください。",
+        "The API key of the alarm server is not valid. Ask an administrator to renew it.",
+      );
     case "alarm_uncertain":
     case "alarm_unreachable":
     case "unreachable":
-      return "結果不明です。最新の表示を確かめてから、必要ならもう一度押してください。";
+      return text(
+        "結果不明です。最新の表示を確かめてから、必要ならもう一度押してください。",
+        "The result is unknown. Check the latest list, then press again if needed.",
+      );
     case "alarm_rejected":
-      return "警報サーバーが ACK を受け付けませんでした。";
+      return text(
+        "警報サーバーが ACK を受け付けませんでした。",
+        "The alarm server did not accept the ACK.",
+      );
     case "alarm_not_configured":
-      return "警報サーバーが設定されていません。";
+      return text(
+        "警報サーバーが設定されていません。",
+        "No alarm server is set.",
+      );
     default:
-      return `ACK できませんでした（${code}）。`;
+      return m.alarm_ack_refused({ reason: code }, { locale });
   }
 }
 
@@ -183,42 +240,90 @@ export function alarmServerAckRefusalText(code: string): string {
 export function alarmLoginErrorText(
   code: string,
   need: AlarmLoginNeed = "ack",
+  locale: DisplayLocale = "ja",
 ): string {
+  const text = (ja: string, en: string) => (locale === "en" ? en : ja);
   switch (code) {
     case "unknown_terminal":
-      return "接続中の登録端末で操作してください。";
+      return text(
+        "接続中の登録端末で操作してください。",
+        "Use a registered terminal that is connected.",
+      );
     case "invalid_setting":
-      return "SCADA の共通認証設定か発行元の応答を確認できません。管理者に連絡してください。";
+      return text(
+        "SCADA の共通認証設定か発行元の応答を確認できません。管理者に連絡してください。",
+        "The shared sign-in setting of SCADA or the answer of its issuer cannot be checked. Contact an administrator.",
+      );
     case "alarm_login_failed":
-      return "利用者名かパスワードが違います。";
+      return text(
+        "利用者名かパスワードが違います。",
+        "The user name or the password is wrong.",
+      );
     case "alarm_login_locked":
-      return "ログインの失敗が続いたため、しばらく待ってからやり直してください。";
+      return text(
+        "ログインの失敗が続いたため、しばらく待ってからやり直してください。",
+        "Sign-in failed too many times. Wait a while, then try again.",
+      );
     case "alarm_permission_denied":
-      if (need === "viewer") return "この端末は閲覧者として ACK できません。";
+      if (need === "viewer")
+        return text(
+          "この端末は閲覧者として ACK できません。",
+          "This terminal cannot ACK as a viewer.",
+        );
       return need === "define"
-        ? "この利用者には警報の定義を適用する権限がありません。"
-        : "この利用者には ACK の権限がありません。";
+        ? text(
+            "この利用者には警報の定義を適用する権限がありません。",
+            "This user has no permission to apply alarm definitions.",
+          )
+        : text(
+            "この利用者には ACK の権限がありません。",
+            "This user has no permission to ACK.",
+          );
     case "alarm_session_changed":
-      return "このログインの間に別のログインかログアウトがありました。ログインし直してください。";
+      return text(
+        "このログインの間に別のログインかログアウトがありました。ログインし直してください。",
+        "Someone signed in or out during this sign-in. Sign in again.",
+      );
     case "invalid_request":
-      return "利用者名とパスワードを入れてください。";
+      return text(
+        "利用者名とパスワードを入れてください。",
+        "Enter the user name and the password.",
+      );
     case "alarm_not_configured":
-      return "警報サーバーが設定されていません。";
+      return text(
+        "警報サーバーが設定されていません。",
+        "No alarm server is set.",
+      );
     case "alarm_unreachable":
     case "unreachable":
       if (need === "scada")
-        return "共通認証に接続できません。接続を確認してから再度ログインしてください。";
-      return "警報サーバーに届きませんでした。ログインできたか分からないため、もう一度ログインしてください。";
+        return text(
+          "共通認証に接続できません。接続を確認してから再度ログインしてください。",
+          "The shared sign-in cannot be reached. Check the connection, then sign in again.",
+        );
+      return text(
+        "警報サーバーに届きませんでした。ログインできたか分からないため、もう一度ログインしてください。",
+        "The alarm server was not reached. It is not known whether the sign-in worked, so sign in again.",
+      );
     case "alarm_certificate_mismatch":
-      return "警報サーバーの証明書が設定と違います。";
+      return text(
+        "警報サーバーの証明書が設定と違います。",
+        "The certificate of the alarm server differs from the setting.",
+      );
     default:
-      return `ログインできませんでした（${code}）。`;
+      return text(
+        `ログインできませんでした（${code}）。`,
+        `The sign-in failed (${code}).`,
+      );
   }
 }
 
 /** 「警報サーバー: ログイン中 〈名前〉」。 */
-export function alarmSessionText(session: AlarmServerSession): string {
-  return `警報サーバー: ログイン中 ${session.username}`;
+export function alarmSessionText(
+  session: AlarmServerSession,
+  locale: DisplayLocale = "ja",
+): string {
+  return m.alarm_session_server({ user: session.username }, { locale });
 }
 
 /**

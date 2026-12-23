@@ -146,8 +146,8 @@ export interface AlarmAckResult {
       | "engineStopped"
       | "failed";
     readonly reason?: string;
-    /** その feed の決めた文（警報サーバーの結果、§6.2）。空なら何も出さない。 */
-    readonly text?: string;
+    /** 警報サーバーの結果の名前（§6.2）。文は `serverAckResultText`。 */
+    readonly server?: string;
   };
 }
 

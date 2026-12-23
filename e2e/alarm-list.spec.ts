@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import sample from "../examples/process.project.json" with { type: "json" };
 import { mainCanvas } from "./helpers/designer";
+import { japaneseIn } from "./helpers/japanese";
 import { openProject } from "./helpers/project-files";
 
 // アラーム一覧の窓。仕様: docs/design/graphics/alarm-list.md
@@ -148,7 +149,7 @@ const setSnapshot = (page: Page, value: unknown, notify = true) =>
     [value, notify] as const,
   );
 const dialog = (page: Page) =>
-  page.getByRole("dialog", { name: "アラーム一覧" });
+  page.getByRole("dialog", { name: /^(アラーム一覧|Alarm list)$/ });
 const row = (page: Page, id: string) =>
   dialog(page).locator(`[data-alarm-row="${id}"]`);
 
@@ -738,14 +739,42 @@ test("the terminal's own alarms show the applied translations and ACK the same r
     "Temperature",
     "Temperature H",
   ]);
-  await row(page, HH).getByRole("checkbox").check();
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Alarm list");
+  await expect(row(page, HH).locator(".state")).toHaveText(
+    "active, unacknowledged",
+  );
+  await row(page, HH)
+    .getByRole("checkbox", { name: "Select Temperature", exact: true })
+    .check();
   await dialog(page)
-    .getByRole("button", { name: "選んだ警報を ACK", exact: true })
+    .getByRole("button", { name: "ACK selected", exact: true })
     .click();
   await expect(row(page, HH).locator("[data-alarm-row-result]")).toHaveText(
-    "受理",
+    "Accepted",
   );
+  await expect(dialog(page).getByLabel("ACK result")).toHaveText(
+    "Temperature: Accepted",
+  );
+  expect(await japaneseIn(dialog(page))).toEqual([]);
   expect(
     await page.evaluate(() => (window as any).__bantoAlarmMock.ackRequests()),
   ).toEqual([[{ conditionId: HH, occurrence: "occ-1", recurrence: 0 }]]);
+
+  // 閉じて、日本語に戻して開けば日本語。
+  await dialog(page)
+    .getByRole("button", { name: "Close", exact: true })
+    .click();
+  await page.getByLabel("Display language").selectOption("ja");
+  await page
+    .getByRole("button", { name: "アラーム一覧", exact: true })
+    .last()
+    .click();
+  await expect(dialog(page)).toHaveAttribute("aria-label", "アラーム一覧");
+  await expect(row(page, HH).locator('td[lang="ja"]')).toHaveText([
+    "T-01 温度 HH",
+    "温度 異常高",
+  ]);
+  await expect(
+    dialog(page).getByRole("button", { name: "選んだ警報を ACK", exact: true }),
+  ).toBeVisible();
 });

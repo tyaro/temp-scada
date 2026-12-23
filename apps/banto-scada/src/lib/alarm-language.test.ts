@@ -1,5 +1,24 @@
 import { describe, expect, it } from "vitest";
+import en from "../../messages/en.json";
+import {
+  ALARM_EVENT_KINDS,
+  alarmAckRefusalText,
+  alarmAckResultText,
+  alarmBuzzerText,
+  alarmEventKindText,
+  alarmHistoryIssueText,
+  alarmHistoryReplacedText,
+  alarmHistoryRow,
+  alarmListCurrent,
+  alarmMissedText,
+} from "./alarm-list";
+import { silenceNoteText } from "./alarm-list/silence";
 import type { AlarmConditionState, AlarmSnapshot } from "./alarm-mirror";
+import {
+  alarmLoginErrorText,
+  alarmServerAckRefusalText,
+  serverAckResultText,
+} from "./alarm-server-session";
 import {
   ALARM_ENGINE_UNAVAILABLE_LABELS,
   ALARM_STATUS_LABELS,
@@ -10,12 +29,18 @@ import {
   engineUnavailableText,
 } from "./alarm-banner";
 import { alarmStatusLabel } from "./alarm-list/alarm-status";
-import { alarmSoundFallbackNotice } from "./alarm-settings";
+import {
+  alarmSettingsEntryReason,
+  alarmSoundFallbackNotice,
+} from "./alarm-settings";
 import { alarmValueColor } from "./alarm-value-color";
 import { ALARM_UNKNOWN_REASON_LABELS, alarmViewText } from "./alarm-view";
 import {
   alarmOverrideText,
+  gateReasonText,
+  gateRecheckText,
   heldEngineStatusText,
+  provisionalGateView,
   type AlarmOverride,
 } from "./provisional-gate";
 import {
@@ -213,5 +238,237 @@ describe("the alarm words in English (#607)", () => {
     expect(title(null)).toBe(
       "Alarm Furnace: unknown (no alarm status received)",
     );
+  });
+
+  it("tells the rows and the notices of the alarm list", () => {
+    const context = {
+      feed: true,
+      projectId: "p",
+      projectRevision: 1,
+      locale: "en" as const,
+    };
+    const list = (value: AlarmSnapshot | null, patch: object = {}) =>
+      alarmListCurrent(value, { ...context, ...patch });
+    const { rows } = list(
+      snapshot({
+        a: condition({ unavailable: "stale" }),
+        b: condition({ active: false }),
+      }),
+    );
+    expect(rows[0]).toMatchObject({
+      stateText: "active, unacknowledged",
+      severityText: "High",
+      unavailableText: "stale",
+    });
+    expect(rows[1]).toMatchObject({
+      stateText: "returned, unacknowledged",
+      severityText: "Low",
+    });
+    const engine = (state: string, pendingReconcile: number | null) => ({
+      server: { engine: { state, pendingReconcile, storeError: "disk" } },
+    });
+    for (const view of [
+      list(null),
+      list(null, { feed: false }),
+      list(null, { readError: "x" }),
+      list(snapshot({}, { status: "server.stale", engine: null })),
+      list(snapshot({}, { status: "noHub", engine: null })),
+      list(snapshot({}, { historyWriteFailure: { unrecordedEvents: 2 } })),
+      list(snapshot(), { projectId: "other" }),
+      list(snapshot(), { projectRevision: 2 }),
+      list(snapshot({}, engine("reconciling", 3))),
+      list(snapshot({}, engine("reconciling", null))),
+      list(
+        snapshot(
+          {},
+          { engine: { conditions: {}, unavailable: "disconnected" } },
+        ),
+      ),
+    ]) {
+      const texts = [
+        ...view.notices,
+        ...(view.engineRow ? [view.engineRow] : []),
+      ];
+      expect(texts.length).toBeGreaterThan(0);
+      for (const text of texts) expect(text).not.toMatch(japanese);
+    }
+  });
+
+  it("tells the history, with the alarm names in the original language", () => {
+    for (const [kind, text] of ALARM_EVENT_KINDS) {
+      expect(alarmEventKindText(kind, "en"), kind).not.toMatch(japanese);
+      expect(alarmEventKindText(kind, "en"), kind).not.toBe(kind);
+      expect(alarmEventKindText(kind)).toBe(text);
+    }
+    const row = (kind: string, detail: object, locale?: "en") =>
+      alarmHistoryRow(
+        {
+          seq: 1,
+          sessionId: "s",
+          projectId: "other",
+          event: { atMs: 0, conditionId: "a", kind, detail },
+          display: {
+            name: "加熱炉",
+            message: "高温",
+            severity: "high",
+            limitLabel: null,
+          },
+        } as never,
+        { projectId: "p" },
+        locale,
+      );
+    const ended = { user: "Sato", reason: "definitionChanged", unacked: true };
+    expect(row("ended", ended, "en")).toMatchObject({
+      name: "加熱炉",
+      message: "高温",
+      note: "acknowledged by: Sato, definition changed, still unacknowledged, another Project or unknown",
+    });
+    expect(row("ended", ended).note).toBe(
+      "確認者 Sato・定義の変更・未確認のまま・別の Project／不明",
+    );
+    // ログインの無い ACK は host の決まった語。名前は記録のまま。
+    const by = (user: string, locale?: "en") =>
+      row("acked", { user }, locale).note;
+    expect(by("未ログイン", "en")).toMatch(/^acknowledged by: not signed in,/);
+    expect(by("未ログイン（[Web] Panel 1）", "en")).toMatch(
+      /^acknowledged by: not signed in \(\[Web\] Panel 1\),/,
+    );
+    expect(by("未ログイン太郎", "en")).toMatch(
+      /^acknowledged by: 未ログイン太郎,/,
+    );
+    expect(by("未ログイン")).toMatch(/^確認者 未ログイン・/);
+    expect(
+      row("engineUnavailableStarted", { reason: "receiveLost" }, "en").note,
+    ).toBe("nothing received, another Project or unknown");
+    expect(row("unavailableStarted", { reason: "bad" }, "en").note).toBe(
+      "bad, another Project or unknown",
+    );
+    expect(row("engineStopped", { reason: "noHub" }, "en").note).toBe(
+      "no Hub set, another Project or unknown",
+    );
+  });
+
+  it("tells the answers of the list window", () => {
+    const codes = [
+      "alarm_session_expired",
+      "alarm_permission_denied",
+      "alarm_connection_changed",
+      "alarm_session_changed",
+      "alarm_key_invalid",
+      "alarm_uncertain",
+      "alarm_rejected",
+      "alarm_not_configured",
+      "alarm_login_failed",
+      "alarm_login_locked",
+      "alarm_unreachable",
+      "alarm_certificate_mismatch",
+      "invalid_request",
+      "invalid_setting",
+      "unknown_terminal",
+      "from_the_future",
+    ];
+    const texts = [
+      ...[
+        "other_occurrence",
+        "already_acknowledged",
+        "not_found",
+        "store_error",
+        "engine_stopped",
+        "hub_mismatch",
+        "internal_error",
+        "from_the_future",
+      ].map((result) => serverAckResultText(result, "en")),
+      ...[
+        "accepted",
+        "otherOccurrence",
+        "alreadyAcked",
+        "notFound",
+        "historyUnavailable",
+        "engineStopped",
+        "failed",
+      ].flatMap((kind) => [
+        alarmAckResultText({ kind } as never, "en"),
+        alarmAckResultText({ kind, reason: "noHub" } as never, "en"),
+      ]),
+      ...["unauthorized", "forbidden", "auth_failed", "x"].map((reason) =>
+        alarmAckRefusalText(reason, "en"),
+      ),
+      ...codes.map((code) => alarmServerAckRefusalText(code, "en")),
+      ...(["ack", "define", "scada", "viewer"] as const).flatMap((need) =>
+        codes.map((code) => alarmLoginErrorText(code, need, "en")),
+      ),
+      ...(["definitions", "notAllowed", "check", "failed"] as const).map(
+        (note) => silenceNoteText(note, "en"),
+      ),
+      ...["ringing", "silenced", "quiet"].map((buzzer) =>
+        alarmBuzzerText(snapshot({}, { buzzer }), true, "en"),
+      ),
+      alarmBuzzerText(null, false, "en"),
+      alarmHistoryIssueText("badPeriod", "en"),
+      alarmHistoryIssueText("periodOrder", "en"),
+      alarmHistoryIssueText({ failed: "x" }, "en"),
+      alarmHistoryReplacedText("reading", "en")!,
+      alarmHistoryReplacedText("reread", "en")!,
+      alarmMissedText({ fromMs: 0, toMs: 1 }, "en"),
+      alarmSettingsEntryReason(undefined, "en")!,
+    ];
+    for (const text of texts) {
+      expect(text).not.toBe("");
+      expect(text).not.toMatch(japanese);
+    }
+    // 受理は写しの変化で示す。
+    expect(serverAckResultText("accepted", "en")).toBe("");
+  });
+
+  it("tells the switch on hold, naming the Japanese buttons as they are shown", () => {
+    // Editor と server の設定の窓は日本語だけなので、押すボタンの名前だけは日本語で添える。
+    const named = /警報を適用|警報サーバーへ適用|警報の元|警報サーバー/g;
+    const gates = [
+      { gate: "running", switchPending: true },
+      { gate: "pendingUnverified" },
+      { gate: "alarmServerJudging" },
+    ];
+    for (const gate of gates)
+      for (const shared of [false, true]) {
+        const view = provisionalGateView(gate as never, {
+          shared,
+          locale: "en",
+        })!;
+        expect(view.heading).not.toMatch(japanese);
+        expect(view.detail!.replace(named, "")).not.toMatch(japanese);
+        // 共有の端末には押すボタンが無い。
+        if (shared) expect(view.detail).not.toMatch(japanese);
+      }
+    for (const reason of [
+      "unchecked",
+      "unknown_hub",
+      "hub_mismatch",
+      "engine_hub_unknown",
+      "alarm_unreachable",
+      "alarm_key_invalid",
+      "alarm_certificate_mismatch",
+      "alarm_rejected",
+      "profile_corrupt",
+      "storage_failed",
+      "server_stopped",
+      "not_embedded",
+      "from_the_future",
+    ])
+      expect(gateReasonText(reason, "en"), reason).not.toMatch(japanese);
+    for (const answer of [
+      ...[...gates, { gate: "alarmServer" }, { gate: "notConfigured" }].map(
+        (status) => ({ status: status as never }),
+      ),
+      { error: { code: "server_stopped" } },
+    ])
+      expect(gateRecheckText(answer, "en")).not.toMatch(japanese);
+  });
+
+  it("has no Japanese in the English dictionary of the alarms", () => {
+    const alarms = Object.entries(en).filter(([key]) =>
+      key.startsWith("alarm_"),
+    );
+    expect(alarms.length).toBeGreaterThan(100);
+    for (const [key, text] of alarms) expect(text, key).not.toMatch(japanese);
   });
 });

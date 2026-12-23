@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import sample from "../examples/process.project.json" with { type: "json" };
+import { japaneseIn } from "./helpers/japanese";
 import { openProject } from "./helpers/project-files";
 
 // scada-server の警報の写しを一覧に出す（#480 P6b-2b、警報サーバー接続の設計 §5.1）。
@@ -275,7 +276,7 @@ function snapshot(conditions: unknown[], connectionId = "c") {
 }
 
 const dialog = (page: Page) =>
-  page.getByRole("dialog", { name: "アラーム一覧" });
+  page.getByRole("dialog", { name: /^(アラーム一覧|Alarm list)$/ });
 const row = (page: Page, id: string) =>
   dialog(page).locator(`[data-alarm-row="${id}"]`);
 
@@ -1640,12 +1641,44 @@ test("the operator view shows the applied translations in its language, and the 
   await expect(row(page, PUMP)).toContainText("P-01 原文");
   await set({ [PUMP]: { en: { name: "Feed pump" } } });
 
-  await dialog(page).getByRole("tab", { name: "履歴" }).click();
-  await expect(dialog(page).locator("[data-history-original]")).toBeVisible();
+  // 固定の文は英語。警報サーバーへのログインの小窓と、断られた理由も。
+  expect(await japaneseIn(dialog(page))).toEqual([]);
+  await dialog(page)
+    .getByRole("button", { name: "ACK all", exact: true })
+    .click();
+  const signIn = page.getByRole("dialog", {
+    name: "Sign in to the alarm server",
+  });
+  await signIn.getByLabel("User name").fill("op");
+  await signIn.getByLabel("Password").fill("wrong");
+  await signIn.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(signIn.getByRole("alert")).toHaveText(
+    "The user name or the password is wrong.",
+  );
+  expect(await japaneseIn(signIn)).toEqual([]);
+  await signIn.getByLabel("Password").fill("pw");
+  await signIn.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(signIn).toHaveCount(0);
+  await expect(dialog(page).locator("[data-alarm-session]")).toContainText(
+    "Alarm server: signed in as op",
+  );
+
+  await dialog(page).getByRole("tab", { name: "History" }).click();
+  await expect(dialog(page).locator("[data-history-original]")).toHaveText(
+    "The alarm names in the history are shown in the original language.",
+  );
   await expect(dialog(page).locator('[data-alarm-event="1"]')).toContainText(
     "P-01 原文",
   );
   await expect(
     dialog(page).locator('[data-alarm-event="1"]'),
   ).not.toContainText("pump");
+  // 履歴の名前とメッセージは原文の言語、種類は英語。
+  await expect(
+    dialog(page).locator('[data-alarm-event="1"] td[lang="ja"]'),
+  ).toHaveText(["P-01 原文", "P-01 原文 の文"]);
+  await expect(dialog(page).locator('[data-alarm-event="1"]')).toContainText(
+    "Occurred",
+  );
+  expect(await japaneseIn(dialog(page))).toEqual([]);
 });

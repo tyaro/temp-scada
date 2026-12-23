@@ -8,14 +8,13 @@ import {
   createGateRecheck,
   deliveredGatePort,
   followProvisionalGate,
-  GATE_JUDGING_TEXT,
-  GATE_PENDING_TEXT,
+  GATE_TEXTS,
   gateReasonText,
   gateRecheckAnswerText,
+  gateRecheckText,
   heldEngineStatusText,
   provisionalGatePort,
   provisionalGateView,
-  SHARED_GATE_JUDGING_GUIDANCE,
   type ProvisionalGatePort,
 } from "./provisional-gate";
 import type {
@@ -94,7 +93,7 @@ describe("暫定 Engine の扱いの表示（#480 P6b-5b）", () => {
 
   it("切替の保留（§7 ①〜③）も切替保留・判定状態未確認と出す", () => {
     const view = provisionalGateView(status("alarmServer", null, true));
-    expect(view?.heading).toBe(GATE_PENDING_TEXT);
+    expect(view?.heading).toBe(GATE_TEXTS.ja.pending);
     expect(view?.detail).toContain("「確かめ直す」");
     expect(view?.detail).not.toContain("適用してください");
     // 監視先が別の Project のままのときに抜ける操作。
@@ -159,8 +158,12 @@ describe("暫定 Engine の扱いの表示（#480 P6b-5b）", () => {
       historyWriteFailure: null,
       rereadFailure: null,
     };
-    expect(heldEngineStatusText("pendingUnverified")).toBe(GATE_PENDING_TEXT);
-    expect(heldEngineStatusText("alarmServerJudging")).toBe(GATE_JUDGING_TEXT);
+    expect(heldEngineStatusText("pendingUnverified")).toBe(
+      GATE_TEXTS.ja.pending,
+    );
+    expect(heldEngineStatusText("alarmServerJudging")).toBe(
+      GATE_TEXTS.ja.judging,
+    );
     expect(heldEngineStatusText("notApplied")).toBeNull();
     expect(alarmStatusLabel(base, null, null, "p")).toBe(
       "警報: 切替保留・判定状態未確認",
@@ -284,14 +287,15 @@ describe("gate の見張りと確かめ直し", () => {
     expect(fake.port.recheck).toHaveBeenCalledTimes(1);
     expect(shown).toHaveBeenLastCalledWith({
       busy: true,
-      text: null,
-      failed: false,
+      answer: null,
     });
     fake.answer(status("running"));
     await first;
     expect(adopt).toHaveBeenCalledWith(status("running"));
     expect(shown.mock.calls.at(-1)?.[0]).toMatchObject({ busy: false });
-    expect(shown.mock.calls.at(-1)?.[0].text).toContain("暫定 Engine で判定");
+    expect(gateRecheckText(shown.mock.calls.at(-1)?.[0].answer)).toContain(
+      "暫定 Engine で判定",
+    );
   });
 
   it("押した後に知らせが届いたら答えは取り込まず、閉じた後の答えは出さない", async () => {
@@ -305,7 +309,7 @@ describe("gate の見張りと確かめ直し", () => {
     await run;
     expect(adopt).not.toHaveBeenCalled();
     // 古い答えは文にも使わず、届いた最新の扱いから作る（#552 オーナー）。
-    const text = shown.mock.calls.at(-1)?.[0].text as string;
+    const text = gateRecheckText(shown.mock.calls.at(-1)?.[0].answer);
     expect(text).not.toContain("暫定 Engine で判定");
     expect(text).toContain("切替保留・判定状態未確認");
 
@@ -329,13 +333,14 @@ describe("gate の見張りと確かめ直し", () => {
     const run = recheck.run();
     fake.answer(status("running"));
     await run;
-    expect(shown.mock.calls.at(-1)?.[0].text).toContain("暫定 Engine で判定");
+    expect(gateRecheckText(shown.mock.calls.at(-1)?.[0].answer)).toContain(
+      "暫定 Engine で判定",
+    );
     // 応答の後に、切替保留の知らせ（#552 オーナー）。
     recheck.heard(status("pendingUnverified", "unknown_hub"));
     expect(shown.mock.calls.at(-1)?.[0]).toEqual({
       busy: false,
-      text: null,
-      failed: false,
+      answer: null,
     });
   });
 
@@ -356,9 +361,11 @@ describe("gate の見張りと確かめ直し", () => {
     await recheck.run();
     expect(shown.mock.calls.at(-1)?.[0]).toEqual({
       busy: false,
-      text: "確かめ直せませんでした（server_stopped）。",
-      failed: true,
+      answer: { error: "server_stopped" },
     });
+    expect(gateRecheckText(shown.mock.calls.at(-1)?.[0].answer)).toBe(
+      "確かめ直せませんでした（server_stopped）。",
+    );
   });
 });
 
@@ -406,14 +413,14 @@ describe("共有の端末の届いた扱い（#480 P6b-5c）", () => {
       provisionalGateView(status("alarmServerJudging"), { shared: true }),
     ).toEqual({
       kind: "judging",
-      heading: GATE_JUDGING_TEXT,
-      detail: SHARED_GATE_JUDGING_GUIDANCE,
+      heading: GATE_TEXTS.ja.judging,
+      detail: GATE_TEXTS.ja.sharedJudgingGuidance,
     });
     expect(
       provisionalGateView(status("pendingUnverified", "unknown_hub"), {
         shared: true,
       })?.heading,
-    ).toBe(GATE_PENDING_TEXT);
+    ).toBe(GATE_TEXTS.ja.pending);
   });
 
   it("確かめ直しの無い口では押しても何もしない", async () => {
