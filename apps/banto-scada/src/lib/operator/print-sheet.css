@@ -1,0 +1,75 @@
+/*
+ * 運転表示の印刷（#314）。仕様: docs/design/graphics/operator-print.md
+ * 用紙は名前付きの @page にして、ほかの画面の印刷には効かせない。
+ */
+@page operator-print {
+  size: A4 landscape;
+  margin: 10mm;
+}
+/* 刷る写し。画面では見せない（画像を読ませるため display は消さない）。 */
+[data-print-sheet] {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  width: 277mm;
+  height: 190mm;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+[data-print-sheet] *,
+[data-print-sheet] *::before,
+[data-print-sheet] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+[data-print-sheet] > header {
+  display: flex;
+  justify-content: space-between;
+  gap: 8mm;
+  height: 8mm;
+  overflow: hidden;
+  color: #000;
+  font-size: 12pt;
+  line-height: 7mm;
+  white-space: nowrap;
+}
+[data-print-sheet] > header > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-print-sheet] > header > time {
+  flex: none;
+}
+[data-print-sheet] > [data-print-frame] {
+  position: absolute;
+  top: 9mm;
+  transform-origin: 0 0;
+  overflow: hidden;
+  color: #f8fafc;
+  font-size: 16px;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+@media print {
+  html[data-printing-operator],
+  html[data-printing-operator] body {
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  html[data-printing-operator] body > :not([data-print-sheet]) {
+    display: none !important;
+  }
+  html[data-printing-operator] [data-print-sheet] {
+    page: operator-print;
+    position: relative;
+    z-index: auto;
+    visibility: visible;
+  }
+}

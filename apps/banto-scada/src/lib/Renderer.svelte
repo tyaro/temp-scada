@@ -272,9 +272,11 @@
                   ? "操作履歴を開く"
                   : target.kind === "silenceBuzzer"
                     ? "ブザーを止める"
-                    : target.kind === "forward"
-                      ? "次の画面へ進む"
-                      : `${navTargetLabel(target, screens)}へ移る`
+                    : target.kind === "print"
+                      ? "画面を印刷する"
+                      : target.kind === "forward"
+                        ? "次の画面へ進む"
+                        : `${navTargetLabel(target, screens)}へ移る`
           }`,
         }
       : undefined;

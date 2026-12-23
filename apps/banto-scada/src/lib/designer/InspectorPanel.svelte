@@ -1864,6 +1864,7 @@
                     <option value="alarmList">アラーム一覧を開く</option>
                     <option value="operationList">操作履歴を開く</option>
                     <option value="silenceBuzzer">ブザー停止</option>
+                    <option value="print">印刷（運転表示の画面）</option>
                   </select></label
                 >
                 <label class="full-width banto-field banto-field--stacked"

@@ -93,6 +93,7 @@ docs/
 - [表（table 図形）](design/graphics/table.md)
 - [画面切替ボタン（navButton）](design/graphics/nav-button.md)
 - [運転表示の枠（operatorFrame）](design/graphics/operator-frame.md)
+- [運転表示の印刷](design/graphics/operator-print.md)
 - [時計（clock 図形）](design/graphics/clock.md)
 - [警報の小札（alarmBadge）](design/graphics/alarm-badge.md)
 - [数値の文字色を警報の状態で変える（alarmColor、設計）](design/graphics/alarm-value-color.md)

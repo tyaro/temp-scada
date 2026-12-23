@@ -118,6 +118,17 @@ describe("nav button display", () => {
     expect(navTargetLabel({ kind: "alarmList" }, [])).toBe("アラーム一覧");
     expect(() => validateNavButtonShape(alarms)).not.toThrow();
   });
+  it("prints only in the operator view, which passes its history", () => {
+    const print = shape({ target: { kind: "print" } }),
+      history = { canBack: false, canForward: false };
+    expect(navButtonAction(print, true, history)).toEqual({ kind: "print" });
+    expect(navButtonDisabled(print, true, history)).toBe(false);
+    expect(navButtonAction(print, true)).toBeUndefined();
+    expect(navButtonDisabled(print, true)).toBe(true);
+    expect(navButtonAction(print, false, history)).toBeUndefined();
+    expect(navTargetLabel({ kind: "print" }, [])).toBe("印刷");
+    expect(() => validateNavButtonShape(print)).not.toThrow();
+  });
   it("silences the buzzer only with an alarm host", () => {
     const buzzer = shape({ target: { kind: "silenceBuzzer" } });
     expect(navButtonAction(buzzer, true)).toBeUndefined();

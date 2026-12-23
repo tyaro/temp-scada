@@ -280,7 +280,8 @@ export type NavTarget =
   | { kind: "forward" }
   | { kind: "alarmList" }
   | { kind: "operationList" }
-  | { kind: "silenceBuzzer" };
+  | { kind: "silenceBuzzer" }
+  | { kind: "print" };
 /**
  * 画面切替ボタン。画面の直下にだけ置ける（Symbol 定義には置かない）。
  * `target` が無いボタンは「行き先未設定」で、押しても何もしない。
