@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -314,9 +314,20 @@ test("a browser terminal restores its own language, not another registration's",
   await expect(view).toHaveAttribute("lang", "ja");
 });
 
-test("a browser terminal shows the applied alarm translations in its language, the history stays original (#607)", async ({
-  page,
-}) => {
+interface AlarmTerminal {
+  url: string;
+  target: object;
+  texts: Record<string, object> | undefined;
+  /** The person's own language, answered once `language` is resolved. */
+  personal: string | null;
+  hasProject: boolean;
+  acks: unknown[];
+  language?: Promise<void>;
+  ack?: Promise<void>;
+}
+
+/** A logged-in browser terminal with one unacknowledged alarm. */
+async function alarmTerminal(page: Page): Promise<AlarmTerminal> {
   const origin = "https://alarms.test";
   const root = "crates/scada-server/src/http/";
   const dist = "apps/banto-scada/dist/browser/";
@@ -339,10 +350,14 @@ test("a browser terminal shows the applied alarm translations in its language, t
     generation: 1,
     item: { id: "a", occurrence: "o", recurrence: 0 },
   };
-  let texts: Record<string, object> | undefined = {
-    en: { name: "Pump 1", message: "Pump has failed" },
+  const state: AlarmTerminal = {
+    url: origin + "/browser",
+    target,
+    texts: { en: { name: "Pump 1", message: "Pump has failed" } },
+    personal: null,
+    hasProject: true,
+    acks: [],
   };
-  const acks: unknown[] = [];
   await page.route(origin + "/**", async (route) => {
     const file = files[new URL(route.request().url()).pathname];
     if (file)
@@ -354,15 +369,20 @@ test("a browser terminal shows the applied alarm translations in its language, t
     const { action } = request;
     if (action === "subscribe") return route.fulfill({ status: 503 });
     if (action === "project") return route.fulfill({ json: project });
-    if (action === "language") return route.fulfill({ json: { locale: null } });
+    if (action === "language") {
+      await state.language;
+      return route.fulfill({ json: { locale: state.personal } });
+    }
     if (action === "ack") {
-      acks.push(request.target);
+      state.acks.push(request.target);
+      await state.ack;
       return route.fulfill({ json: { result: "accepted" } });
     }
     if (action === "history")
       return route.fulfill({
         json: { events: [{ time: 1, alarm: "ポンプ 1", actor: "tester" }] },
       });
+    const { texts } = state;
     const original = { name: "ポンプ 1", message: "故障しています" };
     return route.fulfill({
       json: {
@@ -371,7 +391,7 @@ test("a browser terminal shows the applied alarm translations in its language, t
         name: "panel",
         sample: 1,
         binding: "session",
-        hasProject: true,
+        hasProject: state.hasProject,
         ackAvailable: true,
         overview: {
           hub: "connected",
@@ -418,10 +438,23 @@ test("a browser terminal shows the applied alarm translations in its language, t
       },
     });
   });
+  return state;
+}
+
+function held() {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => (release = resolve));
+  return { promise, release };
+}
+
+test("a browser terminal shows the applied alarm translations in its language, the history stays original (#607)", async ({
+  page,
+}) => {
+  const terminal = await alarmTerminal(page);
   const row = page.locator("#rows li");
   const note = page.locator("#history-original");
   const banner = page.locator("[data-alarm-banner]").first();
-  await page.goto(origin + "/browser");
+  await page.goto(terminal.url);
   await expect(row).toContainText("ポンプ 1");
   await expect(note).toBeHidden();
 
@@ -440,21 +473,95 @@ test("a browser terminal shows the applied alarm translations in its language, t
   // The ACK names the same occurrence, and the history keeps the original.
   await page.getByRole("button", { name: "Pump 1 を ACK" }).click();
   await expect(page.locator("#result")).toContainText("ACK を受け付けました");
-  expect(acks).toEqual([target]);
+  expect(terminal.acks).toEqual([terminal.target]);
   await page.locator("#history").click();
   await expect(page.locator("#events")).toContainText("ポンプ 1");
 
   // Opened again, the list needs no diagram to know the language. A field
   // without a translation shows its original.
-  texts = { en: { name: "Feed pump" } };
+  terminal.texts = { en: { name: "Feed pump" } };
   await page.reload();
   await expect(row.locator("strong span")).toHaveText("Feed pump");
   await expect(row).toContainText("故障しています");
 
   // Every translation taken out.
-  texts = undefined;
+  terminal.texts = undefined;
   await expect(row.locator("strong span")).toHaveText("ポンプ 1", {
     timeout: 10_000,
   });
   await expect(note).toBeHidden();
+});
+
+test("a language restored during an ACK does not enable the buttons again (#650)", async ({
+  page,
+}) => {
+  const terminal = await alarmTerminal(page);
+  terminal.personal = "en";
+  const language = held();
+  const ack = held();
+  terminal.language = language.promise;
+  terminal.ack = ack.promise;
+  const row = page.locator("#rows li");
+  const button = row.getByRole("button");
+  const asked = page.waitForRequest(
+    (request) => request.postDataJSON()?.action === "language",
+  );
+  await page.goto(terminal.url);
+  await asked;
+  await expect(row).toContainText("ポンプ 1");
+  await button.click();
+  await expect.poll(() => terminal.acks.length).toBe(1);
+  await expect(button).toBeDisabled();
+
+  // The language is known now; the list waits for the ACK.
+  const answered = page.waitForResponse(
+    (response) => response.request().postDataJSON()?.action === "language",
+  );
+  language.release();
+  await answered;
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+  await expect(button).toBeDisabled();
+  await expect(row).toContainText("ポンプ 1");
+  ack.release();
+  await expect(row.locator("strong span")).toHaveText("Pump 1");
+  await expect(button).toBeEnabled();
+  await expect(page.locator("#result")).toContainText("ACK を受け付けました");
+  expect(terminal.acks).toEqual([terminal.target]);
+});
+
+test("the list shows the originals while no diagram is delivered (#650)", async ({
+  page,
+}) => {
+  // Each change is seen at the next read, 5 seconds apart.
+  test.setTimeout(60_000);
+  const terminal = await alarmTerminal(page);
+  terminal.personal = "en";
+  const name = page.locator("#rows li strong span");
+  const note = page.locator("#history-original");
+  const slow = { timeout: 10_000 };
+  await page.goto(terminal.url);
+  await expect(name).toHaveText("Pump 1");
+  await expect(note).toBeVisible();
+  terminal.hasProject = false;
+  await expect(name).toHaveText("ポンプ 1", slow);
+  await expect(note).toBeHidden();
+  // Delivered again to the same login.
+  terminal.hasProject = true;
+  await expect(name).toHaveText("Pump 1", slow);
+
+  // The language comes after the delivery stopped.
+  const language = held();
+  terminal.language = language.promise;
+  const asked = page.waitForRequest(
+    (request) => request.postDataJSON()?.action === "language",
+  );
+  await page.reload();
+  await asked;
+  terminal.hasProject = false;
+  await expect(page.locator("#view")).toBeHidden(slow);
+  language.release();
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+  await expect(name).toHaveText("ポンプ 1");
+  terminal.hasProject = true;
+  await expect(name).toHaveText("Pump 1", slow);
 });

@@ -127,7 +127,10 @@ async function openDiagram() {
       }
     : undefined;
   // The diagram restores the language itself; the list then follows it.
-  const own = (listLanguage = { binding });
+  const own = (listLanguage = {
+    binding,
+    use: listLanguage?.binding === binding ? listLanguage.use : undefined,
+  });
   const [module, file] = await Promise.all([
     import("/browser/operator.js"),
     call("project"),
@@ -196,6 +199,7 @@ function renderHistory(events) {
   }
 }
 async function alarmAction(action, fields) {
+  listHeld = true;
   stopDelivery?.();
   clearTimeout(timer);
   for (const button of document.querySelectorAll("main button"))
@@ -281,8 +285,12 @@ function monitor({
     "最終受信 " + new Date().toLocaleTimeString("ja-JP");
 }
 let alarmRowsKey;
+// While an action or a read is under way its buttons are disabled: a language
+// that is restored meanwhile must not draw the rows again with live ones. The
+// answer of `run` draws them.
+let listHeld = false;
 function renderAlarms() {
-  if (overview.hidden || !latestDisplay) return;
+  if (listHeld || overview.hidden || !latestDisplay) return;
   const { access, ackAvailable, binding, hasProject } = latestDisplay;
   const alarms = latestDisplay.overview.alarms;
   if (
@@ -292,7 +300,9 @@ function renderAlarms() {
   )
     void restoreListLanguage(binding);
   const language =
-    listLanguage?.binding === binding ? listLanguage.use : undefined;
+    hasProject && listLanguage?.binding === binding
+      ? listLanguage.use
+      : undefined;
   const locale = language?.locale();
   const ackBinding = access.ack && ackAvailable ? binding : null;
   const key = JSON.stringify([alarms, ackBinding, locale]);
@@ -464,6 +474,7 @@ function renderDisplay(data) {
 }
 async function run(action, fields, verifiedStatus) {
   const generation = ++requestGeneration;
+  listHeld = true;
   stopDelivery?.();
   stopDelivery = undefined;
   clearTimeout(timer);
@@ -488,6 +499,7 @@ async function run(action, fields, verifiedStatus) {
     if (data?.state === "registered" && !data.terminalId)
       data = await call("open");
     if (generation !== requestGeneration) return;
+    listHeld = false;
     if (embed && (!data?.access?.username || data.state !== "registered")) {
       show(
         "この端末で /browser を開き、登録と個人ログインを完了してから状態を確認してください。",
