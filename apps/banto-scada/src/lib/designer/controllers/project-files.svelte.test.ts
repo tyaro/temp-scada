@@ -11,7 +11,7 @@ import {
 } from "../../project-file-service";
 
 /** A host whose adopt behaves as App's: it calls `adopted` on the controller. */
-function setup(service?: ProjectFileService) {
+function setup(service?: ProjectFileService, draftPending = false) {
   const reports: { kind: string; text: string }[] = [];
   const refresh = vi.fn();
   let chosen = 0;
@@ -25,7 +25,7 @@ function setup(service?: ProjectFileService) {
         return state.generation;
       },
       store: new AssetStore(),
-      draftPending: false,
+      draftPending,
       fileService: service,
       alarmRefresh: refresh,
       chooseFile: () => chosen++,
@@ -37,6 +37,24 @@ function setup(service?: ProjectFileService) {
       },
       report: (kind, text) => reports.push({ kind, text }),
     });
+  // 警報の適用の確認の窓には、試験が `window.confirm` に置いた代役が利用者として
+  // 答える（製品のコードは `window.confirm` を呼ばない）。代役が Promise を返せば、
+  // それが決まるまで窓は開いたまま。代役が無ければ誰も答えない。
+  let answering = false;
+  const user = setInterval(() => {
+    const message = controller.alarmConfirm;
+    const answer = (
+      globalThis as { window?: { confirm?: (text: string) => unknown } }
+    ).window?.confirm;
+    if (message === null || answering || !answer) return;
+    answering = true;
+    void Promise.resolve(answer(message)).then((ok) => {
+      answering = false;
+      controller.answerAlarmConfirm(ok === true);
+    });
+  }, 0);
+  // 試験の終わりを待たせない（node の timer。DOM の型では数値）。
+  (user as unknown as { unref?: () => void }).unref?.();
   return { controller, state, reports, refresh, chosen: () => chosen };
 }
 
@@ -540,4 +558,223 @@ it("requires a separate first save for an older Project, including after cancell
   await settle();
   expect(saves[0]).toMatchObject({ fileId: 77, saveAs: false });
   expect(opened.manifest.schemaVersion).toBe("0.37.0");
+});
+
+// 確認の窓に答える前に進まないこと、キャンセルでは適用の要求を送らないことを確かめる。
+// デスクトップ版では `window.confirm` が使えない（Promise を返す関数に差し替わり、
+// その命令は権限で断られる）ので、アプリの中の窓で答えを待つ。
+describe("the alarm apply waits for the answer", () => {
+  const occurrence = {
+    conditionId: "alarm:a",
+    occurrence: "round-1",
+    recurrence: 0,
+  };
+  /** 答えるまで決まらない確認の窓。 */
+  function desktopConfirm() {
+    const answers: ((ok: boolean) => void)[] = [];
+    const confirm = vi.fn(
+      () => new Promise<boolean>((resolve) => answers.push(resolve)),
+    );
+    vi.stubGlobal("window", { confirm });
+    return { confirm, answer: (ok: boolean) => answers.shift()!(ok) };
+  }
+  const cases: {
+    name: string;
+    draft: boolean;
+    first: AlarmApplyResult;
+    /** 確認の前に送ってよい要求の数（状態を尋ねる最初の 1 回）。 */
+    before: number;
+    confirmed: unknown;
+  }[] = [
+    {
+      name: "監視する Project の切替",
+      draft: false,
+      first: {
+        status: "switchConfirmationRequired",
+        monitoredProjectId: "project-a",
+      },
+      before: 1,
+      confirmed: {
+        fileId: 12,
+        confirmed: [],
+        confirmedSwitchFrom: "project-a",
+      },
+    },
+    {
+      name: "未確認の警報が終了する適用",
+      draft: false,
+      first: { status: "confirmationRequired", occurrences: [occurrence] },
+      before: 1,
+      confirmed: {
+        fileId: 12,
+        confirmed: [occurrence],
+        confirmedSwitchFrom: undefined,
+      },
+    },
+    {
+      name: "未保存の変更を除いた適用",
+      draft: true,
+      first: { status: "applied" },
+      before: 0,
+      confirmed: { fileId: 12, confirmed: [], confirmedSwitchFrom: undefined },
+    },
+  ];
+  for (const { name, draft, first, before, confirmed } of cases)
+    for (const ok of [false, true])
+      it(`${name}: ${ok ? "OK のときだけ送る" : "キャンセルでは送らない"}`, async () => {
+        const { confirm, answer } = desktopConfirm();
+        try {
+          const calls: unknown[] = [];
+          const { controller } = setup(
+            {
+              open: async () => null,
+              save: async () => ({ fileId: 12, fileName: "plant.json" }),
+              apply: async (fileId, confirmed, confirmedSwitchFrom) => {
+                calls.push({ fileId, confirmed, confirmedSwitchFrom });
+                return calls.length === 1 && before === 1
+                  ? first
+                  : { status: "applied" };
+              },
+            },
+            draft,
+          );
+          controller.save();
+          await settle();
+          const pending = controller.applyAlarm();
+          await settle();
+          await settle();
+          // 窓は出ているが、まだ誰も答えていない。
+          expect(controller.alarmConfirm).not.toBeNull();
+          expect(confirm).toHaveBeenCalledTimes(1);
+          expect(calls).toHaveLength(before);
+          expect(controller.alarmApplying).toBe(true);
+          answer(ok);
+          await pending;
+          expect(calls.slice(before)).toEqual(ok ? [confirmed] : []);
+          expect(controller.alarmConfirm).toBeNull();
+          expect(controller.alarmApplying).toBe(false);
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      });
+
+  it("確認に答えるまで、保存・開く・新規を受けない", async () => {
+    const { answer } = desktopConfirm();
+    try {
+      const save = vi.fn(async () => ({ fileId: 12, fileName: "plant.json" }));
+      const open = vi.fn(async () => null);
+      const calls: unknown[] = [];
+      const { controller, reports } = setup(
+        {
+          open,
+          save,
+          apply: async (fileId, confirmed) => {
+            calls.push({ fileId, confirmed });
+            return { status: "applied" };
+          },
+        },
+        true,
+      );
+      controller.save();
+      await settle();
+      expect(save).toHaveBeenCalledTimes(1);
+      const pending = controller.applyAlarm();
+      await settle();
+      await settle();
+      expect(controller.alarmConfirm).not.toBeNull();
+      // Ctrl+S と同じ入口。同じファイルへ保存し直すと、確認した内容と変わってしまう。
+      controller.save();
+      controller.saveAs();
+      controller.openProjectFile();
+      controller.newProject();
+      await settle();
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(open).not.toHaveBeenCalled();
+      expect(controller.replacement).toBeNull();
+      expect(reports.at(-1)?.text).toContain("確認に答えてから");
+      expect(controller.alarmConfirm).not.toBeNull();
+      answer(true);
+      await pending;
+      expect(calls).toEqual([{ fileId: 12, confirmed: [] }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("確認の途中で別の Project を開いたら、確認を取り消して送らない", async () => {
+    desktopConfirm();
+    try {
+      const apply = vi.fn(async () => ({ status: "applied" }) as const);
+      const { controller } = setup(
+        {
+          open: async () => null,
+          save: async () => ({ fileId: 12, fileName: "plant.json" }),
+          apply,
+        },
+        true,
+      );
+      controller.save();
+      await settle();
+      const pending = controller.applyAlarm();
+      await settle();
+      expect(controller.alarmConfirm).not.toBeNull();
+      controller.adopted(createProject(), "file");
+      await pending;
+      expect(controller.alarmConfirm).toBeNull();
+      expect(apply).not.toHaveBeenCalled();
+      expect(controller.alarmApplying).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("保存の途中は明示の適用を始めず、適用の途中は保存を始めない", async () => {
+    let saved!: () => void;
+    let applied!: () => void;
+    const save = vi.fn(
+      () =>
+        new Promise<{ fileId: number; fileName: string }>(
+          (resolve) =>
+            (saved = () => resolve({ fileId: 12, fileName: "plant.json" })),
+        ),
+    );
+    const apply = vi.fn(
+      () =>
+        new Promise<AlarmApplyResult>(
+          (resolve) => (applied = () => resolve({ status: "applied" })),
+        ),
+    );
+    const { controller, reports } = setup({
+      open: async () => null,
+      save,
+      apply,
+    });
+    controller.save();
+    await settle();
+    saved();
+    await settle();
+    // 2 回目の保存は host の応答がまだ（ファイルは書き換わっているかもしれない）。
+    controller.save();
+    await settle();
+    expect(save).toHaveBeenCalledTimes(2);
+    await controller.applyAlarm();
+    expect(apply).not.toHaveBeenCalled();
+    expect(reports.at(-1)?.text).toContain("保存が終わってから");
+    saved();
+    await settle();
+    // 明示の適用の途中は、保存を始めない。
+    const pending = controller.applyAlarm();
+    await settle();
+    expect(apply).toHaveBeenCalledTimes(1);
+    controller.save();
+    controller.saveAs();
+    await settle();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(reports.at(-1)?.text).toContain("適用が終わってから");
+    applied();
+    await pending;
+    controller.save();
+    await settle();
+    expect(save).toHaveBeenCalledTimes(3);
+  });
 });
