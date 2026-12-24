@@ -208,6 +208,13 @@ export type ScreenTemplateCommand = { screenId: string } & (
       /** 行の id → その行の機器、全ページで共通、または指定を外す（`null`）。 */
       targets: Record<string, string> | "shared" | null;
     }
+  | {
+      /** 行のページで部品を隠す・出す（T4）。 */
+      type: "set-template-hidden";
+      rowId: string;
+      objectIds: string[];
+      hidden: boolean;
+    }
   | { type: "remove-template-row"; rowId: string }
   | { type: "move-template-row"; rowId: string; direction: "up" | "down" }
   | {
@@ -615,6 +622,7 @@ const commandScopes = {
   "remove-template-row": "screen",
   "move-template-row": "screen",
   "set-template-equipment": "screen",
+  "set-template-hidden": "screen",
   "import-template-rows": "screen",
   "set-template-values": "screen",
   "add-screen-view": "object",
@@ -730,6 +738,7 @@ const templateCommands: Record<ScreenTemplateCommand["type"], true> = {
   "remove-template-row": true,
   "move-template-row": true,
   "set-template-equipment": true,
+  "set-template-hidden": true,
   "import-template-rows": true,
   "set-template-values": true,
 };

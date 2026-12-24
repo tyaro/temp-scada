@@ -6,6 +6,7 @@ import { bindingReferences } from "../binding-references";
 import { applyCommand, type EditCommand } from "../editor";
 import { copyObjectSnapshot } from "../clipboard";
 import {
+  rowNeedsEquipment,
   templateEquipmentProblem,
   suggestTemplateEquipment,
   templateEquipmentColumns,
@@ -609,5 +610,45 @@ describe("行ごとに隠す部品（T4）", () => {
     expect(tags).toContain("LINE1.AN2.RUN");
     expect(tags).not.toContain("LINE1.AN2.PV");
     expect(tags).toContain("LINE1.AN1.PV");
+  });
+  it("隠す・出すを 1 つのコマンドで行い、並びは部品の順になる", () => {
+    const command = {
+      type: "set-template-hidden",
+      screenId,
+      rowId: rows[1].id,
+    } as const;
+    const both = run(base, {
+      ...command,
+      objectIds: [unit, title],
+      hidden: true,
+    });
+    expect(hidden(both)).toEqual([undefined, [title, unit], undefined]);
+    const shown = both.screens[1].template!.instances[1];
+    expect(
+      templateRowScreen(both.screens[1], shown)
+        .objects.filter((object) => object.visible === false)
+        .map((object) => object.id),
+    ).toEqual([title, unit]);
+    const one = run(both, { ...command, objectIds: [title], hidden: false });
+    expect(hidden(one)).toEqual([undefined, [unit], undefined]);
+    const none = run(one, { ...command, objectIds: [unit], hidden: false });
+    expect(none.screens).toEqual(base.screens);
+    expect(() =>
+      run(base, { ...command, objectIds: ["none"], hidden: true }),
+    ).toThrow("部品が見つかりません");
+  });
+  it("隠した部品だけが使う機器は、行の機器として聞かない", () => {
+    const objects = [
+      { id: "a", shape: { type: "symbol", equipmentId: "pump" } },
+      { id: "b", shape: { type: "symbol", equipmentId: "valve" } },
+      { id: "c", shape: { type: "symbol", equipmentId: "valve" } },
+    ] as unknown as Parameters<typeof rowNeedsEquipment>[0]["objects"];
+    const row = { id: "r", values: {}, hiddenObjectIds: ["a", "b"] };
+    const needs = (from: string, of?: typeof row) =>
+      rowNeedsEquipment({ objects }, of, from);
+    expect(needs("pump", row)).toBe(false);
+    expect(needs("valve", row)).toBe(true);
+    expect(needs("notPlaced", row)).toBe(true);
+    expect(needs("pump")).toBe(true);
   });
 });

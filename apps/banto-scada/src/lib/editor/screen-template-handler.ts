@@ -267,6 +267,21 @@ export function applyScreenTemplateCommand(
   }
   const row = findRow(template, command.rowId);
   const index = template.instances.indexOf(row);
+  if (command.type === "set-template-hidden") {
+    const ids = new Set(command.objectIds);
+    if (screen.objects.filter(({ id }) => ids.has(id)).length !== ids.size)
+      throw new Error("部品が見つかりません");
+    const hidden = new Set(row.hiddenObjectIds);
+    for (const id of ids)
+      if (command.hidden) hidden.add(id);
+      else hidden.delete(id);
+    // 並びはひな形の部品の順（隠す順番で保存の形が変わらない）。
+    row.hiddenObjectIds = screen.objects
+      .map(({ id }) => id)
+      .filter((id) => hidden.has(id));
+    if (!row.hiddenObjectIds.length) delete row.hiddenObjectIds;
+    return "finish";
+  }
   if (command.type === "duplicate-template-row") {
     checkRowLimit(template);
     template.instances.splice(index + 1, 0, {

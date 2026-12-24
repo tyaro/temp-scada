@@ -370,6 +370,7 @@
   } from "./lib/screen-template";
   import { setTemplateRowContext } from "./lib/designer/template-row";
   import TemplateRowSelect from "./lib/designer/TemplateRowSelect.svelte";
+  import TemplateHidden from "./lib/designer/TemplateHidden.svelte";
   import TemplateResult from "./lib/designer/TemplateResult.svelte";
   import ScreenTemplateTable from "./lib/designer/ScreenTemplateTable.svelte";
   import {
@@ -3783,6 +3784,16 @@
           {pageNames}
           onchange={(rowId) => showTemplateRow(screen.id, rowId)}
         />
+        {#if templateRow && mode === "edit" && "background" in screen}
+          <TemplateHidden
+            {screen}
+            symbols={project.symbols}
+            row={templateRow}
+            {selectedIds}
+            disabled={editBlocked}
+            {edit}
+          />
+        {/if}
       {/if}
       <div class="canvas-stack">
         {#each workTabs.tabs as kind (kind)}

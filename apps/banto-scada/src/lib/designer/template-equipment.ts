@@ -21,6 +21,22 @@ export function templateEquipmentColumns(
   ].filter((id) => !shared.has(id));
 }
 
+/** 行のページに、この機器の部品が出るか（まだ置いていない機器は出るものとする）。 */
+export function rowNeedsEquipment(
+  screen: Pick<Screen, "objects">,
+  row: ScreenTemplate["instances"][number] | undefined,
+  from: string,
+): boolean {
+  const hidden = new Set(row?.hiddenObjectIds);
+  return (
+    !hidden.size ||
+    !screenEquipmentIds(screen).includes(from) ||
+    screenEquipmentIds({
+      objects: screen.objects.filter(({ id }) => !hidden.has(id)),
+    }).includes(from)
+  );
+}
+
 /** 同じ種別の機器（`from` の置き換え先に選べるもの）。 */
 export function sameTypeEquipment(
   project: Pick<Project, "equipment">,

@@ -292,6 +292,10 @@ export function templateRowScreen(
     shared.has(id) ? undefined : targets.get(id),
   );
   substituteScreen(shown, screen.name, templateRowLookup(row));
+  // 隠した部品は、取り除かずに見えなくする（部品どうしの参照と選択を保つ）。
+  const hidden = new Set(row.hiddenObjectIds);
+  for (const object of shown.objects)
+    if (hidden.has(object.id)) object.visible = false;
   return shown;
 }
 
