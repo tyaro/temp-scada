@@ -220,6 +220,7 @@
     bindingReferences,
     type BindingUsage,
   } from "./lib/binding-references";
+  import { savedPlacement } from "./lib/tag-check";
   import ContextActions, {
     type ContextAction,
   } from "./lib/designer/ContextActions.svelte";
@@ -1350,8 +1351,9 @@
   const referenceUsageCount = $derived(
     references.reduce((count, reference) => count + reference.usages.length, 0),
   );
-  function openBinding(usage: BindingUsage) {
+  function openBinding(usage: BindingUsage, rowId?: string | null) {
     transition(() => {
+      if (rowId) showTemplateRow(usage.screenId, rowId);
       editView.showCanvas();
       editingSymbolId = null;
       screenId = usage.screenId;
@@ -1364,6 +1366,13 @@
           ?.focus();
       });
     });
+  }
+  /** 照合の結果から開く。ひな形のページは、その行を表示してひな形の部品を選ぶ。 */
+  function openPageBinding(usage: BindingUsage) {
+    const place = savedPlacement(project, usage.screenId, usage.objectId);
+    if (!place) return;
+    const { rowId, ...saved } = place;
+    openBinding({ ...usage, ...saved }, rowId);
   }
   let screenId = $state(untrack(() => project.screens[0].id));
   let editingSymbolId = $state<string | null>(null);
@@ -4144,7 +4153,10 @@
         {drafts}
         onedit={edit}
         {references}
-        onopen={openBinding}
+        expanded={operatorProject}
+        {catalogSelection}
+        onopen={(usage) => openBinding(usage)}
+        onopenpage={openPageBinding}
       />
     {/key}
   </div>
