@@ -5622,5 +5622,890 @@
     ],
     "valid": false,
     "error": "未使用の画像資産宣言があります"
+  },
+  {
+    "name": "行ごとに部品を隠す",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/1/hiddenObjectIds",
+        "value": ["019c0536-0000-7000-8000-000000000031"]
+      }
+    ],
+    "valid": true,
+    "screens": 4,
+    "contents": [
+      {
+        "objects": 4,
+        "groups": [],
+        "connections": 0
+      },
+      {
+        "objects": 5,
+        "groups": [2],
+        "connections": 0
+      },
+      {
+        "objects": 4,
+        "groups": [2],
+        "connections": 0
+      },
+      {
+        "objects": 5,
+        "groups": [2],
+        "connections": 0
+      }
+    ]
+  },
+  {
+    "name": "グループの一部を隠すと、残りが 1 つならグループも無くなる",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/1/hiddenObjectIds",
+        "value": ["019c0536-0000-7000-8000-000000000033"]
+      },
+      {
+        "path": "/screens/1/template/instances/2/hiddenObjectIds",
+        "value": [
+          "019c0536-0000-7000-8000-000000000032",
+          "019c0536-0000-7000-8000-000000000033"
+        ]
+      }
+    ],
+    "valid": true,
+    "screens": 4,
+    "contents": [
+      {
+        "objects": 4,
+        "groups": [],
+        "connections": 0
+      },
+      {
+        "objects": 5,
+        "groups": [2],
+        "connections": 0
+      },
+      {
+        "objects": 4,
+        "groups": [],
+        "connections": 0
+      },
+      {
+        "objects": 3,
+        "groups": [],
+        "connections": 0
+      }
+    ]
+  },
+  {
+    "name": "隠した部品への配管の接続は外れる",
+    "edits": [
+      {
+        "path": "/screens/1/objects/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000040",
+          "order": 10,
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "polyline",
+            "points": [
+              {
+                "x": 250,
+                "y": 195
+              },
+              {
+                "x": 400,
+                "y": 195
+              }
+            ],
+            "strokeWidth": 4,
+            "arrow": "none",
+            "connections": {
+              "start": {
+                "targetObjectId": "019c0536-0000-7000-8000-000000000032",
+                "anchor": "right"
+              }
+            }
+          }
+        }
+      },
+      {
+        "path": "/screens/1/template/instances/1/hiddenObjectIds",
+        "value": ["019c0536-0000-7000-8000-000000000032"]
+      }
+    ],
+    "valid": true,
+    "screens": 4,
+    "contents": [
+      {
+        "objects": 4,
+        "groups": [],
+        "connections": 0
+      },
+      {
+        "objects": 6,
+        "groups": [2],
+        "connections": 1
+      },
+      {
+        "objects": 5,
+        "groups": [],
+        "connections": 0
+      },
+      {
+        "objects": 6,
+        "groups": [2],
+        "connections": 1
+      }
+    ]
+  },
+  {
+    "name": "色の元だけを隠すことはできない",
+    "edits": [
+      {
+        "path": "/screens/1/objects/3/shape/boolDisplay",
+        "value": {
+          "true": {
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          "false": {
+            "text": "停止",
+            "color": "#64748b"
+          },
+          "unknownColor": "#d97706"
+        }
+      },
+      {
+        "path": "/screens/1/objects/2/shape/boolColor"
+      },
+      {
+        "path": "/screens/1/objects/2/shape/binding"
+      },
+      {
+        "path": "/screens/1/objects/2/shape/stateColor",
+        "value": {
+          "textId": "019c0536-0000-7000-8000-000000000033"
+        }
+      },
+      {
+        "path": "/screens/1/objects/2/name",
+        "value": "枠"
+      },
+      {
+        "path": "/screens/1/template/instances/1/hiddenObjectIds",
+        "value": ["019c0536-0000-7000-8000-000000000033"]
+      }
+    ],
+    "valid": false,
+    "error": "ひな形「分析装置 {name}」の 2 行目: 部品「枠」の色が、隠す部品に従っています"
+  },
+  {
+    "name": "色の元と、従う部品を一緒に隠す",
+    "edits": [
+      {
+        "path": "/screens/1/objects/3/shape/boolDisplay",
+        "value": {
+          "true": {
+            "text": "運転",
+            "color": "#16a34a"
+          },
+          "false": {
+            "text": "停止",
+            "color": "#64748b"
+          },
+          "unknownColor": "#d97706"
+        }
+      },
+      {
+        "path": "/screens/1/objects/2/shape/boolColor"
+      },
+      {
+        "path": "/screens/1/objects/2/shape/binding"
+      },
+      {
+        "path": "/screens/1/objects/2/shape/stateColor",
+        "value": {
+          "textId": "019c0536-0000-7000-8000-000000000033"
+        }
+      },
+      {
+        "path": "/screens/1/objects/2/name",
+        "value": "枠"
+      },
+      {
+        "path": "/screens/1/template/instances/1/hiddenObjectIds",
+        "value": [
+          "019c0536-0000-7000-8000-000000000032",
+          "019c0536-0000-7000-8000-000000000033"
+        ]
+      }
+    ],
+    "valid": true,
+    "screens": 4,
+    "contents": [
+      {
+        "objects": 4,
+        "groups": [],
+        "connections": 0
+      },
+      {
+        "objects": 5,
+        "groups": [2],
+        "connections": 0
+      },
+      {
+        "objects": 3,
+        "groups": [],
+        "connections": 0
+      },
+      {
+        "objects": 5,
+        "groups": [2],
+        "connections": 0
+      }
+    ]
+  },
+  {
+    "name": "ひな形に無い部品は隠せない",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/0/hiddenObjectIds",
+        "value": ["019c0536-0000-7000-8000-000000000099"]
+      }
+    ],
+    "valid": false,
+    "error": "ひな形「分析装置 {name}」の 1 行目: 隠す部品がひな形に見つかりません"
+  },
+  {
+    "name": "空の隠す部品",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/0/hiddenObjectIds",
+        "value": []
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "同じ部品を 2 回隠す",
+    "edits": [
+      {
+        "path": "/screens/1/template/instances/0/hiddenObjectIds",
+        "value": [
+          "019c0536-0000-7000-8000-000000000031",
+          "019c0536-0000-7000-8000-000000000031"
+        ]
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "隠した部品だけが使う機器は、その行の対応が要らない",
+    "edits": [
+      {
+        "path": "/equipmentTypes",
+        "value": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000700",
+            "name": "モーター",
+            "slots": [
+              {
+                "name": "running",
+                "type": "bool",
+                "direction": "read"
+              }
+            ]
+          },
+          {
+            "id": "019c0536-0000-7000-8000-0000000007f0",
+            "name": "バルブ",
+            "slots": [
+              {
+                "name": "running",
+                "type": "bool",
+                "direction": "read"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/equipment",
+        "value": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000701",
+            "typeId": "019c0536-0000-7000-8000-000000000700",
+            "code": "P-101",
+            "name": "P-101",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.P-101.RUN"
+              }
+            ]
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000702",
+            "typeId": "019c0536-0000-7000-8000-000000000700",
+            "code": "P-102",
+            "name": "P-102",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.P-102.RUN"
+              }
+            ]
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000703",
+            "typeId": "019c0536-0000-7000-8000-000000000700",
+            "code": "P-103",
+            "name": "P-103",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.P-103.RUN"
+              }
+            ]
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000704",
+            "typeId": "019c0536-0000-7000-8000-000000000700",
+            "code": "P-100",
+            "name": "P-100",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.P-100.RUN"
+              }
+            ]
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000705",
+            "typeId": "019c0536-0000-7000-8000-0000000007f0",
+            "code": "V-101",
+            "name": "V-101",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.V-101.RUN"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/symbols/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000710",
+          "name": "ポンプ",
+          "width": 100,
+          "height": 100,
+          "folders": [],
+          "objects": [
+            {
+              "id": "019c0536-0000-7000-8000-000000000711",
+              "order": 0,
+              "x": 10,
+              "y": 10,
+              "width": 80,
+              "height": 80,
+              "rotation": 0,
+              "shape": {
+                "type": "rectangle",
+                "paint": {
+                  "fill": {
+                    "enabled": true,
+                    "paint": {
+                      "type": "solid",
+                      "color": "#83bfcd",
+                      "alpha": 1
+                    }
+                  },
+                  "stroke": null
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "path": "/screens/1/objects/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000720",
+          "order": 20,
+          "x": 600,
+          "y": 300,
+          "width": 100,
+          "height": 100,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "019c0536-0000-7000-8000-000000000710",
+            "colorMode": "monochrome",
+            "equipmentId": "019c0536-0000-7000-8000-000000000701"
+          }
+        }
+      },
+      {
+        "path": "/screens/1/objects/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000722",
+          "order": 30,
+          "x": 600,
+          "y": 300,
+          "width": 100,
+          "height": 100,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "019c0536-0000-7000-8000-000000000710",
+            "colorMode": "monochrome",
+            "equipmentId": "019c0536-0000-7000-8000-000000000704"
+          }
+        }
+      },
+      {
+        "path": "/screens/1/template/instances/0/equipment",
+        "value": {
+          "019c0536-0000-7000-8000-000000000701": "019c0536-0000-7000-8000-000000000701"
+        }
+      },
+      {
+        "path": "/screens/1/template/instances/2/equipment",
+        "value": {
+          "019c0536-0000-7000-8000-000000000701": "019c0536-0000-7000-8000-000000000703"
+        }
+      },
+      {
+        "path": "/screens/1/template/sharedEquipment",
+        "value": ["019c0536-0000-7000-8000-000000000704"]
+      },
+      {
+        "path": "/screens/1/template/instances/1/hiddenObjectIds",
+        "value": ["019c0536-0000-7000-8000-000000000720"]
+      }
+    ],
+    "valid": true,
+    "screens": 4,
+    "equipment": [
+      [],
+      [
+        "019c0536-0000-7000-8000-000000000701",
+        "019c0536-0000-7000-8000-000000000704"
+      ],
+      ["019c0536-0000-7000-8000-000000000704"],
+      [
+        "019c0536-0000-7000-8000-000000000703",
+        "019c0536-0000-7000-8000-000000000704"
+      ]
+    ]
+  },
+  {
+    "name": "隠した部品の機器の対応は残せて、ほかの行と重なってもよい",
+    "edits": [
+      {
+        "path": "/equipmentTypes",
+        "value": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000700",
+            "name": "モーター",
+            "slots": [
+              {
+                "name": "running",
+                "type": "bool",
+                "direction": "read"
+              }
+            ]
+          },
+          {
+            "id": "019c0536-0000-7000-8000-0000000007f0",
+            "name": "バルブ",
+            "slots": [
+              {
+                "name": "running",
+                "type": "bool",
+                "direction": "read"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/equipment",
+        "value": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000701",
+            "typeId": "019c0536-0000-7000-8000-000000000700",
+            "code": "P-101",
+            "name": "P-101",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.P-101.RUN"
+              }
+            ]
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000702",
+            "typeId": "019c0536-0000-7000-8000-000000000700",
+            "code": "P-102",
+            "name": "P-102",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.P-102.RUN"
+              }
+            ]
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000703",
+            "typeId": "019c0536-0000-7000-8000-000000000700",
+            "code": "P-103",
+            "name": "P-103",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.P-103.RUN"
+              }
+            ]
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000704",
+            "typeId": "019c0536-0000-7000-8000-000000000700",
+            "code": "P-100",
+            "name": "P-100",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.P-100.RUN"
+              }
+            ]
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000705",
+            "typeId": "019c0536-0000-7000-8000-0000000007f0",
+            "code": "V-101",
+            "name": "V-101",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.V-101.RUN"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/symbols/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000710",
+          "name": "ポンプ",
+          "width": 100,
+          "height": 100,
+          "folders": [],
+          "objects": [
+            {
+              "id": "019c0536-0000-7000-8000-000000000711",
+              "order": 0,
+              "x": 10,
+              "y": 10,
+              "width": 80,
+              "height": 80,
+              "rotation": 0,
+              "shape": {
+                "type": "rectangle",
+                "paint": {
+                  "fill": {
+                    "enabled": true,
+                    "paint": {
+                      "type": "solid",
+                      "color": "#83bfcd",
+                      "alpha": 1
+                    }
+                  },
+                  "stroke": null
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "path": "/screens/1/objects/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000720",
+          "order": 20,
+          "x": 600,
+          "y": 300,
+          "width": 100,
+          "height": 100,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "019c0536-0000-7000-8000-000000000710",
+            "colorMode": "monochrome",
+            "equipmentId": "019c0536-0000-7000-8000-000000000701"
+          }
+        }
+      },
+      {
+        "path": "/screens/1/objects/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000722",
+          "order": 30,
+          "x": 600,
+          "y": 300,
+          "width": 100,
+          "height": 100,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "019c0536-0000-7000-8000-000000000710",
+            "colorMode": "monochrome",
+            "equipmentId": "019c0536-0000-7000-8000-000000000704"
+          }
+        }
+      },
+      {
+        "path": "/screens/1/template/instances/0/equipment",
+        "value": {
+          "019c0536-0000-7000-8000-000000000701": "019c0536-0000-7000-8000-000000000701"
+        }
+      },
+      {
+        "path": "/screens/1/template/instances/2/equipment",
+        "value": {
+          "019c0536-0000-7000-8000-000000000701": "019c0536-0000-7000-8000-000000000703"
+        }
+      },
+      {
+        "path": "/screens/1/template/sharedEquipment",
+        "value": ["019c0536-0000-7000-8000-000000000704"]
+      },
+      {
+        "path": "/screens/1/template/instances/1/equipment",
+        "value": {
+          "019c0536-0000-7000-8000-000000000701": "019c0536-0000-7000-8000-000000000703"
+        }
+      },
+      {
+        "path": "/screens/1/template/instances/1/hiddenObjectIds",
+        "value": ["019c0536-0000-7000-8000-000000000720"]
+      }
+    ],
+    "valid": true,
+    "screens": 4,
+    "equipment": [
+      [],
+      [
+        "019c0536-0000-7000-8000-000000000701",
+        "019c0536-0000-7000-8000-000000000704"
+      ],
+      ["019c0536-0000-7000-8000-000000000704"],
+      [
+        "019c0536-0000-7000-8000-000000000703",
+        "019c0536-0000-7000-8000-000000000704"
+      ]
+    ]
+  },
+  {
+    "name": "隠していない行には機器の対応が要る",
+    "edits": [
+      {
+        "path": "/equipmentTypes",
+        "value": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000700",
+            "name": "モーター",
+            "slots": [
+              {
+                "name": "running",
+                "type": "bool",
+                "direction": "read"
+              }
+            ]
+          },
+          {
+            "id": "019c0536-0000-7000-8000-0000000007f0",
+            "name": "バルブ",
+            "slots": [
+              {
+                "name": "running",
+                "type": "bool",
+                "direction": "read"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/equipment",
+        "value": [
+          {
+            "id": "019c0536-0000-7000-8000-000000000701",
+            "typeId": "019c0536-0000-7000-8000-000000000700",
+            "code": "P-101",
+            "name": "P-101",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.P-101.RUN"
+              }
+            ]
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000702",
+            "typeId": "019c0536-0000-7000-8000-000000000700",
+            "code": "P-102",
+            "name": "P-102",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.P-102.RUN"
+              }
+            ]
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000703",
+            "typeId": "019c0536-0000-7000-8000-000000000700",
+            "code": "P-103",
+            "name": "P-103",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.P-103.RUN"
+              }
+            ]
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000704",
+            "typeId": "019c0536-0000-7000-8000-000000000700",
+            "code": "P-100",
+            "name": "P-100",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.P-100.RUN"
+              }
+            ]
+          },
+          {
+            "id": "019c0536-0000-7000-8000-000000000705",
+            "typeId": "019c0536-0000-7000-8000-0000000007f0",
+            "code": "V-101",
+            "name": "V-101",
+            "bindings": [
+              {
+                "slotName": "running",
+                "externalName": "LINE1.V-101.RUN"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/symbols/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000710",
+          "name": "ポンプ",
+          "width": 100,
+          "height": 100,
+          "folders": [],
+          "objects": [
+            {
+              "id": "019c0536-0000-7000-8000-000000000711",
+              "order": 0,
+              "x": 10,
+              "y": 10,
+              "width": 80,
+              "height": 80,
+              "rotation": 0,
+              "shape": {
+                "type": "rectangle",
+                "paint": {
+                  "fill": {
+                    "enabled": true,
+                    "paint": {
+                      "type": "solid",
+                      "color": "#83bfcd",
+                      "alpha": 1
+                    }
+                  },
+                  "stroke": null
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "path": "/screens/1/objects/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000720",
+          "order": 20,
+          "x": 600,
+          "y": 300,
+          "width": 100,
+          "height": 100,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "019c0536-0000-7000-8000-000000000710",
+            "colorMode": "monochrome",
+            "equipmentId": "019c0536-0000-7000-8000-000000000701"
+          }
+        }
+      },
+      {
+        "path": "/screens/1/objects/-",
+        "value": {
+          "id": "019c0536-0000-7000-8000-000000000722",
+          "order": 30,
+          "x": 600,
+          "y": 300,
+          "width": 100,
+          "height": 100,
+          "rotation": 0,
+          "fill": "#0f766e",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "019c0536-0000-7000-8000-000000000710",
+            "colorMode": "monochrome",
+            "equipmentId": "019c0536-0000-7000-8000-000000000704"
+          }
+        }
+      },
+      {
+        "path": "/screens/1/template/instances/0/equipment",
+        "value": {
+          "019c0536-0000-7000-8000-000000000701": "019c0536-0000-7000-8000-000000000701"
+        }
+      },
+      {
+        "path": "/screens/1/template/instances/2/equipment",
+        "value": {
+          "019c0536-0000-7000-8000-000000000701": "019c0536-0000-7000-8000-000000000703"
+        }
+      },
+      {
+        "path": "/screens/1/template/sharedEquipment",
+        "value": ["019c0536-0000-7000-8000-000000000704"]
+      },
+      {
+        "path": "/screens/1/template/instances/2/hiddenObjectIds",
+        "value": ["019c0536-0000-7000-8000-000000000720"]
+      }
+    ],
+    "valid": false,
+    "error": "の 2 行目: 機器「P-101」に対応する機器がありません"
   }
 ]

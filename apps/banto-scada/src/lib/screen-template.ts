@@ -14,6 +14,8 @@ export interface ScreenTemplateInstance {
   valueTranslations?: Partial<Record<ProjectLocale, Record<string, string>>>;
   /** ひな形に置いた機器の id → この行の機器の id。 */
   equipment?: Record<string, string>;
+  /** このページに出さない部品（ひな形に置いた部品の id）。 */
+  hiddenObjectIds?: string[];
 }
 export interface ScreenTemplate {
   parameters: { name: string }[];
@@ -318,6 +320,52 @@ function within<T>(place: string, run: () => T): T {
   }
 }
 
+/**
+ * 行の `hiddenObjectIds` の部品を、ページから取り除く。隠した部品はタグを読まず、
+ * 機器の対応も要らない。グループからは外し（残りが 1 つならグループも無くす）、
+ * 隠した部品への配管の接続は外す（端点の位置は保存した値のまま）。
+ */
+function hideObjects(page: Screen, row: ScreenTemplateInstance): void {
+  const hidden = new Set(row.hiddenObjectIds);
+  if (!hidden.size) return;
+  const objects = page.objects.filter((object) => !hidden.has(object.id));
+  if (page.objects.length - objects.length !== hidden.size)
+    throw new Error("隠す部品がひな形に見つかりません");
+  for (const { id, name, shape } of objects) {
+    if (
+      "stateColor" in shape &&
+      shape.stateColor &&
+      hidden.has(shape.stateColor.textId)
+    )
+      throw new Error(
+        `部品「${name ?? id}」の色が、隠す部品に従っています。一緒に隠すか、色の設定を変えてください`,
+      );
+    if (shape.type !== "polyline" || !shape.connections) continue;
+    const ends = Object.entries(shape.connections).filter(
+      ([, end]) => end && !hidden.has(end.targetObjectId),
+    );
+    if (ends.length) shape.connections = Object.fromEntries(ends);
+    else delete shape.connections;
+  }
+  page.objects = objects;
+  for (const group of page.groups)
+    group.memberIds = group.memberIds.filter((id) => !hidden.has(id));
+  page.groups = page.groups.filter((group) => group.memberIds.length > 1);
+}
+
+/** 消した部品の id を、行の隠す部品から外す（編集の仕上げ）。 */
+export function pruneHiddenObjects(project: Project): void {
+  for (const screen of project.screens) {
+    if (!screen.template) continue;
+    const ids = new Set(screen.objects.map((object) => object.id));
+    for (const row of screen.template.instances) {
+      if (!row.hiddenObjectIds) continue;
+      row.hiddenObjectIds = row.hiddenObjectIds.filter((id) => ids.has(id));
+      if (!row.hiddenObjectIds.length) delete row.hiddenObjectIds;
+    }
+  }
+}
+
 /** 展開後の画面の上限（schema の `screens` の `maxItems`）。 */
 const MAX_SCREENS = 100;
 
@@ -352,13 +400,16 @@ export function screenEquipmentIds(screen: Pick<Screen, "objects">): string[] {
  * ひな形に置いた機器の、行ごとの置き換え先の検査（書込みの境界）。画面で使う機器は、
  * すべての行が別々の機器へ対応させる「ページごとの機器」か、`sharedEquipment` に明示
  * した「全ページで共通の機器」のどちらかにする。返すのは、行の対応を確かめて置き換え
- * 先を返す関数（行の順に呼ぶ）。画面で使っていない機器の対応は、台帳にあることだけを
- * 確かめて、展開には使わない。
+ * 先を返す関数（行の順に呼ぶ）。画面で使っていない機器（この行で隠した部品だけが使う
+ * 機器を含む）の対応は、台帳にあることだけを確かめて、展開には使わない。
  */
 function equipmentRows(
   saved: Project,
   screen: Screen,
-  /** 画面で使っていなくても確かめる機器（対応の無い行は許す）。 */
+  /**
+   * 画面に置いていなくても確かめる機器（対応の無い行は許す）。置いてあって、行で
+   * 隠した部品だけが使う機器は、その行では確かめない（出すときに展開が確かめる）。
+   */
   unused: readonly string[] = [],
 ) {
   const ledger = new Map(
@@ -384,10 +435,20 @@ function equipmentRows(
         );
     }
     const targets = new Map<string, string>();
-    for (const from of new Set([...paged, ...unused])) {
+    const hidden = new Set(row.hiddenObjectIds);
+    const shown = new Set(
+      hidden.size
+        ? screenEquipmentIds({
+            objects: screen.objects.filter((object) => !hidden.has(object.id)),
+          })
+        : paged,
+    );
+    const needed = paged.filter((id) => shown.has(id));
+    const unplaced = unused.filter((id) => !paged.includes(id));
+    for (const from of new Set([...needed, ...unplaced])) {
       const source = ledger.get(from)!;
       const to = given.get(from);
-      if (to === undefined && !paged.includes(from)) continue;
+      if (to === undefined && !needed.includes(from)) continue;
       if (to === undefined)
         throw new Error(
           `機器「${source.code}」に対応する機器がありません。ひな形の表で、行ごとの機器か全ページで共通かを選んでください`,
@@ -493,10 +554,11 @@ export function expandScreenTemplates(
         throw new Error(
           `ひな形「${title}」の ${number} 行目: 引数の値が宣言と合いません`,
         );
-      const targets = within(`ひな形「${title}」の ${number} 行目`, () =>
-        equipmentOf(row, number),
-      );
       const page = structuredClone(plain);
+      const targets = within(`ひな形「${title}」の ${number} 行目`, () => {
+        hideObjects(page, row);
+        return equipmentOf(row, number);
+      });
       renewIds(page, row.id);
       visitEquipment(page.objects, (id) => targets.get(id));
       substituteScreen(page, title, templateRowLookup(row));

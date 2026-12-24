@@ -87,10 +87,10 @@ pub(crate) fn expand(saved: &Value) -> Result<Option<Expansion>, String> {
                     "ひな形「{title}」の {number} 行目: 引数の値が宣言と合いません"
                 ));
             }
-            let targets = equipment
-                .row(row, number)
-                .map_err(|problem| format!("ひな形「{title}」の {number} 行目: {problem}"))?;
             let mut page = plain.clone();
+            let targets = hide_objects(&mut page, row)
+                .and_then(|()| equipment.row(row, number, &page["objects"]))
+                .map_err(|problem| format!("ひな形「{title}」の {number} 行目: {problem}"))?;
             let row_id = row["id"].as_str().unwrap();
             renew_ids(&mut page, row_id);
             replace_equipment(&mut page["objects"], &targets);
@@ -140,6 +140,61 @@ pub(crate) fn expand(saved: &Value) -> Result<Option<Expansion>, String> {
 
 /// 展開後の画面の上限（schema の `screens` の `maxItems`）。
 const MAX_SCREENS: usize = 100;
+
+/// 行の `hiddenObjectIds` の部品を、ページから取り除く。隠した部品はタグを読まず、
+/// 機器の対応も要らない。グループからは外し（残りが 1 つならグループも無くす）、
+/// 隠した部品への配管の接続は外す（端点の位置は保存した値のまま）。
+fn hide_objects(page: &mut Value, row: &Value) -> Result<(), String> {
+    let hidden: HashSet<&str> = row
+        .get("hiddenObjectIds")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|id| id.as_str().unwrap())
+        .collect();
+    if hidden.is_empty() {
+        return Ok(());
+    }
+    let is_hidden = |id: &Value| hidden.contains(id.as_str().unwrap());
+    let objects = page["objects"].as_array_mut().unwrap();
+    let before = objects.len();
+    objects.retain(|object| !is_hidden(&object["id"]));
+    if before - objects.len() != hidden.len() {
+        return Err("隠す部品がひな形に見つかりません".into());
+    }
+    for object in objects {
+        let title = object
+            .get("name")
+            .unwrap_or(&object["id"])
+            .as_str()
+            .unwrap()
+            .to_string();
+        let shape = object["shape"].as_object_mut().unwrap();
+        if shape
+            .get("stateColor")
+            .is_some_and(|color| is_hidden(&color["textId"]))
+        {
+            return Err(format!(
+                "部品「{title}」の色が、隠す部品に従っています。一緒に隠すか、色の設定を変えてください"
+            ));
+        }
+        if let Some(ends) = shape.get_mut("connections").and_then(Value::as_object_mut) {
+            ends.retain(|_, end| !is_hidden(&end["targetObjectId"]));
+            if ends.is_empty() {
+                shape.remove("connections");
+            }
+        }
+    }
+    let groups = page["groups"].as_array_mut().unwrap();
+    for group in groups.iter_mut() {
+        group["memberIds"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|id| !is_hidden(id));
+    }
+    groups.retain(|group| group["memberIds"].as_array().unwrap().len() > 1);
+    Ok(())
+}
 
 /// 機器を指す項目（Symbol 配置の `equipmentId`、表のセルの `equipmentSlot`）の機器を、
 /// 重複なしで集める。
@@ -232,9 +287,17 @@ impl<'a> EquipmentRows<'a> {
         })
     }
 
-    /// 行の対応を確かめ、画面で使う機器の置き換え先を返す。画面で使っていない機器の
-    /// 対応は、台帳にあることだけを確かめて、展開には使わない。
-    fn row(&mut self, row: &'a Value, number: usize) -> Result<HashMap<&'a str, &'a str>, String> {
+    /// 行の対応を確かめ、画面で使う機器の置き換え先を返す。画面で使っていない機器
+    /// （この行で隠した部品だけが使う機器を含む）の対応は、台帳にあることだけを
+    /// 確かめて、展開には使わない。`objects` は、隠した部品を除いた行の部品。
+    fn row(
+        &mut self,
+        row: &'a Value,
+        number: usize,
+        objects: &Value,
+    ) -> Result<HashMap<&'a str, &'a str>, String> {
+        let mut shown = Vec::new();
+        used_equipment(objects, &mut shown);
         let given = row.get("equipment").and_then(Value::as_object);
         let mut entries: Vec<(&str, &str)> = given
             .into_iter()
@@ -254,7 +317,7 @@ impl<'a> EquipmentRows<'a> {
             }
         }
         let mut targets = HashMap::new();
-        for from in &self.paged {
+        for from in self.paged.iter().filter(|from| shown.contains(*from)) {
             let (kind, code) = self.ledger[from];
             let Some(to) = given.and_then(|map| map.get(*from)).and_then(Value::as_str) else {
                 return Err(format!("機器「{code}」に対応する機器がありません。ひな形の表で、行ごとの機器か全ページで共通かを選んでください"));
@@ -558,6 +621,23 @@ mod tests {
         }
     }
 
+    /// ページの部品の数、グループごとの部品の数、配管の接続の端の数。
+    fn contents(screen: &Value) -> Value {
+        let objects = screen["objects"].as_array().unwrap();
+        let groups: Vec<usize> = screen["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|group| group["memberIds"].as_array().unwrap().len())
+            .collect();
+        let connections: usize = objects
+            .iter()
+            .filter_map(|object| object["shape"].get("connections"))
+            .map(|ends| ends.as_object().unwrap().len())
+            .sum();
+        serde_json::json!({ "objects": objects.len(), "groups": groups, "connections": connections })
+    }
+
     #[test]
     fn shared_screen_template_contract() {
         let base: Value = serde_json::from_str(SAMPLE).unwrap();
@@ -594,6 +674,15 @@ mod tests {
                                 used_equipment(&screen["objects"], &mut used);
                                 used
                             })
+                            .collect();
+                        assert_eq!(&serde_json::json!(pages), expected, "{}", case["name"]);
+                    }
+                    if let Some(expected) = case.get("contents") {
+                        let pages: Vec<Value> = project.as_value()["screens"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(contents)
                             .collect();
                         assert_eq!(&serde_json::json!(pages), expected, "{}", case["name"]);
                     }

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import sample from "../../../../../examples/screen-template.project.json";
+import cases from "../../../../../examples/screen-template-cases.json";
 import minimal from "../../../../../examples/minimal.project.json";
 import equipment from "../../../../../examples/equipment-symbol.project.json";
+import { bindingReferences } from "../binding-references";
 import { applyCommand, type EditCommand } from "../editor";
 import { copyObjectSnapshot } from "../clipboard";
 import {
@@ -26,6 +28,25 @@ const base = load(sample);
 const template = base.screens[1];
 const screenId = template.id;
 const rows = template.template!.instances;
+
+/** 共通の契約 `screen-template-cases.json` の、名前で選んだ見本。 */
+function contractProject(name: string): Project {
+  const { edits } = cases.find((item) => item.name === name)! as {
+    edits: { path: string; value?: unknown }[];
+  };
+  const next = structuredClone(sample) as unknown;
+  for (const { path, value } of edits) {
+    const keys = path.split("/").slice(1);
+    const key = keys.pop()!;
+    const parent = keys.reduce(
+      (item, part) => (item as Record<string, unknown>)[part],
+      next,
+    ) as Record<string, unknown> | unknown[];
+    if (Array.isArray(parent) && key === "-") parent.push(value);
+    else (parent as Record<string, unknown>)[key] = value;
+  }
+  return load(next);
+}
 
 /** 画面 2 枚（1 枚目は普通の画面、2 枚目に `{` を含む文字の Text）。 */
 function plain() {
@@ -568,5 +589,87 @@ describe("表示する行", () => {
   });
   it("ひな形でない画面では何も出さない", () => {
     expect(templateFieldResult("{q", undefined, undefined)).toBeNull();
+  });
+});
+
+describe("行ごとに隠す部品（T4）", () => {
+  const [, title, , value, unit] = template.objects.map((object) => object.id);
+  /** 2 行目で部品（既定は見出しと測定値）を隠した Project。 */
+  const hiding = (ids = [title, value]) => {
+    const next = structuredClone(base);
+    next.screens[1].template!.instances[1].hiddenObjectIds = ids;
+    return parseProject(JSON.stringify(next));
+  };
+  const hidden = (project: Project) =>
+    project.screens[1].template!.instances.map((row) => row.hiddenObjectIds);
+
+  it("部品を消すと、行の隠す部品からも外れる", () => {
+    const one = run(hiding([title, unit]), {
+      type: "remove",
+      screenId,
+      objectId: title,
+    });
+    expect(hidden(one)).toEqual([undefined, [unit], undefined]);
+    const none = run(one, { type: "remove", screenId, objectId: unit });
+    expect(hidden(none)).toEqual([undefined, undefined, undefined]);
+    expect(expandProject(none).screens).toHaveLength(4);
+  });
+  it("行を複製すると、隠す部品も写す", () => {
+    const copied = run(hiding(), {
+      type: "duplicate-template-row",
+      screenId,
+      rowId: rows[1].id,
+    });
+    expect(hidden(copied)[2]).toEqual([title, value]);
+  });
+  it("隠した部品は、そのページのタグに入らない", () => {
+    const tags = bindingReferences(expandProject(hiding())).map(
+      (row) => row.externalName,
+    );
+    expect(tags).toContain("LINE1.AN2.RUN");
+    expect(tags).not.toContain("LINE1.AN2.PV");
+    expect(tags).toContain("LINE1.AN1.PV");
+  });
+  it("隠した機器の対応が残っていても、ほかの編集ができる（#673 レビュー）", () => {
+    // 共通の契約の見本: 2 行目は P-101 の部品を隠し、対応が 3 行目と重なっている。
+    const project = contractProject(
+      "隠した部品の機器の対応は残せて、ほかの行と重なってもよい",
+    );
+    const at = (next: Project) => next.screens[1].template!;
+    const row = at(project).instances[1];
+    const [[from, to]] = Object.entries(row.equipment!);
+    expect(at(project).instances[2].equipment![from]).toBe(to);
+
+    const named = run(project, {
+      type: "import-template-rows",
+      screenId,
+      rows: [{ rowId: row.id, values: { name: "予備機" } }],
+    });
+    expect(at(named).instances[1].values.name).toBe("予備機");
+    expect(at(named).instances[1].equipment).toEqual(row.equipment);
+
+    // まだ置いていない機器を足すことはでき、その重なりは今までどおり断る。
+    const valve = project.equipment!.find(({ code }) => code === "V-101")!.id;
+    const assign = (targets: Record<string, string>) =>
+      run(project, {
+        type: "set-template-equipment",
+        screenId,
+        equipmentId: valve,
+        targets,
+      });
+    const [first, second] = at(project).instances;
+    expect(
+      at(assign({ [first.id]: valve })).instances[0].equipment![valve],
+    ).toBe(valve);
+    expect(() => assign({ [first.id]: valve, [second.id]: valve })).toThrow(
+      "機器「V-101」は 1 行目でも使っています",
+    );
+
+    // 部品を出すと、重なりを断る。
+    const shown = structuredClone(project);
+    delete at(shown).instances[1].hiddenObjectIds;
+    expect(() => parseProject(JSON.stringify(shown))).toThrow(
+      "は 2 行目でも使っています",
+    );
   });
 });
