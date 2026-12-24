@@ -43,6 +43,7 @@ export function mountOperator(
     /** Called each time the diagram loads its Project. */
     onScreens?: (list: {
       projectId: string;
+      projectRevision: number;
       screens: OperatorScreen[];
     }) => void;
   },

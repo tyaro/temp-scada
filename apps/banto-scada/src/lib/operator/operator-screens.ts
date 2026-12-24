@@ -1,5 +1,4 @@
 import type { Project, ProjectTranslations } from "../project";
-import { expandProject } from "../screen-template";
 
 /** 運転表示で開ける画面の 1 件（#536 T3）。`scada-model screens` の行と同じ形。 */
 export interface OperatorScreen {
@@ -12,16 +11,18 @@ export interface OperatorScreen {
 }
 
 /**
- * 保存した形の Project から、開ける画面を表示の順に並べる。運転表示の枠（ヘッダー・
- * フッター）はページとして開けないので除く。
+ * 開ける画面を表示の順に並べる。`saved` は保存した形、`project` はそれを展開した形。
+ * 運転表示の枠（ヘッダー・フッター）はページとして開けないので除く。
  */
-export function operatorScreens(saved: Project): OperatorScreen[] {
+export function operatorScreens(
+  saved: Project,
+  project: Project,
+): OperatorScreen[] {
   const templates = new Map(
     saved.screens.flatMap((screen) =>
       (screen.template?.instances ?? []).map((row) => [row.id, screen.id]),
     ),
   );
-  const project = expandProject(saved);
   const frame = project.operatorFrame;
   return project.screens
     .filter(

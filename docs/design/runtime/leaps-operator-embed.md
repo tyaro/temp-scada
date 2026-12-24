@@ -51,7 +51,7 @@ Project には区画数、経路の頂点、在席・番号・状態の各入力
 
 ### 画面の一覧からメニューを作る
 
-`onScreens` は、開ける画面の一覧を `{ projectId, screens: [{ id, name, nameTranslations?, templateId }] }` で渡す。ひな形（#536）は行ごとのページに置き換えてあるので、利用側で展開を作り直さない。画面を切り替えるときは `destroy` してから、選んだ `id` を `screenId` に渡してマウントし直す。配備のときに一覧だけが要る場合は `scada-model screens <Project>` でも同じ行を得られる。
+`onScreens` は、開ける画面の一覧を `{ projectId, projectRevision, screens: [{ id, name, nameTranslations?, templateId }] }` で渡す。ひな形（#536）は行ごとのページに置き換えてあるので、利用側で展開を作り直さない。画面を切り替えるときは `destroy` してから、選んだ `id` を `screenId` に渡してマウントし直す。配備のときに一覧だけが要る場合は `scada-model screens <Project>` でも同じ行を得られる。
 
 ### 搬送区画の合成入力
 

@@ -138,6 +138,17 @@ async function openDiagram() {
   ]);
   if (!file) throw new Error();
   if (generation !== diagramGeneration) return;
+  // Reading the Project takes time: an opening that was overtaken (another
+  // login, binding or Project) must not tell the host page anything. Once
+  // accepted, the diagram may still report while it closes.
+  let accepted = false;
+  const embedding = embedOptions && {
+    ...embedOptions,
+    notify: (event) => {
+      if (accepted || generation === diagramGeneration)
+        embedOptions.notify(event);
+    },
+  };
   const opened = await module.open(
     find("#canvas"),
     file,
@@ -145,7 +156,7 @@ async function openDiagram() {
       find("#diagram-notice").textContent = message;
     },
     access,
-    embedOptions,
+    embedding,
     languageOwner(binding),
   );
   own.use = module.listLanguage;
@@ -153,6 +164,7 @@ async function openDiagram() {
     opened.close();
     return;
   }
+  accepted = true;
   operator = opened;
   renderDisplay(latestDisplay);
 }

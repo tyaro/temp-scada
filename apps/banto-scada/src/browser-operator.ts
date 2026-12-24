@@ -91,7 +91,8 @@ export async function open(
   embed?.notify({
     type: "screens",
     projectId: read.project.manifest.projectId,
-    screens: operatorScreens(read.project),
+    projectRevision: read.project.manifest.projectRevision,
+    screens: operatorScreens(read.project, candidate.project),
   });
   const showAlarms = (display?: BrowserAlarmDisplay) => {
     const { snapshot, override } = browserAlarmView(display);

@@ -4,6 +4,7 @@ import type { OperatorScreen } from "./operator-screens";
 export interface OperatorScreensEvent {
   type: "screens";
   projectId: string;
+  projectRevision: number;
   screens: OperatorScreen[];
 }
 export type OperatorEvent =

@@ -195,7 +195,7 @@ T1（機器の置き換えが無い間）は、**ひな形の画面に、機器�
 - **T3 の画面の一覧**: 保存した Project の `screens` には、行の id が画面として並ばない。LEAPS などの外部が展開を作り直さなくて済むよう、展開済みの画面の一覧（id・表示名・元のひな形の id）を、今ある読み取りの経路（`scada-model` の CLI と、埋め込みの口）で返す。実装済み。形は次のとおり:
   - 1 件は `{ id, name, nameTranslations?, templateId }`。`id` は `screenId` に渡す値で、ひな形のページは表の行の id。`templateId` は元のひな形の画面の id（普通の画面は `null`）。`name` は既定の言語。表示の順に並べ、運転表示の枠（ヘッダー・フッター）はページとして開けないので除く。
   - CLI: `scada-model screens <project.json|project.bantoscada>` が `{ projectId, projectRevision, screens }` を JSON で出す。Project の検査に通らないファイルは、理由を標準エラーへ出して失敗する。
-  - 埋め込み: `mountOperator` の `onScreens` が、工程図が Project を読むたびに `{ projectId, screens }` を受け取る。指定した `screenId` を開けないときも届く。
+  - 埋め込み: `mountOperator` の `onScreens` が、工程図が Project を読むたびに `{ projectId, projectRevision, screens }` を受け取る。指定した `screenId` を開けないときも届く。読込みの途中でログイン・配信・権限が替わったときは、追い越された方の一覧を渡さない。
   - 見本は `examples/screen-template.screens.json`（Rust と TS の両方の試験で読む）。
 - **T4 の「隠す」**: 行に、隠す配置の id の一覧を持たせる。部品を足すことはしない（台ごとに形が大きく違うときは、ひな形を分けるか独立した画面にする）。
 - **T4 のナビ**: 運転表示には画面の一覧を自動で出すナビが無い。LEAPS は自分のナビから `screenId` で開くので、T1〜T3 では足さない。SCADA だけで使う現場のために、ひな形のページを並べる部品を T4 で検討する。
