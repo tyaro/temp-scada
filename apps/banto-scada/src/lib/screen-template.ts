@@ -406,7 +406,10 @@ export function screenEquipmentIds(screen: Pick<Screen, "objects">): string[] {
 function equipmentRows(
   saved: Project,
   screen: Screen,
-  /** 画面で使っていなくても確かめる機器（対応の無い行は許す）。 */
+  /**
+   * 画面に置いていなくても確かめる機器（対応の無い行は許す）。置いてあって、行で
+   * 隠した部品だけが使う機器は、その行では確かめない（出すときに展開が確かめる）。
+   */
   unused: readonly string[] = [],
 ) {
   const ledger = new Map(
@@ -441,7 +444,8 @@ function equipmentRows(
         : paged,
     );
     const needed = paged.filter((id) => shown.has(id));
-    for (const from of new Set([...needed, ...unused])) {
+    const unplaced = unused.filter((id) => !paged.includes(id));
+    for (const from of new Set([...needed, ...unplaced])) {
       const source = ledger.get(from)!;
       const to = given.get(from);
       if (to === undefined && !needed.includes(from)) continue;
