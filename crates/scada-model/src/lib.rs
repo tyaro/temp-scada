@@ -872,6 +872,7 @@ impl Project {
         equipment::validate(value, &mut ids)?;
         validate_screen_views(value)?;
         validate_nav_buttons(value)?;
+        validate_page_lists(value)?;
         validate_screen_text_displays(value)?;
         validate_operator_frame(value)?;
         alarms::validate(value)?;
@@ -1009,6 +1010,33 @@ fn validate_nav_buttons(project: &Value) -> Result<(), String> {
             }
             if !ids.contains(shape["target"]["screenId"].as_str().unwrap()) {
                 return Err("画面切替ボタンの行き先の画面が見つかりません".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 画面の一覧（`pageList`）に並べる画面が存在し、運転表示の枠のヘッダー・フッターでないこと。
+/// ひな形の画面は、展開が行のページに置き換えてからここへ来る。
+/// 仕様: docs/design/graphics/page-list.md
+fn validate_page_lists(project: &Value) -> Result<(), String> {
+    let screens = project["screens"].as_array().unwrap();
+    let ids: HashSet<&str> = screens.iter().map(|s| s["id"].as_str().unwrap()).collect();
+    let frame = &project["operatorFrame"];
+    let framed = [&frame["headerScreenId"], &frame["footerScreenId"]];
+    for object in screens
+        .iter()
+        .flat_map(|s| s["objects"].as_array().unwrap())
+    {
+        if object["shape"]["type"] != "pageList" {
+            continue;
+        }
+        for id in object["shape"]["screenIds"].as_array().unwrap() {
+            if !ids.contains(id.as_str().unwrap()) {
+                return Err("画面の一覧に並べる画面が見つかりません".into());
+            }
+            if framed.contains(&id) {
+                return Err("ヘッダー・フッターの画面は画面の一覧に並べられません".into());
             }
         }
     }
@@ -1381,6 +1409,45 @@ mod tests {
                     "{}",
                     case["name"]
                 );
+            }
+        }
+    }
+    #[test]
+    fn shared_page_list_contract() {
+        let base: Value = serde_json::from_str(include_str!(
+            "../../../examples/read-presentation.project.json"
+        ))
+        .unwrap();
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../../../examples/page-list-cases.json")).unwrap();
+        for case in cases {
+            let mut input = base.clone();
+            input["screens"][0]["objects"]
+                .as_array_mut()
+                .unwrap()
+                .push(case["object"].clone());
+            if let Some(frame) = case.get("operatorFrame") {
+                input["operatorFrame"] = frame.clone();
+            }
+            let parsed = Project::from_json(&input.to_string());
+            assert_eq!(
+                parsed.is_ok(),
+                case["valid"].as_bool().unwrap(),
+                "{} {:?}",
+                case["name"],
+                parsed.as_ref().err()
+            );
+            match parsed {
+                Ok(project) => assert_eq!(project.0, input, "{}", case["name"]),
+                Err(error) => {
+                    if let Some(expected) = case.get("error") {
+                        assert!(
+                            error.contains(expected.as_str().unwrap()),
+                            "{}: {error}",
+                            case["name"]
+                        );
+                    }
+                }
             }
         }
     }

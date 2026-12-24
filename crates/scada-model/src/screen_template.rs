@@ -41,14 +41,25 @@ pub(crate) fn expand(saved: &Value) -> Result<Option<Expansion>, String> {
             "ひな形の行を展開すると画面が {pages} 枚になります。{MAX_SCREENS} 枚までにしてください"
         ));
     }
+    // 画面の一覧に並べたひな形を、どのページに替えるか。
+    let pages_of: HashMap<&str, Vec<Value>> = screens
+        .iter()
+        .filter_map(|screen| {
+            let rows = screen.get("template")?["instances"].as_array().unwrap();
+            let pages = rows.iter().map(|row| row["id"].clone()).collect();
+            Some((screen["id"].as_str().unwrap(), pages))
+        })
+        .collect();
     let mut runtime = Vec::new();
     let mut check = Vec::new();
     let mut origins = Vec::new();
     let mut template_ids = HashSet::new();
     for screen in screens {
         let Some(template) = screen.get("template") else {
+            let mut screen = screen.clone();
+            resolve_page_lists(&mut screen, &pages_of);
             runtime.push(screen.clone());
-            check.push(screen.clone());
+            check.push(screen);
             origins.push(None);
             continue;
         };
@@ -67,6 +78,7 @@ pub(crate) fn expand(saved: &Value) -> Result<Option<Expansion>, String> {
             .map_err(|problem| format!("ひな形「{title}」: {problem}"))?;
         let mut plain = screen.clone();
         plain.as_object_mut().unwrap().remove("template");
+        resolve_page_lists(&mut plain, &pages_of);
         let source = plain.clone();
         // ひな形そのものには次・前のページが無い。
         resolve_page_steps(&mut plain, None, None);
@@ -150,6 +162,30 @@ pub(crate) fn expand(saved: &Value) -> Result<Option<Expansion>, String> {
 
 /// 展開後の画面の上限（schema の `screens` の `maxItems`）。
 const MAX_SCREENS: usize = 100;
+
+/// 画面の一覧（`pageList`）に並べたひな形の画面を、その場所で、表の並びの行のページに
+/// 替える。先に並んでいるページは繰り返さない。
+fn resolve_page_lists(screen: &mut Value, pages_of: &HashMap<&str, Vec<Value>>) {
+    for object in screen["objects"].as_array_mut().unwrap() {
+        let shape = &mut object["shape"];
+        if shape["type"] != "pageList" {
+            continue;
+        }
+        let mut seen = HashSet::new();
+        let ids: Vec<Value> = shape["screenIds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|id| match pages_of.get(id.as_str().unwrap()) {
+                Some(pages) => pages.as_slice(),
+                None => std::slice::from_ref(id),
+            })
+            .filter(|id| seen.insert(id.as_str().unwrap()))
+            .cloned()
+            .collect();
+        shape["screenIds"] = Value::Array(ids);
+    }
+}
 
 /// 画面切替ボタンの行き先「次のページ」「前のページ」を、表の隣の行のページに替える。
 /// 隣の行が無ければ行き先を外す（押せないボタンになる）。
@@ -669,6 +705,17 @@ mod tests {
             .collect()
     }
 
+    /// ページごとの、画面の一覧に並ぶ画面の id。
+    fn page_lists(screen: &Value) -> Vec<&Value> {
+        screen["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|object| object["shape"]["type"] == "pageList")
+            .map(|object| &object["shape"]["screenIds"])
+            .collect()
+    }
+
     /// ページの部品の数、グループごとの部品の数、配管の接続の端の数。
     fn contents(screen: &Value) -> Value {
         let objects = screen["objects"].as_array().unwrap();
@@ -722,6 +769,15 @@ mod tests {
                                 used_equipment(&screen["objects"], &mut used);
                                 used
                             })
+                            .collect();
+                        assert_eq!(&serde_json::json!(pages), expected, "{}", case["name"]);
+                    }
+                    if let Some(expected) = case.get("pageLists") {
+                        let pages: Vec<Vec<&Value>> = project.as_value()["screens"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(page_lists)
                             .collect();
                         assert_eq!(&serde_json::json!(pages), expected, "{}", case["name"]);
                     }

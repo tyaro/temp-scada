@@ -21,6 +21,7 @@
     height,
     symbols,
     trends = [],
+    screens = [],
     equipmentContext,
     images,
     readings,
@@ -31,6 +32,8 @@
     readless = false,
   }: {
     source: Screen;
+    /** 画面の一覧に出す画面の名前を引く。 */
+    screens?: readonly Screen[];
     width: number;
     height: number;
     symbols: SymbolDefinition[];
@@ -84,6 +87,7 @@
       >
         <ObjectPainting
           object={child}
+          {screens}
           hopPath={hops.get(child.id)}
           screenObjects={source.objects}
           background={source.background}

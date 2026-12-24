@@ -1,0 +1,282 @@
+[
+  {
+    "name": "two screens, its own screen included",
+    "valid": true,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000840",
+      "order": 950,
+      "x": 10,
+      "y": 10,
+      "width": 400,
+      "height": 80,
+      "rotation": 0,
+      "shape": {
+        "type": "pageList",
+        "screenIds": [
+          "0199f200-0000-7000-8000-000000000002",
+          "0199f600-0000-7000-8000-000000000500"
+        ],
+        "columns": 2,
+        "gap": 8,
+        "fontSize": 16,
+        "fill": "#1e293b",
+        "textColor": "#e2e8f0"
+      }
+    }
+  },
+  {
+    "name": "current screen colors",
+    "valid": true,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000841",
+      "order": 950,
+      "x": 10,
+      "y": 10,
+      "width": 400,
+      "height": 80,
+      "rotation": 0,
+      "shape": {
+        "type": "pageList",
+        "screenIds": [
+          "0199f200-0000-7000-8000-000000000002",
+          "0199f600-0000-7000-8000-000000000500"
+        ],
+        "columns": 2,
+        "gap": 8,
+        "fontSize": 16,
+        "fill": "#1e293b",
+        "textColor": "#e2e8f0",
+        "currentFill": "#0ea5e9",
+        "currentTextColor": "#0f172a"
+      }
+    }
+  },
+  {
+    "name": "no screens yet",
+    "valid": true,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000842",
+      "order": 950,
+      "x": 10,
+      "y": 10,
+      "width": 400,
+      "height": 80,
+      "rotation": 0,
+      "shape": {
+        "type": "pageList",
+        "screenIds": [],
+        "columns": 2,
+        "gap": 8,
+        "fontSize": 16,
+        "fill": "#1e293b",
+        "textColor": "#e2e8f0"
+      }
+    }
+  },
+  {
+    "name": "missing screen",
+    "valid": false,
+    "error": "画面の一覧に並べる画面が見つかりません",
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000843",
+      "order": 950,
+      "x": 10,
+      "y": 10,
+      "width": 400,
+      "height": 80,
+      "rotation": 0,
+      "shape": {
+        "type": "pageList",
+        "screenIds": ["0199f6ab-0000-7000-8000-000000000999"],
+        "columns": 2,
+        "gap": 8,
+        "fontSize": 16,
+        "fill": "#1e293b",
+        "textColor": "#e2e8f0"
+      }
+    }
+  },
+  {
+    "name": "the same screen twice",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000844",
+      "order": 950,
+      "x": 10,
+      "y": 10,
+      "width": 400,
+      "height": 80,
+      "rotation": 0,
+      "shape": {
+        "type": "pageList",
+        "screenIds": [
+          "0199f200-0000-7000-8000-000000000002",
+          "0199f200-0000-7000-8000-000000000002"
+        ],
+        "columns": 2,
+        "gap": 8,
+        "fontSize": 16,
+        "fill": "#1e293b",
+        "textColor": "#e2e8f0"
+      }
+    }
+  },
+  {
+    "name": "zero columns",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000845",
+      "order": 950,
+      "x": 10,
+      "y": 10,
+      "width": 400,
+      "height": 80,
+      "rotation": 0,
+      "shape": {
+        "type": "pageList",
+        "screenIds": [
+          "0199f200-0000-7000-8000-000000000002",
+          "0199f600-0000-7000-8000-000000000500"
+        ],
+        "columns": 0,
+        "gap": 8,
+        "fontSize": 16,
+        "fill": "#1e293b",
+        "textColor": "#e2e8f0"
+      }
+    }
+  },
+  {
+    "name": "negative gap",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000846",
+      "order": 950,
+      "x": 10,
+      "y": 10,
+      "width": 400,
+      "height": 80,
+      "rotation": 0,
+      "shape": {
+        "type": "pageList",
+        "screenIds": [
+          "0199f200-0000-7000-8000-000000000002",
+          "0199f600-0000-7000-8000-000000000500"
+        ],
+        "columns": 2,
+        "gap": -1,
+        "fontSize": 16,
+        "fill": "#1e293b",
+        "textColor": "#e2e8f0"
+      }
+    }
+  },
+  {
+    "name": "no columns",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000847",
+      "order": 950,
+      "x": 10,
+      "y": 10,
+      "width": 400,
+      "height": 80,
+      "rotation": 0,
+      "shape": {
+        "type": "pageList",
+        "screenIds": [
+          "0199f200-0000-7000-8000-000000000002",
+          "0199f600-0000-7000-8000-000000000500"
+        ],
+        "gap": 8,
+        "fontSize": 16,
+        "fill": "#1e293b",
+        "textColor": "#e2e8f0"
+      }
+    }
+  },
+  {
+    "name": "unknown property",
+    "valid": false,
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000848",
+      "order": 950,
+      "x": 10,
+      "y": 10,
+      "width": 400,
+      "height": 80,
+      "rotation": 0,
+      "shape": {
+        "type": "pageList",
+        "screenIds": [
+          "0199f200-0000-7000-8000-000000000002",
+          "0199f600-0000-7000-8000-000000000500"
+        ],
+        "columns": 2,
+        "gap": 8,
+        "fontSize": 16,
+        "fill": "#1e293b",
+        "textColor": "#e2e8f0",
+        "label": "x"
+      }
+    }
+  },
+  {
+    "name": "start screen",
+    "valid": true,
+    "operatorFrame": {
+      "startScreenId": "0199f600-0000-7000-8000-000000000500"
+    },
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000849",
+      "order": 950,
+      "x": 10,
+      "y": 10,
+      "width": 400,
+      "height": 80,
+      "rotation": 0,
+      "shape": {
+        "type": "pageList",
+        "screenIds": [
+          "0199f200-0000-7000-8000-000000000002",
+          "0199f600-0000-7000-8000-000000000500"
+        ],
+        "columns": 2,
+        "gap": 8,
+        "fontSize": 16,
+        "fill": "#1e293b",
+        "textColor": "#e2e8f0"
+      }
+    }
+  },
+  {
+    "name": "header screen",
+    "valid": false,
+    "error": "ヘッダー・フッターの画面は画面の一覧に並べられません",
+    "operatorFrame": {
+      "startScreenId": "0199f200-0000-7000-8000-000000000002",
+      "headerScreenId": "0199f600-0000-7000-8000-000000000500"
+    },
+    "object": {
+      "id": "0199f6ab-0000-7000-8000-000000000850",
+      "order": 950,
+      "x": 10,
+      "y": 10,
+      "width": 400,
+      "height": 80,
+      "rotation": 0,
+      "shape": {
+        "type": "pageList",
+        "screenIds": [
+          "0199f200-0000-7000-8000-000000000002",
+          "0199f600-0000-7000-8000-000000000500"
+        ],
+        "columns": 2,
+        "gap": 8,
+        "fontSize": 16,
+        "fill": "#1e293b",
+        "textColor": "#e2e8f0"
+      }
+    }
+  }
+]

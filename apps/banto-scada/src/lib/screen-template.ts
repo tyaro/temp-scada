@@ -333,6 +333,39 @@ function within<T>(place: string, run: () => T): T {
 }
 
 /**
+ * 画面の一覧（`pageList`）に並べたひな形の画面を、その場所で、表の並びの行のページに
+ * 替える。先に並んでいるページは繰り返さない。並べたひな形が無ければ同じ画面を返す。
+ */
+export function resolvePageLists(
+  screen: Screen,
+  screens: readonly Screen[],
+): Screen {
+  const pagesOf = new Map(
+    screens.flatMap(({ id, template }) =>
+      template ? [[id, template.instances.map((row) => row.id)] as const] : [],
+    ),
+  );
+  const listed = ({ shape }: ScreenObject) =>
+    shape.type === "pageList" && shape.screenIds.some((id) => pagesOf.has(id));
+  if (!screen.objects.some(listed)) return screen;
+  return {
+    ...screen,
+    objects: screen.objects.map((object) => {
+      if (object.shape.type !== "pageList" || !listed(object)) return object;
+      const screenIds = [
+        ...new Set(
+          object.shape.screenIds.flatMap((id) => pagesOf.get(id) ?? [id]),
+        ),
+      ];
+      return {
+        ...object,
+        shape: { ...object.shape, screenIds },
+      } as ScreenObject;
+    }),
+  };
+}
+
+/**
  * 画面切替ボタンの行き先「次のページ」「前のページ」を、表の隣の行のページに替える。
  * 隣の行が無ければ行き先を外す（押せないボタンになる）。
  */
@@ -548,8 +581,9 @@ export function expandScreenTemplates(
   for (const screen of saved.screens) {
     const template = screen.template;
     if (!template) {
-      runtime.push(screen);
-      check.push(screen);
+      const page = resolvePageLists(screen, saved.screens);
+      runtime.push(page);
+      check.push(page);
       origins.push(null);
       continue;
     }
@@ -566,7 +600,7 @@ export function expandScreenTemplates(
     const equipmentOf = within(`ひな形「${title}」`, () =>
       equipmentRows(saved, screen),
     );
-    const plain = structuredClone(screen);
+    const plain = structuredClone(resolvePageLists(screen, saved.screens));
     delete plain.template;
     const source = structuredClone(plain);
     // ひな形そのものには次・前のページが無い。

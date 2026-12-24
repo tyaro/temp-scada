@@ -6,6 +6,7 @@ export function compositedOpacity(object: ScreenObject): number | undefined {
     shape.type === "image" ||
     shape.type === "screenView" ||
     shape.type === "navButton" ||
+    shape.type === "pageList" ||
     shape.type === "alarmBadge" ||
     shape.type === "alarmBanner" ||
     shape.type === "switch" ||

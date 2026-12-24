@@ -62,6 +62,9 @@
         height="12"
         rx="3"
       /><path d="M9 12h6M13 9l3 3-3 3" />
+    {:else if object.shape.type === "pageList"}<path
+        d="M3 4h8v6H3zM13 4h8v6h-8zM3 14h8v6H3zM13 14h8v6h-8z"
+      />
     {:else if object.shape.type === "image"}<rect
         x="3"
         y="4"

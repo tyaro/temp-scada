@@ -10,7 +10,12 @@
   } from "./symbol-slots";
   import { definedSlotState } from "./slot-state";
   import { shapeSlotNames } from "./shape-bindings";
-  import type { ScreenObject, SymbolDefinition } from "./project";
+  import type {
+    NavTarget,
+    Screen,
+    ScreenObject,
+    SymbolDefinition,
+  } from "./project";
   import type { TagReadings } from "./tag-presentation";
   import { labelMirror, objectTransform, readableChild } from "./rotation";
   import { compositedOpacity } from "./opacity";
@@ -19,6 +24,7 @@
   import TrendPainting from "./TrendPainting.svelte";
   import type { LiveTrendHost } from "./history/live-trend-state.svelte";
   import NavButtonPainting from "./NavButtonPainting.svelte";
+  import PageListPainting from "./PageListPainting.svelte";
   import AlarmBadgePainting from "./AlarmBadgePainting.svelte";
   import AlarmBannerPainting from "./AlarmBannerPainting.svelte";
   import {
@@ -46,6 +52,9 @@
     live,
     livePath,
     readless = false,
+    screens = [],
+    editing = false,
+    onnavigate,
   }: {
     object: ScreenObject;
     symbols?: SymbolDefinition[];
@@ -78,6 +87,12 @@
     livePath?: string;
     /** 読取の無い所（編集画面）の描画。真偽・状態の表示を持つ Text は元の文言を出す（#598 D3）。 */
     readless?: boolean;
+    /** 画面の一覧に出す画面の名前を引く。 */
+    screens?: readonly Screen[];
+    /** Editor のキャンバスで編集中。 */
+    editing?: boolean;
+    /** 画面の一覧のボタンを押したとき。無いときは押せない。 */
+    onnavigate?: (target: NavTarget) => void;
   } = $props();
   /** 画面直下・Symbol 定義の直下の配置の状態色と点滅（#310）。 */
   const ownPaint = $derived(
@@ -219,6 +234,16 @@
       navHistory,
       buzzerAvailable,
     )}
+  />
+{:else if "width" in object && object.shape.type === "pageList"}
+  <PageListPainting
+    shape={object.shape}
+    width={object.width}
+    height={object.height}
+    {screens}
+    {currentScreenId}
+    {editing}
+    {onnavigate}
   />
 {:else if "width" in object && object.shape.type === "alarmBadge"}
   <AlarmBadgePainting

@@ -1,3 +1,4 @@
+import { validatePageLists } from "./page-list";
 import { validateOperatorFrame } from "./operator-frame";
 import {
   expandScreenTemplates,
@@ -306,6 +307,24 @@ export interface NavButtonShape {
   /** 行き先が表示中の画面のときの文字色。無いときは `textColor`。 */
   currentTextColor?: string;
 }
+/**
+ * 画面の一覧。並べた画面へ移るボタンを、枠の中に `columns` 列で敷き詰める。ひな形の画面を
+ * 並べると、展開が行のページに置き換える。画面の直下にだけ置ける。
+ * 仕様: docs/design/graphics/page-list.md
+ */
+export interface PageListShape {
+  type: "pageList";
+  screenIds: string[];
+  columns: number;
+  gap: number;
+  fontSize: number;
+  fill: string;
+  textColor: string;
+  /** 表示中の画面のボタンの塗り。無いときは `fill`。 */
+  currentFill?: string;
+  /** 表示中の画面のボタンの文字色。無いときは `textColor`。 */
+  currentTextColor?: string;
+}
 /** What a clock shows: the date, the time of day, or both. */
 export type ClockFormat = "date" | "time" | "dateTime";
 /**
@@ -410,6 +429,7 @@ export interface LayoutObject extends BaseObject {
     | ClockShape
     | SwitchShape
     | NavButtonShape
+    | PageListShape
     | AlarmBadgeShape
     | AlarmBannerShape;
 }
@@ -732,6 +752,7 @@ export function parseProject(json: string): Project {
         throw new Error("画面切替ボタンの行き先の画面が見つかりません");
     }
   validateOperatorFrame(project.operatorFrame, project);
+  validatePageLists(project);
   validateAlarms(project.alarms);
   validateAlarmBadges(project);
   validateAlarmColors(project);

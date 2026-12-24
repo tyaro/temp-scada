@@ -27,10 +27,12 @@ export function placementLabel(
                   ? "切替スイッチ"
                   : object.shape.type === "navButton"
                     ? "画面切替"
-                    : object.shape.type === "alarmBadge"
-                      ? "警報の小札"
-                      : object.shape.type === "alarmBanner"
-                        ? "警報の帯"
-                        : object.shape.type;
+                    : object.shape.type === "pageList"
+                      ? "画面の一覧"
+                      : object.shape.type === "alarmBadge"
+                        ? "警報の小札"
+                        : object.shape.type === "alarmBanner"
+                          ? "警報の帯"
+                          : object.shape.type;
   return `${kind} · ${object.order}`;
 }
