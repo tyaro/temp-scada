@@ -63,6 +63,7 @@ docs/
 - [Runtime と Project の多言語対応](design/runtime/project-localization.md)
 - [警報の文言の翻訳](design/runtime/alarm-translation.md)
 - [警報の定義の CSV](design/runtime/alarm-csv.md)
+- [警報の種別・表・区分と、一覧の更新](design/runtime/alarm-labels.md)（設計案、上流の回答待ち）
 - [SCADA フロントエンド UX 設計](design/editor/frontend-ux-design.md)
 - [SCADA Designer UI 改訂提案](design/editor/designer-ui-revision.md)
 - [サイドチャット試作の Designer 適用レビュー](design/editor/prototype-design-review.md)
