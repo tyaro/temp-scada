@@ -3832,6 +3832,9 @@
               <div class="alarm-definitions-work">
                 <AlarmSettings
                   {project}
+                  tags={catalogSelection.available
+                    ? catalogSelection.catalog.tags
+                    : undefined}
                   generation={workspaceGeneration}
                   {drafts}
                   disabled={editBlocked}

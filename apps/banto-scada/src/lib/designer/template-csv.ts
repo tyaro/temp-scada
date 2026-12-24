@@ -22,9 +22,9 @@ export type TemplateCsvRow = ImportCommand["rows"][number];
  * 表計算ソフトが数式として読む値の頭に `'` を足す。もとから `'=…` の値にも足すので、
  * 取り込みで 1 つ外せば必ず元の値に戻る。
  */
-const escapeCell = (text: string) =>
+export const escapeCell = (text: string) =>
   /^'*[=+\-@]/u.test(text) ? `'${text}` : text;
-const unescapeCell = (text: string) =>
+export const unescapeCell = (text: string) =>
   /^'+[=+\-@]/u.test(text) ? text.slice(1) : text;
 
 /** 引数の見出し。`id` という名前の引数は、行の id の列と分けるため `{id}` と書く。 */

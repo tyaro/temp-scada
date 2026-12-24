@@ -20,6 +20,8 @@ Project の保存時の版は `crates/scada-model/src/manifest.rs` と CLI の `
 
 警報ごとの ACK 設定は `designer/AlarmSettings.svelte` と `designer/forms/alarm-definition-form.ts` から編集する。警報の名前とメッセージの訳（#607 L5a、[設計](../design/runtime/alarm-translation.md)）も同じ 2 つから編集し、保存版と言語の一覧は `editor/alarm-handler.ts` が整える。警報サーバーへ送る列から訳を除くのは `scada-server/src/alarm_server/sending.rs`。形式の契約は `examples/alarm-definition-cases.json`。復帰の状態遷移は `scada-alarm/src/engine.rs`、消音時の ACK 対象と確認者は `alarm-list/silence.ts`。端末用の `ackOnSilence` は `scada-server/src/alarm_server/sending.rs` で送信前に除く。回帰は `alarm-list.test.ts`、`e2e/alarm-settings.spec.ts`、`e2e/alarm-server-feed.spec.ts`、`scripts/i8-acceptance/definitions.rs`。
 
+警報の定義の CSV（#480 の追記、[設計](../design/runtime/alarm-csv.md)）: 書き出しと取り込みの計画は `designer/alarm-csv.ts`（値の規則は `forms/alarm-definition-form.ts` を使う）、画面は `designer/AlarmCsv.svelte`、適用は 1 つのコマンド `import-alarm-definitions`（`editor/alarm-handler.ts`）。試験は `designer/alarm-csv.test.ts` と `e2e/alarm-csv.spec.ts`。
+
 [I8bh](../project/i8-service-acceptance.md) は `scripts/i8-acceptance/reconnect.ps1 -Pending` で起動し、`shared-vm.ps1` が警報サービスを一時停止して起動し直す。保留中の案内は `provisional-gate.ts`、端末別の表示確認は `e2e/runtime-mode.spec.ts` と `desktop.mjs --pending` を参照。
 
 [I8bg](../project/i8-service-acceptance.md) の `scripts/i8-acceptance/reconnect.ps1 -AfterLogout` は通常の模擬発報・復帰と登録端末の履歴照合を使う。`recovery.rs` では個人ログアウト後も同じ購読で発生・復帰を受け、旧資格での拒否と端末名での ACK 履歴を確認する。
