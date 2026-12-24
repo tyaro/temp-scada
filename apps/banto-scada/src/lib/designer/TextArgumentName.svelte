@@ -12,17 +12,24 @@
     definition,
     selectName,
     textName,
-    onkeydown,
   }: {
     object: ScreenObject;
     definition: SymbolDefinition;
     /** 宣言を選ぶ欄と、文言の欄の name。 */
     selectName: string;
     textName: string;
-    onkeydown?: (event: KeyboardEvent) => void;
   } = $props();
   let input = $state<HTMLInputElement>();
   let shown = $state(false);
+  let composing = false;
+  /** 変換を確定する Enter で、フォームを適用しない。 */
+  function inputKey(event: KeyboardEvent) {
+    if (
+      event.key === "Enter" &&
+      (composing || event.isComposing || event.keyCode === 229)
+    )
+      event.preventDefault();
+  }
   const field = (name: string) => {
     const element = input?.form?.elements.namedItem(name);
     return element instanceof HTMLSelectElement ||
@@ -68,7 +75,9 @@
     aria-label="新しい「配置ごとの文言」の名前"
     maxlength="80"
     bind:this={input}
-    {onkeydown}
+    onkeydown={inputKey}
+    oncompositionstart={() => (composing = true)}
+    oncompositionend={() => (composing = false)}
   /></label
 >
 

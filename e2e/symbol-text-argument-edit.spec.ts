@@ -195,6 +195,12 @@ test("定義で宣言を足し、文字に付け、名前を変え、並べ替�
   await expect(page.getByText("未適用の変更があります")).toHaveCount(0);
   await source.selectOption({ label: "新しく作る…" });
   await name.first().fill("追番");
+  // 変換中の Enter は変換の確定だけで、フォームを適用しない。
+  await name.first().dispatchEvent("compositionstart");
+  await name.first().press("Enter");
+  await expect(source.locator("option:checked")).toHaveText("新しく作る…");
+  await expect(page.getByText("未適用の変更があります")).toBeVisible();
+  await name.first().dispatchEvent("compositionend");
   await button(page, "変更を適用").click();
   await expect(name.first()).toBeHidden();
   await expect(source.locator("option:checked")).toHaveText("追番");
