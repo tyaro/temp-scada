@@ -207,6 +207,28 @@ export function applyObjectCreation(
         currentTextColor: "#0f172a",
       },
     });
+  } else if (command.kind === "pageList") {
+    if (definitionId) throw new Error("Symbol定義には画面の一覧を置けません");
+    screen.objects.push({
+      id: base.id,
+      order: base.order,
+      rotation: 0,
+      x: base.x,
+      y: base.y,
+      width: 480,
+      height: 90,
+      shape: {
+        type: "pageList",
+        screenIds: [],
+        columns: 3,
+        gap: 8,
+        fontSize: 16,
+        fill: "#334155",
+        textColor: "#f8fafc",
+        currentFill: "#0ea5e9",
+        currentTextColor: "#0f172a",
+      },
+    });
   } else if (command.kind === "level") {
     screen.objects.push({
       ...base,

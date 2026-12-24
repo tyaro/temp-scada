@@ -29,6 +29,8 @@ export interface ObjectClipboard {
    * 仕様: docs/design/graphics/nav-button.md
    */
   navTargets?: Record<string, string>;
+  /** 画面の一覧（配置ID→並べる画面ID）。fragment の中では空にし、貼付け先にある画面だけ戻す。 */
+  pageLists?: Record<string, string[]>;
 }
 export function parseClipboard(text: string): ObjectClipboard {
   if (
@@ -44,7 +46,7 @@ export function parseClipboard(text: string): ObjectClipboard {
     data.version === 2 || data.version === 3 || data.version === 4;
   if (
     Object.keys(data)
-      .filter((key) => key !== "navTargets")
+      .filter((key) => key !== "navTargets" && key !== "pageLists")
       .sort()
       .join(",") !==
       (assetEnvelope
@@ -74,6 +76,7 @@ export function parseClipboard(text: string): ObjectClipboard {
     throw new Error("clipboardの図形・宣言は4MiB以下にしてください。");
   const project = parseProject(JSON.stringify(data.project));
   const navTargets = parseNavTargets(project, data.navTargets);
+  const pageLists = parsePageLists(project, data.pageLists);
   if (
     project.trends?.length ||
     project.screens.some((s) => s.objects.some((o) => o.shape.type === "trend"))
@@ -195,7 +198,41 @@ export function parseClipboard(text: string): ObjectClipboard {
     project,
     ...(assetEnvelope ? { images: data.images as ClipboardImage[] } : {}),
     ...(navTargets ? { navTargets } : {}),
+    ...(pageLists ? { pageLists } : {}),
   };
+}
+/** 空にした画面の一覧だけを指す、配置ID→並べる画面IDの表。 */
+function parsePageLists(project: Project, value: unknown) {
+  if (value === undefined) return undefined;
+  const emptied = new Set(
+    project.screens.flatMap((screen) =>
+      screen.objects.flatMap(({ id, shape }) =>
+        shape.type === "pageList" && !shape.screenIds.length ? [id] : [],
+      ),
+    ),
+  );
+  const entries =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.entries(value)
+      : [];
+  if (
+    !entries.length ||
+    entries.some(
+      ([id, screenIds]) =>
+        !emptied.has(id) ||
+        !Array.isArray(screenIds) ||
+        !screenIds.length ||
+        screenIds.length > 100 ||
+        screenIds.some(
+          (screenId) =>
+            typeof screenId !== "string" ||
+            !screenId.length ||
+            screenId.length > 100,
+        ),
+    )
+  )
+    throw new Error("画面の一覧の形式が不正です");
+  return Object.fromEntries(entries) as Record<string, string[]>;
 }
 /**
  * 行き先を外した画面切替ボタンだけを指す、配置ID→画面IDの表。ひな形の次・前のページは
@@ -320,7 +357,15 @@ export function copyObjectSnapshot(
     ...dependencyScreens.map((screen) => screen.id),
   ]);
   const navTargets: Record<string, string> = {};
+  const pageLists: Record<string, string[]> = {};
   const detachNavTarget = (object: ScreenObject): ScreenObject => {
+    if (object.shape.type === "pageList" && object.shape.screenIds.length) {
+      pageLists[object.id] = object.shape.screenIds;
+      return {
+        ...object,
+        shape: { ...object.shape, screenIds: [] },
+      } as ScreenObject;
+    }
     if (object.shape.type !== "navButton") return object;
     const { target } = object.shape;
     if (target?.kind === "nextPage" || target?.kind === "previousPage")
@@ -379,6 +424,7 @@ export function copyObjectSnapshot(
     origin,
     project: parseProject(serializeProject(fragment)),
     ...(Object.keys(navTargets).length ? { navTargets } : {}),
+    ...(Object.keys(pageLists).length ? { pageLists } : {}),
   };
 }
 export function copyObjects(

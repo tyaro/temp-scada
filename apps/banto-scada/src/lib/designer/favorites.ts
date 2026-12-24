@@ -28,6 +28,7 @@ const basic = [
   "clock",
   "switch",
   "navButton",
+  "pageList",
   "alarmBadge",
   "alarmBanner",
 ] as const;
@@ -79,9 +80,10 @@ export function availableFavorites(
 ): FavoriteItem[] {
   return keys.flatMap((key): FavoriteItem[] => {
     const kind = basic.find((kind) => key === `basic:${kind}`);
-    // 画面切替ボタンは画面の直下だけ。Symbol 定義の編集中は出さない。
+    // 画面切替ボタン・画面の一覧・警報の部品は画面の直下だけ。Symbol 定義の編集中は出さない。
     if (
       (kind === "navButton" ||
+        kind === "pageList" ||
         kind === "alarmBadge" ||
         kind === "alarmBanner") &&
       !allowSymbols
@@ -115,6 +117,7 @@ export function availableFavorites(
             clock: "時計",
             switch: "切替スイッチ",
             navButton: "画面切替ボタン",
+            pageList: "画面の一覧",
             alarmBadge: "警報の小札",
             alarmBanner: "最新の警報の帯",
           }[kind],

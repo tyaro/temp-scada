@@ -272,6 +272,7 @@ export function applySelectionCommand(
           object.shape.type === "image" ||
           object.shape.type === "screenView" ||
           object.shape.type === "navButton" ||
+          object.shape.type === "pageList" ||
           object.shape.type === "alarmBadge" ||
           object.shape.type === "alarmBanner" ||
           object.shape.type === "switch" ||
@@ -279,7 +280,7 @@ export function applySelectionCommand(
       )
     )
       throw new Error(
-        "画像・埋込画面・画面切替ボタン・警報の小札・警報の帯・切替スイッチ・トレンドを含む選択には色を適用できません。対象を除いて選択してください。",
+        "画像・埋込画面・画面切替ボタン・画面の一覧・警報の小札・警報の帯・切替スイッチ・トレンドを含む選択には色を適用できません。対象を除いて選択してください。",
       );
     const fill = command.fill.trim().toLowerCase();
     if (!/^#[0-9a-f]{6}$/.test(fill))

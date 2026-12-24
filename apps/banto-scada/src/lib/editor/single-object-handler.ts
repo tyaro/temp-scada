@@ -25,6 +25,7 @@ import { validateTableShape } from "../table";
 import { validateClockShape } from "../clock-format";
 import { validateAlarmBadgeTarget } from "../alarm-badge";
 import { validateNavButtonShape } from "../nav-button";
+import { validatePageListShape } from "../page-list";
 import { parseShapeLabel } from "../shape-label";
 import type { SingleObjectCommand } from "./commands";
 import { newId, copySymbol } from "./model-helpers";
@@ -160,6 +161,8 @@ export function applySingleObjectCommand(
       clock,
       switchShape,
       navButton,
+      pageList,
+      pageListScreens,
       alarmBadge,
       alarmBanner,
       stateColor,
@@ -211,6 +214,7 @@ export function applySingleObjectCommand(
       (object.shape.type === "image" ||
         object.shape.type === "screenView" ||
         object.shape.type === "navButton" ||
+        object.shape.type === "pageList" ||
         object.shape.type === "alarmBadge" ||
         object.shape.type === "alarmBanner" ||
         object.shape.type === "trend" ||
@@ -447,6 +451,20 @@ export function applySingleObjectCommand(
       };
       validateNavButtonShape(shape, next);
       for (const key of ["target", "currentFill", "currentTextColor"] as const)
+        if (shape[key] === undefined) delete shape[key];
+      object.shape = shape;
+    }
+    if (pageList !== undefined || pageListScreens !== undefined) {
+      if (definitionId || object.shape.type !== "pageList")
+        throw new Error("並べる画面・列・色は画面の一覧にだけ設定できます");
+      const shape = {
+        ...(pageList
+          ? { type: "pageList" as const, ...structuredClone(pageList) }
+          : object.shape),
+        screenIds: [...(pageListScreens ?? object.shape.screenIds)],
+      };
+      validatePageListShape(shape, next);
+      for (const key of ["currentFill", "currentTextColor"] as const)
         if (shape[key] === undefined) delete shape[key];
       object.shape = shape;
     }

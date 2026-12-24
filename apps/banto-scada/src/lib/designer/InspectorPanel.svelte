@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageListScreens from "./PageListScreens.svelte";
   import { isRearrangingBlur } from "./dock-focus";
   import type { Snippet } from "svelte";
   import { lineArrowLabels, lineArrows } from "../line-arrow";
@@ -176,6 +177,7 @@
           return object.shape.type === "image" ||
             object.shape.type === "screenView" ||
             object.shape.type === "navButton" ||
+            object.shape.type === "pageList" ||
             object.shape.type === "alarmBadge" ||
             object.shape.type === "alarmBanner" ||
             object.shape.type === "trend"
@@ -694,6 +696,7 @@
                 (o.shape.type === "image" ||
                   o.shape.type === "screenView" ||
                   o.shape.type === "navButton" ||
+                  o.shape.type === "pageList" ||
                   o.shape.type === "alarmBadge" ||
                   o.shape.type === "alarmBanner" ||
                   o.shape.type === "trend"),
@@ -1052,7 +1055,7 @@
                   {/each}
                 </div>
               {/if}
-              {#if selected.shape.type !== "image" && selected.shape.type !== "screenView" && selected.shape.type !== "navButton" && selected.shape.type !== "alarmBadge" && selected.shape.type !== "alarmBanner" && selected.shape.type !== "switch" && selected.shape.type !== "trend" && !isAreaShape(selected.shape)}
+              {#if selected.shape.type !== "image" && selected.shape.type !== "screenView" && selected.shape.type !== "navButton" && selected.shape.type !== "pageList" && selected.shape.type !== "alarmBadge" && selected.shape.type !== "alarmBanner" && selected.shape.type !== "switch" && selected.shape.type !== "trend" && !isAreaShape(selected.shape)}
                 <label
                   >{selected.shape.type === "symbol" &&
                   selected.shape.colorMode === "definition"
@@ -1948,6 +1951,74 @@
                   /></label
                 >
               {/if}
+              {#if selected.shape.type === "pageList"}
+                <label class="banto-field banto-field--stacked"
+                  ><span class="banto-field-label">列の数</span><input
+                    class="banto-field-control"
+                    name="pageListColumns"
+                    aria-label="画面の一覧の列の数"
+                    type="text"
+                    inputmode="numeric"
+                  /></label
+                >
+                <label class="banto-field banto-field--stacked"
+                  ><span class="banto-field-label">間隔</span><input
+                    class="banto-field-control"
+                    name="pageListGap"
+                    aria-label="ボタンの間隔"
+                    type="text"
+                    inputmode="decimal"
+                  /></label
+                >
+                <label class="banto-field banto-field--stacked"
+                  ><span class="banto-field-label">文字サイズ</span><input
+                    class="banto-field-control"
+                    name="pageListFontSize"
+                    aria-label="画面の一覧の文字サイズ"
+                    type="text"
+                    inputmode="decimal"
+                  /></label
+                >
+                <label
+                  >塗り<input
+                    name="pageListFill"
+                    aria-label="画面の一覧の塗り"
+                    type="color"
+                  /></label
+                >
+                <label
+                  >文字色<input
+                    name="pageListTextColor"
+                    aria-label="画面の一覧の文字色"
+                    type="color"
+                  /></label
+                >
+                <label class="banto-field banto-field--stacked"
+                  ><span class="banto-field-label">現在の画面のとき</span
+                  ><select
+                    class="banto-field-control"
+                    name="pageListCurrentMode"
+                    aria-label="現在の画面のときの強調"
+                    ><option value="color">色を変える</option><option
+                      value="none">通常の色のまま</option
+                    ></select
+                  ></label
+                >
+                <label
+                  >現在の塗り<input
+                    name="pageListCurrentFill"
+                    aria-label="現在の画面のときの塗り"
+                    type="color"
+                  /></label
+                >
+                <label
+                  >現在の文字色<input
+                    name="pageListCurrentTextColor"
+                    aria-label="現在の画面のときの文字色"
+                    type="color"
+                  /></label
+                >
+              {/if}
               {#if selected.shape.type === "screenView"}
                 <label class="full-width banto-field banto-field--stacked"
                   ><span class="banto-field-label">参照する画面</span><select
@@ -2021,6 +2092,17 @@
                     openScreen(selected.shape.screenId);
                 }}>参照する画面を開く</button
               >
+            {/if}
+            {#if selected.shape.type === "pageList"}
+              <PageListScreens
+                {project}
+                {pageScreens}
+                screenId={screen.id}
+                objectId={selected.id}
+                shape={selected.shape}
+                disabled={selectionLocked}
+                {edit}
+              />
             {/if}
             {#if selected.shape.type === "navButton"}
               <p>

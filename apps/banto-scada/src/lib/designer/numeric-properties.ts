@@ -55,6 +55,7 @@ export function objectFormValues(
     ...(object.shape.type === "screenView" ||
     object.shape.type === "trend" ||
     object.shape.type === "navButton" ||
+    object.shape.type === "pageList" ||
     object.shape.type === "alarmBadge" ||
     object.shape.type === "alarmBanner"
       ? {}
@@ -160,6 +161,18 @@ export function objectFormValues(
     values.navCurrentFill = object.shape.currentFill ?? object.shape.fill;
     values.navCurrentTextColor =
       object.shape.currentTextColor ?? object.shape.textColor;
+  }
+  if (object.shape.type === "pageList") {
+    const { shape } = object;
+    values.pageListColumns = String(shape.columns);
+    values.pageListGap = String(shape.gap);
+    values.pageListFontSize = String(shape.fontSize);
+    values.pageListFill = shape.fill;
+    values.pageListTextColor = shape.textColor;
+    values.pageListCurrentMode =
+      shape.currentFill || shape.currentTextColor ? "color" : "none";
+    values.pageListCurrentFill = shape.currentFill ?? shape.fill;
+    values.pageListCurrentTextColor = shape.currentTextColor ?? shape.textColor;
   }
   if (object.shape.type === "polyline") {
     values.points = object.shape.points
