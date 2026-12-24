@@ -366,6 +366,7 @@
   import {
     expandScreenTemplates,
     templateOfPage,
+    resolvePageLists,
     templateRowScreen,
   } from "./lib/screen-template";
   import { setTemplateRowContext } from "./lib/designer/template-row";
@@ -1555,8 +1556,11 @@
   );
   // キャンバスに描く画面。行の値を当てても、画面と部品の id はひな形のまま。
   const shownScreen = $derived(
-    templateRow && "background" in screen
-      ? templateRowScreen(screen, templateRow, mode)
+    "background" in screen
+      ? resolvePageLists(
+          templateRow ? templateRowScreen(screen, templateRow, mode) : screen,
+          project.screens,
+        )
       : screen,
   );
   // 模擬の操作の照合先: 行のページ（運転表示）と、キャンバスに出しているひな形。

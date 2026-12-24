@@ -81,6 +81,7 @@
           )}
           {#if source}<ScreenView
               {source}
+              {screens}
               width={object.width}
               height={object.height}
               {symbols}
@@ -97,6 +98,7 @@
         {:else}<ObjectPainting
             {onopentrend}
             {object}
+            {screens}
             hopPath={hops.get(object.id)}
             screenObjects={screen.objects}
             background={screen.background}

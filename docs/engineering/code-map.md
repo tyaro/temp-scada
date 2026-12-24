@@ -241,6 +241,8 @@ native payloadの読取、snapshot／lease確保、Promise付きClipboardItemの
 
 Hub のタグ一覧との照合（T3）: `lib/tag-check.ts`（`checkScreenTags` は展開後の Project を渡す。`savedPlacement` はページの部品からひな形の部品と行に戻す）と `designer/TagCheck.svelte`。タグを直接読む部品を足すときは `expectedTypes` にも型を足す。e2e は `e2e/tag-check.spec.ts`（候補は `helpers/catalog-harness.ts` で渡す）。
 
+画面の一覧`pageList`（T4、[設計](../design/graphics/page-list.md)）: 検査は Rust `validate_page_lists`・TS `page-list.ts` の `validatePageLists`、ひな形をページに替えるのは Rust `resolve_page_lists`・TS `resolvePageLists`、並べ方は `page-list.ts` の `pageListCells`、描画と押す処理は `PageListPainting.svelte`（`ObjectPainting` から呼ぶ）。Editor のキャンバスは `App.svelte` の `shownScreen` で替える。契約は `examples/page-list-cases.json`、試験は `page-list.test.ts`・`e2e/page-list.spec.ts`。
+
 次・前のページの行き先（T4）: 置き換えは Rust `resolve_page_steps`、TS `resolvePageSteps`。普通の画面に残っているものは `validate_nav_buttons`・`parseProject` が断る。
 
 行ごとに隠す部品（T4）: 取り除くのは Rust `hide_objects`、TS `hideObjects`（同じ文言。id の付け替えの前に行う）。部品どうしの参照を増やしたときは、隠した部品を指す場合の扱いをここに足す。部品を消したときの後始末は `pruneHiddenObjects`（`editor.ts` の `finish`）。編集はコマンド `set-template-hidden` と `designer/TemplateHidden.svelte`。キャンバスの行の表示は `templateRowScreen`（編集では `visible: false`、プレビューでは取り除く）。

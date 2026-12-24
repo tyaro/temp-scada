@@ -49,10 +49,20 @@ it.each(
     equipment?: string[][];
     contents?: unknown[];
     navTargets?: (string | null)[][];
+    pageLists?: string[][][];
   }[],
 )(
   "screen template contract: $name",
-  ({ edits, valid, error, screens, equipment, contents, navTargets }) => {
+  ({
+    edits,
+    valid,
+    error,
+    screens,
+    equipment,
+    contents,
+    navTargets,
+    pageLists,
+  }) => {
     const input = structuredClone(sample) as unknown;
     edit(input, edits);
     const json = JSON.stringify(input);
@@ -68,6 +78,14 @@ it.each(
     expect(runtime.screens).toHaveLength(screens!);
     if (equipment)
       expect(runtime.screens.map(screenEquipmentIds)).toEqual(equipment);
+    if (pageLists)
+      expect(
+        runtime.screens.map((screen) =>
+          screen.objects.flatMap(({ shape }) =>
+            shape.type === "pageList" ? [shape.screenIds] : [],
+          ),
+        ),
+      ).toEqual(pageLists);
     if (navTargets)
       expect(
         runtime.screens.map((screen) =>

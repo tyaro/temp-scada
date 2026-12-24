@@ -1015,7 +1015,9 @@
   screen.objects.some(
     (object) =>
       object.visible !== false &&
-      (!!equipmentLink(object) || !!navLink(object)),
+      (!!equipmentLink(object) ||
+        !!navLink(object) ||
+        (!editable && !!onnavigate && object.shape.type === "pageList")),
   )
     ? "group"
     : "img"}
@@ -1138,6 +1140,7 @@
           )}
           {#if source}<ScreenView
               {source}
+              {screens}
               width={visual.width}
               height={visual.height}
               {symbols}
@@ -1168,6 +1171,9 @@
             {navHistory}
             {buzzerAvailable}
             preview={!editable}
+            {screens}
+            editing={editable}
+            onnavigate={editable ? undefined : onnavigate}
             readless={blinkStill}
             hopPath={hops.get(object.id)}
             ownerDefinition={"background" in screen ? undefined : screen}
