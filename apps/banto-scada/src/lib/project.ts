@@ -286,7 +286,10 @@ export type NavTarget =
   | { kind: "alarmList" }
   | { kind: "operationList" }
   | { kind: "silenceBuzzer" }
-  | { kind: "print" };
+  | { kind: "print" }
+  /** ひな形の表の次・前の行のページ（#536 T4）。展開が `screen` に置き換える。 */
+  | { kind: "nextPage" }
+  | { kind: "previousPage" };
 /**
  * 画面切替ボタン。画面の直下にだけ置ける（Symbol 定義には置かない）。
  * `target` が無いボタンは「行き先未設定」で、押しても何もしない。
@@ -717,13 +720,17 @@ export function parseProject(json: string): Project {
   }
   const screenIds = new Set(project.screens.map((screen) => screen.id));
   for (const screen of project.screens)
-    for (const object of screen.objects)
-      if (
-        object.shape.type === "navButton" &&
-        object.shape.target?.kind === "screen" &&
-        !screenIds.has(object.shape.target.screenId)
-      )
+    for (const object of screen.objects) {
+      if (object.shape.type !== "navButton") continue;
+      const { target } = object.shape;
+      // ひな形の展開が置き換えるので、残っていれば普通の画面のボタン。
+      if (target?.kind === "nextPage" || target?.kind === "previousPage")
+        throw new Error(
+          "「次のページ」「前のページ」の行き先は、ひな形の画面のボタンにだけ指定できます",
+        );
+      if (target?.kind === "screen" && !screenIds.has(target.screenId))
         throw new Error("画面切替ボタンの行き先の画面が見つかりません");
+    }
   validateOperatorFrame(project.operatorFrame, project);
   validateAlarms(project.alarms);
   validateAlarmBadges(project);

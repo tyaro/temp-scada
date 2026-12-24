@@ -5,7 +5,8 @@ import minimal from "../../../../../examples/minimal.project.json";
 import equipment from "../../../../../examples/equipment-symbol.project.json";
 import { bindingReferences } from "../binding-references";
 import { applyCommand, type EditCommand } from "../editor";
-import { copyObjectSnapshot } from "../clipboard";
+import { copyObjects, copyObjectSnapshot } from "../clipboard";
+import { navButtonAction, navButtonDisabled } from "../nav-button";
 import {
   equipmentNeeds,
   templateEquipmentProblem,
@@ -739,3 +740,102 @@ describe("行ごとに隠す部品（T4）", () => {
     expect(reads).toBe(3200);
   });
 });
+
+describe("次のページ・前のページのボタン（T4）", () => {
+  const menuId = base.screens[0].id;
+  const added = run(base, { type: "add", screenId, kind: "navButton" });
+  const button = added.screens[1].objects.at(-1)!;
+  const set = (project: Project, kind: "nextPage" | "previousPage") =>
+    run(project, {
+      type: "update",
+      screenId,
+      objectId: button.id,
+      patch: {
+        navButton: {
+          target: { kind },
+          label: "次",
+          fontSize: 16,
+          fill: "#334155",
+          textColor: "#f8fafc",
+        },
+      },
+    });
+  const project = set(added, "nextPage");
+  const target = (screen: { objects: Project["screens"][0]["objects"] }) => {
+    const { shape } = screen.objects.at(-1)!;
+    return shape.type === "navButton" ? shape.target : null;
+  };
+
+  it("プレビューの行の表示では隣の行へ移り、編集と引数のままでは決めない", () => {
+    const [saved] = project.screens.filter(({ id }) => id === screenId);
+    expect(target(templateRowScreen(saved, rows[0], "preview"))).toEqual({
+      kind: "screen",
+      screenId: rows[1].id,
+    });
+    expect(target(templateRowScreen(saved, rows[2], "preview"))).toBe(
+      undefined,
+    );
+    expect(target(templateRowScreen(saved, rows[0]))).toEqual({
+      kind: "nextPage",
+    });
+    const { shape } = saved.objects.at(-1)!;
+    if (shape.type !== "navButton") throw new Error();
+    const history = { canBack: true, canForward: true };
+    expect(navButtonAction(shape, true, history)).toBeUndefined();
+    expect(navButtonDisabled(shape, true, history)).toBe(true);
+  });
+  it("表の行は、隣のボタンがあっても消せる", () => {
+    const next = run(
+      project,
+      { type: "remove", screenId: menuId, objectId: menuButton(1) },
+      { type: "remove-template-row", screenId, rowId: rows[1].id },
+    );
+    expect(target(expandProject(next).screens[1])).toEqual({
+      kind: "screen",
+      screenId: rows[2].id,
+    });
+  });
+  it("コピーは行き先を保ち、普通の画面へ貼ると行き先を外す", () => {
+    const text = copyObjects(project, screenId, [button.id], "origin");
+    const paste = (id: string) => {
+      const next = run(project, {
+        type: "paste",
+        screenId: id,
+        text,
+        origin: "origin",
+        center: { x: 300, y: 300 },
+      });
+      return target(next.screens.find((screen) => screen.id === id)!);
+    };
+    expect(paste(screenId)).toEqual({ kind: "nextPage" });
+    expect(paste(menuId)).toBeUndefined();
+  });
+  it("ボタンが残っている間は、普通の画面に戻せない", () => {
+    const emptied = run(
+      project,
+      ...[1, 2, 3].map((n) => ({
+        type: "remove" as const,
+        screenId: menuId,
+        objectId: menuButton(n - 1),
+      })),
+      ...rows.map((row) => ({
+        type: "remove-template-row" as const,
+        screenId,
+        rowId: row.id,
+      })),
+    );
+    expect(() =>
+      run(emptied, { type: "clear-screen-template", screenId }),
+    ).toThrow("ひな形の画面のボタンにだけ指定できます");
+  });
+});
+
+/** メニューの画面の、`index` 番目の行へ移るボタン。 */
+function menuButton(index: number): string {
+  return base.screens[0].objects.find(
+    ({ shape }) =>
+      shape.type === "navButton" &&
+      shape.target?.kind === "screen" &&
+      shape.target.screenId === rows[index].id,
+  )!.id;
+}

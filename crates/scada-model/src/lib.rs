@@ -988,6 +988,8 @@ fn validate_screen_text_displays(project: &Value) -> Result<(), String> {
 
 /// 画面切替ボタンの行き先の画面が存在すること。自身の画面を行き先にしてよい。
 /// 戻る・進む・アラーム一覧（`alarmList`）・操作履歴（`operationList`）・ブザー停止（`silenceBuzzer`）・印刷（`print`）は画面を指さないので、形は schema だけで検査する。
+/// 次・前のページ（`nextPage`・`previousPage`）はひな形の展開が行のページに置き換えるので、
+/// ここに残っていれば普通の画面のボタンで、行き先が決まらない。
 /// 仕様: docs/design/graphics/nav-button.md
 fn validate_nav_buttons(project: &Value) -> Result<(), String> {
     let screens = project["screens"].as_array().unwrap();
@@ -995,8 +997,15 @@ fn validate_nav_buttons(project: &Value) -> Result<(), String> {
     for screen in screens {
         for object in screen["objects"].as_array().unwrap() {
             let shape = &object["shape"];
-            if shape["type"] != "navButton" || shape["target"]["kind"] != "screen" {
+            if shape["type"] != "navButton" {
                 continue;
+            }
+            match shape["target"]["kind"].as_str() {
+                Some("screen") => {}
+                Some("nextPage" | "previousPage") => {
+                    return Err("「次のページ」「前のページ」の行き先は、ひな形の画面のボタンにだけ指定できます".into());
+                }
+                _ => continue,
             }
             if !ids.contains(shape["target"]["screenId"].as_str().unwrap()) {
                 return Err("画面切替ボタンの行き先の画面が見つかりません".into());

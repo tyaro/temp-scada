@@ -197,7 +197,10 @@ export function parseClipboard(text: string): ObjectClipboard {
     ...(navTargets ? { navTargets } : {}),
   };
 }
-/** 行き先を外した画面切替ボタンだけを指す、配置ID→画面IDの表。 */
+/**
+ * 行き先を外した画面切替ボタンだけを指す、配置ID→画面IDの表。ひな形の次・前のページは
+ * 画面IDの代わりに `nextPage`・`previousPage` を入れる。
+ */
 function parseNavTargets(project: Project, value: unknown) {
   if (value === undefined) return undefined;
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -233,9 +236,12 @@ export function copyObjectSnapshot(
 ): Omit<ObjectClipboard, "version" | "images"> {
   // 埋め込む相手がひな形の行のページのこともある（#536）。
   const project = templateReferenceProject(saved);
-  const target = [...project.screens, ...project.symbols].find(
-    (s) => s.id === targetId,
-  );
+  // 配置は保存した形から写す（検査用の形は、次・前のページの行き先を外している）。
+  const target = [
+    ...saved.screens,
+    ...project.screens,
+    ...project.symbols,
+  ].find((s) => s.id === targetId);
   const wanted = new Set(ids);
   if (!target || !wanted.size || wanted.size !== ids.length)
     throw new Error("コピーする配置を選択してください");
@@ -315,13 +321,13 @@ export function copyObjectSnapshot(
   ]);
   const navTargets: Record<string, string> = {};
   const detachNavTarget = (object: ScreenObject): ScreenObject => {
-    if (
-      object.shape.type !== "navButton" ||
-      object.shape.target?.kind !== "screen" ||
-      fragmentScreens.has(object.shape.target.screenId)
-    )
-      return object;
-    navTargets[object.id] = object.shape.target.screenId;
+    if (object.shape.type !== "navButton") return object;
+    const { target } = object.shape;
+    if (target?.kind === "nextPage" || target?.kind === "previousPage")
+      navTargets[object.id] = target.kind;
+    else if (target?.kind === "screen" && !fragmentScreens.has(target.screenId))
+      navTargets[object.id] = target.screenId;
+    else return object;
     const shape = { ...object.shape };
     delete shape.target;
     return { ...object, shape } as ScreenObject;

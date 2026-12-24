@@ -67,10 +67,14 @@ pub(crate) fn expand(saved: &Value) -> Result<Option<Expansion>, String> {
             .map_err(|problem| format!("ひな形「{title}」: {problem}"))?;
         let mut plain = screen.clone();
         plain.as_object_mut().unwrap().remove("template");
+        let source = plain.clone();
+        // ひな形そのものには次・前のページが無い。
+        resolve_page_steps(&mut plain, None, None);
         // 行が無くても、ひな形の中の書き方は確かめる。
         substitute_screen(&mut plain.clone(), &Check(&names))
             .map_err(|(part, problem)| format!("ひな形「{title}」の{part}: {problem}"))?;
-        for (index, row) in template["instances"].as_array().unwrap().iter().enumerate() {
+        let rows = template["instances"].as_array().unwrap();
+        for (index, row) in rows.iter().enumerate() {
             let number = index + 1;
             let values = row["values"].as_object().unwrap();
             let translations = row.get("valueTranslations").and_then(Value::as_object);
@@ -87,7 +91,13 @@ pub(crate) fn expand(saved: &Value) -> Result<Option<Expansion>, String> {
                     "ひな形「{title}」の {number} 行目: 引数の値が宣言と合いません"
                 ));
             }
-            let mut page = plain.clone();
+            let mut page = source.clone();
+            let page_id = |index: usize| rows.get(index).and_then(|row| row["id"].as_str());
+            resolve_page_steps(
+                &mut page,
+                index.checked_sub(1).and_then(page_id),
+                page_id(index + 1),
+            );
             let targets = hide_objects(&mut page, row)
                 .and_then(|()| equipment.row(row, number, &page["objects"]))
                 .map_err(|problem| format!("ひな形「{title}」の {number} 行目: {problem}"))?;
@@ -140,6 +150,33 @@ pub(crate) fn expand(saved: &Value) -> Result<Option<Expansion>, String> {
 
 /// 展開後の画面の上限（schema の `screens` の `maxItems`）。
 const MAX_SCREENS: usize = 100;
+
+/// 画面切替ボタンの行き先「次のページ」「前のページ」を、表の隣の行のページに替える。
+/// 隣の行が無ければ行き先を外す（押せないボタンになる）。
+fn resolve_page_steps(page: &mut Value, previous: Option<&str>, next: Option<&str>) {
+    for object in page["objects"].as_array_mut().unwrap() {
+        let shape = object["shape"].as_object_mut().unwrap();
+        if shape["type"] != "navButton" {
+            continue;
+        }
+        let step = match shape
+            .get("target")
+            .and_then(|target| target["kind"].as_str())
+        {
+            Some("nextPage") => next,
+            Some("previousPage") => previous,
+            _ => continue,
+        };
+        match step {
+            Some(id) => {
+                shape["target"] = serde_json::json!({ "kind": "screen", "screenId": id });
+            }
+            None => {
+                shape.remove("target");
+            }
+        }
+    }
+}
 
 /// 行の `hiddenObjectIds` の部品を、ページから取り除く。隠した部品はタグを読まず、
 /// 機器の対応も要らない。グループからは外し（残りが 1 つならグループも無くす）、
@@ -621,6 +658,17 @@ mod tests {
         }
     }
 
+    /// ページごとの、画面切替ボタンの行き先（画面の id、無ければ null）。
+    fn nav_targets(screen: &Value) -> Vec<&Value> {
+        screen["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|object| object["shape"]["type"] == "navButton")
+            .map(|object| &object["shape"]["target"]["screenId"])
+            .collect()
+    }
+
     /// ページの部品の数、グループごとの部品の数、配管の接続の端の数。
     fn contents(screen: &Value) -> Value {
         let objects = screen["objects"].as_array().unwrap();
@@ -674,6 +722,15 @@ mod tests {
                                 used_equipment(&screen["objects"], &mut used);
                                 used
                             })
+                            .collect();
+                        assert_eq!(&serde_json::json!(pages), expected, "{}", case["name"]);
+                    }
+                    if let Some(expected) = case.get("navTargets") {
+                        let pages: Vec<Vec<&Value>> = project.as_value()["screens"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(nav_targets)
                             .collect();
                         assert_eq!(&serde_json::json!(pages), expected, "{}", case["name"]);
                     }

@@ -289,8 +289,12 @@ export function templateRowScreen(
   // 隠した部品は、プレビューでは運転表示のページと同じく取り除く。編集では、選択と
   // 部品どうしの参照を保つため、見えなくするだけにする。
   const hidden = new Set(row.hiddenObjectIds);
-  if (mode === "preview") hideObjects(shown, row);
-  else
+  if (mode === "preview") {
+    hideObjects(shown, row);
+    const rows = screen.template?.instances ?? [];
+    const index = rows.findIndex(({ id }) => id === row.id);
+    resolvePageSteps(shown, rows[index - 1]?.id, rows[index + 1]?.id);
+  } else
     for (const object of shown.objects)
       if (hidden.has(object.id)) object.visible = false;
   // 共通の機器と、対応の無い機器はそのまま（対応の漏れは Project の検査が拒否する）。
@@ -325,6 +329,25 @@ function within<T>(place: string, run: () => T): T {
     return run();
   } catch (error) {
     throw new Error(`${place}: ${(error as Error).message}`);
+  }
+}
+
+/**
+ * 画面切替ボタンの行き先「次のページ」「前のページ」を、表の隣の行のページに替える。
+ * 隣の行が無ければ行き先を外す（押せないボタンになる）。
+ */
+function resolvePageSteps(
+  page: Screen,
+  previous: string | undefined,
+  next: string | undefined,
+): void {
+  for (const { shape } of page.objects) {
+    if (shape.type !== "navButton") continue;
+    const kind = shape.target?.kind;
+    if (kind !== "nextPage" && kind !== "previousPage") continue;
+    const screenId = kind === "nextPage" ? next : previous;
+    if (screenId) shape.target = { kind: "screen", screenId };
+    else delete shape.target;
   }
 }
 
@@ -545,6 +568,9 @@ export function expandScreenTemplates(
     );
     const plain = structuredClone(screen);
     delete plain.template;
+    const source = structuredClone(plain);
+    // ひな形そのものには次・前のページが無い。
+    resolvePageSteps(plain, undefined, undefined);
     // 行が無くても、ひな形の中の書き方は確かめる。
     substituteScreen(structuredClone(plain), title, (name) =>
       names.has(name) ? "" : undefined,
@@ -562,7 +588,12 @@ export function expandScreenTemplates(
         throw new Error(
           `ひな形「${title}」の ${number} 行目: 引数の値が宣言と合いません`,
         );
-      const page = structuredClone(plain);
+      const page = structuredClone(source);
+      resolvePageSteps(
+        page,
+        template.instances[index - 1]?.id,
+        template.instances[index + 1]?.id,
+      );
       const targets = within(`ひな形「${title}」の ${number} 行目`, () => {
         hideObjects(page, row);
         return equipmentOf(row, number);

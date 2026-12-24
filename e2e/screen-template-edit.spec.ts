@@ -742,3 +742,65 @@ test("a hidden part's equipment is free for other rows (#536 T4)", async ({
   ).toBeVisible();
   await expect(group.getByText(/^隠した部品/u)).toBeVisible();
 });
+
+test("a button steps through the pages of the table (#536 T4)", async ({
+  page,
+}, testInfo) => {
+  const project = structuredClone(sample);
+  const source = project.screens[1].objects.find(
+    (object) => object.shape.type === "navButton",
+  )!;
+  const id = "019c0536-0000-7000-8000-000000000e10";
+  project.screens[1].objects.push({
+    ...structuredClone(source),
+    id,
+    order: 90,
+    x: source.x + 300,
+  });
+  const [first, second, third] = template.template!.instances;
+  await openEditor(page, project);
+  // 普通の画面のボタンには、次・前のページを出さない。
+  const target = page.getByLabel("画面切替ボタンの行き先");
+  const canvas = page.locator(".canvas-workspace");
+  await canvas.locator(`[data-object-id="${button.id}"]`).first().click();
+  await expect(target.locator('option[value="back"]')).toHaveCount(1);
+  await expect(target.locator('option[value="nextPage"]')).toHaveCount(0);
+
+  await page.locator(`[data-template-page="${second.id}"]`).click();
+  await canvas.locator(`[data-object-id="${id}"]`).first().click();
+  await target.selectOption("nextPage");
+  await page.getByLabel("ボタンの文字", { exact: true }).fill("次の台");
+  await page.getByRole("button", { name: "変更を適用", exact: true }).click();
+  await expect(target).toHaveValue("nextPage");
+  await page.screenshot({ path: testInfo.outputPath("next-page.png") });
+
+  // 表示プレビュー: 2 号機 → 3 号機。最後の行では押せない。
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+  const row = page.getByLabel("表示する行");
+  await canvas
+    .getByRole("button", { name: "次の台：分析装置 3号機へ移る" })
+    .click();
+  await expect(row).toHaveValue(third.id);
+  await expect(canvas.getByRole("button", { name: /^次の台/u })).toHaveCount(0);
+  await expect(
+    canvas.locator(`[data-object-id="${id}"] [data-nav-disabled]`),
+  ).toHaveCount(1);
+
+  // 運転表示でも同じ。
+  await row.selectOption(first.id);
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  const view = page.getByRole("region", { name: "運転表示" });
+  await expect(view).toHaveAttribute("data-operator-screen", first.id);
+  for (const [name, next] of [
+    ["2号機", second.id],
+    ["3号機", third.id],
+  ]) {
+    await view
+      .getByRole("button", { name: `次の台：分析装置 ${name}へ移る` })
+      .click();
+    await expect(view).toHaveAttribute("data-operator-screen", next);
+  }
+  await expect(view.getByRole("button", { name: /^次の台/u })).toHaveCount(0);
+});
