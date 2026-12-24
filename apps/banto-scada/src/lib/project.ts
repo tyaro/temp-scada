@@ -13,6 +13,7 @@ import { normalizeProjectText } from "./text-content";
 import { validateStateColors } from "./state-color";
 import { validateBoolColors } from "./bool-color";
 import { validateSymbolSlots } from "./symbol-slots";
+import { validateSymbolTexts } from "./symbol-text";
 import { validateLevelShape } from "./level";
 import { validateTableShape } from "./table";
 import { validateClockShape } from "./clock-format";
@@ -191,6 +192,22 @@ export interface ShapeLabel {
   boolDisplay?: TextBoolDisplay;
   /** 状態（整数・bit）で文言と色を替える（#598）。`boolDisplay` とは一緒に持てない。 */
   stateDisplay?: TextStateDisplay;
+  /** 配置ごとの文言（#345）。Symbol 定義の中だけ。`binding` とは一緒に持てない。 */
+  textArgument?: TextArgumentReference;
+}
+/** 定義の中の文字から、「配置ごとの文言」の宣言を指す（#345）。 */
+export interface TextArgumentReference {
+  argumentId: string;
+}
+/** 「配置ごとの文言」の宣言（#345）。id は定義の中だけで一意。 */
+export interface SymbolTextArgument {
+  id: string;
+  name: string;
+}
+/** 配置に入れた文言（#345）。空の `text` は「文字を出さない」で、訳を持たない。 */
+export interface SymbolTextValue {
+  text: string;
+  textTranslations?: ProjectTranslations;
 }
 export type EquipmentPropertyField = "code" | "name" | "typeName";
 /**
@@ -408,6 +425,8 @@ export interface LayoutObject extends BaseObject {
         binding?: TagBinding;
         slotBinding?: { slotName: string };
         equipmentProperty?: { field: EquipmentPropertyField };
+        /** 配置ごとの文言（#345）。Symbol 定義の中の固定の文言だけに付けられる。 */
+        textArgument?: TextArgumentReference;
         /** `"write"`: press to write the slot in place (requires `slotBinding`). */
         press?: "write";
         stateColors?: StateTextColors;
@@ -427,6 +446,8 @@ export interface LayoutObject extends BaseObject {
         symbolId: string;
         equipmentId?: string;
         colorMode: SymbolColorMode;
+        /** 配置ごとの文言（#345）。宣言の id → 値。無い宣言は定義の文言を出す。 */
+        textValues?: Record<string, SymbolTextValue>;
       }
     | { type: "image"; assetId: string; fit: ImageFit; crop?: ImageCrop }
     | { type: "screenView"; screenId: string; fit: "contain" }
@@ -577,6 +598,8 @@ export interface Screen {
 }
 export interface SymbolDefinition {
   readSlots?: SymbolReadSlot[];
+  /** 「配置ごとの文言」の宣言（#345）。並びは Inspector の欄の並び。 */
+  textArguments?: SymbolTextArgument[];
   folders: LayerFolder[];
   id: string;
   name: string;
@@ -919,6 +942,7 @@ export function parseProject(json: string): Project {
   for (const screen of project.screens) validateGroups(screen, ids);
   validateEquipment(project, ids);
   validateSymbolSlots(project);
+  validateSymbolTexts(project);
   validateStateColors(project);
   validateBoolColors(project);
   validateScreenTextDisplays(project);

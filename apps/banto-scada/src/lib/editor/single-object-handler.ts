@@ -13,6 +13,7 @@ import {
   isAreaShape,
   type Project,
   type Screen,
+  type ScreenObject,
   type SymbolDefinition,
 } from "../project";
 import { normalizeRotation, replaceRotatedVertex } from "../rotation";
@@ -27,10 +28,19 @@ import { validateAlarmBadgeTarget } from "../alarm-badge";
 import { validateNavButtonShape } from "../nav-button";
 import { validatePageListShape } from "../page-list";
 import { parseShapeLabel } from "../shape-label";
+import { textArgumentOf } from "../symbol-text";
 import type { SingleObjectCommand } from "./commands";
 import { newId, copySymbol } from "./model-helpers";
 import { isImageEditCommand, applyImageEdit } from "./image-handler";
 import { unhandledCommand } from "./unhandled-command";
+
+/** 「配置ごとの文言」（#345）は固定の文言だけに付く。値を読む文字に替える前に断る。 */
+function assertFixedText(object: ScreenObject) {
+  if (textArgumentOf(object.shape) !== undefined)
+    throw new Error(
+      "「配置ごとの文言」を付けた文字には、slot・機器情報・タグを割り当てられません",
+    );
+}
 
 /** The caller checked locks; the existing object lookup precedes every single-object edit. */
 export function applySingleObjectCommand(
@@ -287,11 +297,17 @@ export function applySingleObjectCommand(
         throw new Error("参照先は画面上の Symbol 配置にだけ設定できます");
       if (!next.symbols.some((item) => item.id === symbolId))
         throw new Error("Symbol 定義が見つかりません");
+      // 値は宣言の id で持つので、別の定義では行き先が無い（差し替えは #345 A2）。
+      if (object.shape.textValues && object.shape.symbolId !== symbolId)
+        throw new Error(
+          "配置ごとの文言を入れた Symbol は、まだ別の定義へ差し替えられません",
+        );
       object.shape.symbolId = symbolId;
     }
     if (equipmentProperty !== undefined) {
       if (object.shape.type !== "text" || !definitionId)
         throw new Error("機器情報は共有定義内のTextだけに設定できます");
+      if (equipmentProperty !== null) assertFixedText(object);
       if (equipmentProperty === null) delete object.shape.equipmentProperty;
       else object.shape.equipmentProperty = { ...equipmentProperty };
     }
@@ -301,6 +317,7 @@ export function applySingleObjectCommand(
         !definitionId
       )
         throw new Error("slot表示は共有定義内のTextと液位だけに設定できます");
+      if (slotBinding !== null) assertFixedText(object);
       if (slotBinding === null) delete object.shape.slotBinding;
       else object.shape.slotBinding = slotBinding;
     }
@@ -338,7 +355,14 @@ export function applySingleObjectCommand(
       // 同じ値なら finish の比較で no-op になる。
       if (label === null) delete object.shape.label;
       else {
-        object.shape.label = parseShapeLabel(label);
+        const argument = object.shape.label?.textArgument;
+        const parsed = parseShapeLabel(label);
+        // 「文字」のフォームは宣言への参照を持たないので、書式や文言を替えても残す（#345）。
+        if (argument) {
+          if (parsed.binding) assertFixedText(object);
+          parsed.textArgument = argument;
+        }
+        object.shape.label = parsed;
         registerStateTranslations(
           next,
           object.shape.label.stateDisplay ?? object.shape.label.boolDisplay,

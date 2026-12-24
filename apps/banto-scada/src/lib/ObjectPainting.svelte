@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { TrendDefinition } from "./trend-definitions";
   import { resolveEquipmentProperty } from "./equipment-property";
   import { resolveScreenStatePaint, resolveStatePaint } from "./state-color";
@@ -10,11 +11,14 @@
   } from "./symbol-slots";
   import { definedSlotState } from "./slot-state";
   import { shapeSlotNames } from "./shape-bindings";
-  import type {
-    NavTarget,
-    Screen,
-    ScreenObject,
-    SymbolDefinition,
+  import { textArgumentOf, withSymbolText } from "./symbol-text";
+  import {
+    isAreaShape,
+    type NavTarget,
+    type Screen,
+    type ScreenObject,
+    type SymbolDefinition,
+    type SymbolTextValue,
   } from "./project";
   import type { TagReadings } from "./tag-presentation";
   import { labelMirror, objectTransform, readableChild } from "./rotation";
@@ -94,6 +98,48 @@
     /** 画面の一覧のボタンを押したとき。無いときは押せない。 */
     onnavigate?: (target: NavTarget) => void;
   } = $props();
+  /** 配置ごとの文言（#345）を描いた子からの説明。どの文言の説明かも持つ。 */
+  const summaries = $state<Record<string, { text: string; value: string }>>({});
+  const plainText = ({ shape }: ScreenObject) =>
+    shape.type === "text"
+      ? shape.text
+      : isAreaShape(shape)
+        ? (shape.label?.text ?? "")
+        : "";
+  /**
+   * 省略した文言の全文。宣言の並び（同じ宣言の中は重なり順）で、同じ文言は 1 回だけ。
+   * 描かなくなった子は知らせてこないので、いつも今の定義・値・見える子から作り直す。
+   */
+  const summary = $derived.by(() => {
+    if (object.shape.type !== "symbol" || !object.shape.textValues) return;
+    const { symbolId, textValues } = object.shape;
+    const definition = symbols.find(({ id }) => id === symbolId);
+    if (!definition) return "";
+    const order = (definition.textArguments ?? []).map(({ id }) => id);
+    const rank = (child: ScreenObject) =>
+      order.indexOf(textArgumentOf(child.shape) ?? "");
+    const lines = definition.objects
+      .filter((child) => child.visible !== false)
+      .sort((a, b) => rank(a) - rank(b) || a.order - b.order)
+      .flatMap((child) => {
+        const shown = withSymbolText(child, textValues);
+        const text = plainText(shown);
+        const entry = summaries[child.id];
+        // 省略していないとき（説明が文言そのもの）と計測中は出さない。
+        return shown !== child &&
+          text &&
+          entry?.text === text &&
+          entry.value !== text &&
+          !entry.value.startsWith("文字の計測中")
+          ? [entry.value]
+          : [];
+      });
+    return [...new Set(lines)].join("\n");
+  });
+  $effect(() => {
+    const value = summary;
+    if (value !== undefined) untrack(() => onsummary?.(value));
+  });
   /** 画面直下・Symbol 定義の直下の配置の状態色と点滅（#310）。 */
   const ownPaint = $derived(
     ownerDefinition
@@ -149,8 +195,15 @@
             object.shape.equipmentId,
             equipmentContext,
           )}
+          {@const textValues = object.shape.textValues}
+          {@const shown = withSymbolText(child, textValues)}
           <Primitive
-            object={child}
+            object={shown}
+            onsummary={shown === child
+              ? undefined
+              : (value) => {
+                  summaries[child.id] = { text: plainText(shown), value };
+                }}
             labelFlip={labelMirror(child, object)}
             equipmentPropertyDisplay={child.shape.type === "text" &&
             child.shape.equipmentProperty

@@ -10,6 +10,7 @@ import {
   type Shape,
 } from "./project";
 import { templateReferenceProject } from "./screen-template";
+import { textArgumentOf } from "./symbol-text";
 export const CLIPBOARD_LIMIT = 4 * 1024 * 1024;
 export const IMAGE_CLIPBOARD_LIMIT = 32 * 1024 * 1024;
 export const CLIPBOARD_IMAGE_BYTES = 16 * 1024 * 1024;
@@ -333,6 +334,10 @@ export function copyObjectSnapshot(
   )
     throw new Error(
       "slot表示単体・機器情報単体のコピー・切り取りは未対応です。共有Symbol全体のコピーまたは定義内の複製を使ってください。",
+    );
+  if (objects.some((object) => textArgumentOf(object.shape) !== undefined))
+    throw new Error(
+      "「配置ごとの文言」を付けた文字だけのコピー・切り取りは、まだできません。共有Symbol全体のコピーまたは定義内の複製を使ってください。",
     );
   // A screen follower copies with its source (paste remaps the reference);
   // a follower alone, or any follower in a definition, would point outside.

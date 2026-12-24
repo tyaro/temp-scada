@@ -369,6 +369,17 @@
               "textTranslations": {
                 "$ref": "#/$defs/withoutEn"
               },
+              "textValues": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "textTranslations": {
+                      "$ref": "#/$defs/withoutEn"
+                    }
+                  }
+                }
+              },
               "label": {
                 "if": {
                   "type": "object"
@@ -480,6 +491,17 @@
             "properties": {
               "textTranslations": {
                 "$ref": "#/$defs/withoutJa"
+              },
+              "textValues": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "textTranslations": {
+                      "$ref": "#/$defs/withoutJa"
+                    }
+                  }
+                }
               },
               "label": {
                 "if": {

@@ -1,0 +1,879 @@
+[
+  {
+    "name": "見本そのまま",
+    "edits": [],
+    "valid": true,
+    "firstPage": {
+      "0199ff45-0000-7000-8000-0000000000a1": {
+        "text": "1号機 へ",
+        "textTranslations": {
+          "en": "To Unit 1"
+        }
+      },
+      "0199ff45-0000-7000-8000-0000000000a2": {
+        "text": "No. 1"
+      }
+    }
+  },
+  {
+    "name": "使われていない宣言を持てる",
+    "edits": [
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000a3",
+          "name": "予備"
+        }
+      }
+    ],
+    "valid": true
+  },
+  {
+    "name": "使われていない宣言の値も持てる",
+    "edits": [
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000a3",
+          "name": "予備"
+        }
+      },
+      {
+        "path": "/screens/0/objects/0/shape/textValues",
+        "value": {
+          "0199ff45-0000-7000-8000-0000000000a3": {
+            "text": "x"
+          }
+        }
+      }
+    ],
+    "valid": true
+  },
+  {
+    "name": "宣言の id の重複",
+    "edits": [
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000a1",
+          "name": "別名"
+        }
+      }
+    ],
+    "valid": false,
+    "error": "ID が重複"
+  },
+  {
+    "name": "宣言の名前の重複",
+    "edits": [
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000a3",
+          "name": "行き先"
+        }
+      }
+    ],
+    "valid": false,
+    "error": "名前が重複"
+  },
+  {
+    "name": "宣言の id は Project のほかの id と重なってよい",
+    "edits": [
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-000000000021",
+          "name": "別"
+        }
+      }
+    ],
+    "valid": true
+  },
+  {
+    "name": "宣言の配列は空にできない",
+    "edits": [
+      {
+        "path": "/symbols/0/textArguments",
+        "value": []
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "宣言は 16 件まで",
+    "edits": [
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b0",
+          "name": "n0"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b1",
+          "name": "n1"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b2",
+          "name": "n2"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b3",
+          "name": "n3"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b4",
+          "name": "n4"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b5",
+          "name": "n5"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b6",
+          "name": "n6"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b7",
+          "name": "n7"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b8",
+          "name": "n8"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b9",
+          "name": "n9"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000ba",
+          "name": "n10"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000bb",
+          "name": "n11"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000bc",
+          "name": "n12"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000bd",
+          "name": "n13"
+        }
+      }
+    ],
+    "valid": true
+  },
+  {
+    "name": "宣言の 17 件目",
+    "edits": [
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b0",
+          "name": "n0"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b1",
+          "name": "n1"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b2",
+          "name": "n2"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b3",
+          "name": "n3"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b4",
+          "name": "n4"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b5",
+          "name": "n5"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b6",
+          "name": "n6"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b7",
+          "name": "n7"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b8",
+          "name": "n8"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000b9",
+          "name": "n9"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000ba",
+          "name": "n10"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000bb",
+          "name": "n11"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000bc",
+          "name": "n12"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000bd",
+          "name": "n13"
+        }
+      },
+      {
+        "path": "/symbols/0/textArguments/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-0000000000be",
+          "name": "n14"
+        }
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "名前は 40 文字まで（サロゲートペアは 1 文字）",
+    "edits": [
+      {
+        "path": "/symbols/0/textArguments/0/name",
+        "value": "𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷"
+      }
+    ],
+    "valid": true
+  },
+  {
+    "name": "名前の 41 文字目",
+    "edits": [
+      {
+        "path": "/symbols/0/textArguments/0/name",
+        "value": "𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷"
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "名前の前後の空白",
+    "edits": [
+      {
+        "path": "/symbols/0/textArguments/0/name",
+        "value": " 行き先"
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "名前の改行",
+    "edits": [
+      {
+        "path": "/symbols/0/textArguments/0/name",
+        "value": "行き\n先"
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "宣言の未知の項目",
+    "edits": [
+      {
+        "path": "/symbols/0/textArguments/0/default",
+        "value": "x"
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "Text が指す宣言が無い",
+    "edits": [
+      {
+        "path": "/symbols/0/objects/1/shape/textArgument/argumentId",
+        "value": "0199ff45-0000-7000-8000-0000000000ff"
+      }
+    ],
+    "valid": false,
+    "error": "見つかりません"
+  },
+  {
+    "name": "図形の文字が指す宣言が無い",
+    "edits": [
+      {
+        "path": "/symbols/0/objects/0/shape/label/textArgument/argumentId",
+        "value": "0199ff45-0000-7000-8000-0000000000ff"
+      }
+    ],
+    "valid": false,
+    "error": "見つかりません"
+  },
+  {
+    "name": "1 つの宣言を複数の文字が指せる",
+    "edits": [
+      {
+        "path": "/symbols/0/objects/1/shape/textArgument/argumentId",
+        "value": "0199ff45-0000-7000-8000-0000000000a1"
+      }
+    ],
+    "valid": true
+  },
+  {
+    "name": "slot と併用できない",
+    "edits": [
+      {
+        "path": "/symbols/0/readSlots",
+        "value": [
+          {
+            "name": "v",
+            "type": "number",
+            "direction": "read"
+          }
+        ]
+      },
+      {
+        "path": "/symbols/0/objects/1/shape/slotBinding",
+        "value": {
+          "slotName": "v"
+        }
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "機器の属性と併用できない",
+    "edits": [
+      {
+        "path": "/symbols/0/objects/1/shape/equipmentProperty",
+        "value": {
+          "field": "name"
+        }
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "タグと併用できない",
+    "edits": [
+      {
+        "path": "/symbols/0/objects/1/shape/binding",
+        "value": {
+          "externalName": "T"
+        }
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "画面直下の Text には付けられない",
+    "edits": [
+      {
+        "path": "/screens/0/objects/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-000000000028",
+          "order": 9,
+          "x": 8,
+          "y": 4,
+          "width": 60,
+          "height": 20,
+          "rotation": 0,
+          "fill": "#1e3a8a",
+          "name": "番号",
+          "shape": {
+            "type": "text",
+            "text": "No. -",
+            "style": {
+              "fontSize": 14,
+              "fontWeight": "normal",
+              "align": "left"
+            },
+            "textArgument": {
+              "argumentId": "0199ff45-0000-7000-8000-0000000000a2"
+            }
+          }
+        }
+      }
+    ],
+    "valid": false,
+    "error": "共有定義の中"
+  },
+  {
+    "name": "画面直下の図形の文字には付けられない",
+    "edits": [
+      {
+        "path": "/screens/0/objects/-",
+        "value": {
+          "id": "0199ff45-0000-7000-8000-000000000028",
+          "order": 9,
+          "x": 0,
+          "y": 0,
+          "width": 200,
+          "height": 80,
+          "rotation": 0,
+          "name": "札",
+          "shape": {
+            "type": "rectangle",
+            "paint": {
+              "fill": {
+                "enabled": true,
+                "paint": {
+                  "type": "solid",
+                  "color": "#dbeafe",
+                  "alpha": 1
+                }
+              },
+              "stroke": {
+                "color": "#1e3a8a",
+                "width": 2
+              }
+            },
+            "label": {
+              "text": "行き先",
+              "textTranslations": {
+                "en": "Destination"
+              },
+              "style": {
+                "fontSize": 20,
+                "fontWeight": "normal",
+                "align": "center"
+              },
+              "color": "#0f172a",
+              "textArgument": {
+                "argumentId": "0199ff45-0000-7000-8000-0000000000a1"
+              }
+            }
+          }
+        }
+      }
+    ],
+    "valid": false,
+    "error": "共有定義の中"
+  },
+  {
+    "name": "定義に無い宣言の値",
+    "edits": [
+      {
+        "path": "/screens/0/objects/0/shape/textValues",
+        "value": {
+          "0199ff45-0000-7000-8000-0000000000ff": {
+            "text": "x"
+          }
+        }
+      }
+    ],
+    "valid": false,
+    "error": "定義に無い"
+  },
+  {
+    "name": "値の入れ物は空にできない",
+    "edits": [
+      {
+        "path": "/screens/0/objects/0/shape/textValues",
+        "value": {}
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "値は 1000 文字まで",
+    "edits": [
+      {
+        "path": "/screens/0/objects/0/shape/textValues",
+        "value": {
+          "0199ff45-0000-7000-8000-0000000000a1": {
+            "text": "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+          }
+        }
+      }
+    ],
+    "valid": true
+  },
+  {
+    "name": "値の 1001 文字目",
+    "edits": [
+      {
+        "path": "/screens/0/objects/0/shape/textValues",
+        "value": {
+          "0199ff45-0000-7000-8000-0000000000a1": {
+            "text": "あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+          }
+        }
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "空の値は持てる",
+    "edits": [
+      {
+        "path": "/screens/0/objects/0/shape/textValues",
+        "value": {
+          "0199ff45-0000-7000-8000-0000000000a1": {
+            "text": ""
+          }
+        }
+      }
+    ],
+    "valid": true
+  },
+  {
+    "name": "空の値は訳を持てない",
+    "edits": [
+      {
+        "path": "/screens/0/objects/0/shape/textValues",
+        "value": {
+          "0199ff45-0000-7000-8000-0000000000a1": {
+            "text": "",
+            "textTranslations": {
+              "en": "x"
+            }
+          }
+        }
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "空白だけの訳は持てない",
+    "edits": [
+      {
+        "path": "/screens/0/objects/0/shape/textValues",
+        "value": {
+          "0199ff45-0000-7000-8000-0000000000a1": {
+            "text": "x",
+            "textTranslations": {
+              "en": "　 "
+            }
+          }
+        }
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "既定の言語の訳は持てない",
+    "edits": [
+      {
+        "path": "/screens/0/objects/0/shape/textValues",
+        "value": {
+          "0199ff45-0000-7000-8000-0000000000a1": {
+            "text": "x",
+            "textTranslations": {
+              "ja": "y"
+            }
+          }
+        }
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "1 言語の Project は訳を持てない",
+    "edits": [
+      {
+        "path": "/localization/locales",
+        "value": ["ja"]
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "値の未知の項目",
+    "edits": [
+      {
+        "path": "/screens/0/objects/0/shape/textValues",
+        "value": {
+          "0199ff45-0000-7000-8000-0000000000a1": {
+            "text": "x",
+            "color": "#000000"
+          }
+        }
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "ひな形の行: 原文だけ空なら訳も外す",
+    "edits": [
+      {
+        "path": "/screens/1/objects/0/shape/textValues/0199ff45-0000-7000-8000-0000000000a1",
+        "value": {
+          "text": "{no}",
+          "textTranslations": {
+            "en": "To {name}"
+          }
+        }
+      },
+      {
+        "path": "/screens/1/template/instances/0/values/no",
+        "value": ""
+      }
+    ],
+    "valid": true,
+    "firstPage": {
+      "0199ff45-0000-7000-8000-0000000000a1": {
+        "text": ""
+      },
+      "0199ff45-0000-7000-8000-0000000000a2": {
+        "text": ""
+      }
+    }
+  },
+  {
+    "name": "ひな形の行: 訳だけ空ならその訳を外す",
+    "edits": [
+      {
+        "path": "/screens/1/objects/0/shape/textValues/0199ff45-0000-7000-8000-0000000000a1",
+        "value": {
+          "text": "{name} へ",
+          "textTranslations": {
+            "en": "{name}"
+          }
+        }
+      },
+      {
+        "path": "/screens/1/template/instances/0/valueTranslations/en/name",
+        "value": ""
+      }
+    ],
+    "valid": true,
+    "firstPage": {
+      "0199ff45-0000-7000-8000-0000000000a1": {
+        "text": "1号機 へ"
+      },
+      "0199ff45-0000-7000-8000-0000000000a2": {
+        "text": "No. 1"
+      }
+    }
+  },
+  {
+    "name": "ひな形の行: 訳が空白だけでも外す",
+    "edits": [
+      {
+        "path": "/screens/1/objects/0/shape/textValues/0199ff45-0000-7000-8000-0000000000a1",
+        "value": {
+          "text": "{name} へ",
+          "textTranslations": {
+            "en": "{name}"
+          }
+        }
+      },
+      {
+        "path": "/screens/1/template/instances/0/valueTranslations/en/name",
+        "value": "　 "
+      }
+    ],
+    "valid": true,
+    "firstPage": {
+      "0199ff45-0000-7000-8000-0000000000a1": {
+        "text": "1号機 へ"
+      },
+      "0199ff45-0000-7000-8000-0000000000a2": {
+        "text": "No. 1"
+      }
+    }
+  },
+  {
+    "name": "ひな形の行: 両方空",
+    "edits": [
+      {
+        "path": "/screens/1/objects/0/shape/textValues/0199ff45-0000-7000-8000-0000000000a1",
+        "value": {
+          "text": "{name}",
+          "textTranslations": {
+            "en": "{name}"
+          }
+        }
+      },
+      {
+        "path": "/screens/1/template/instances/0/values/name",
+        "value": ""
+      },
+      {
+        "path": "/screens/1/template/instances/0/valueTranslations/en/name",
+        "value": ""
+      }
+    ],
+    "valid": true,
+    "firstPage": {
+      "0199ff45-0000-7000-8000-0000000000a1": {
+        "text": ""
+      },
+      "0199ff45-0000-7000-8000-0000000000a2": {
+        "text": "No. 1"
+      }
+    }
+  },
+  {
+    "name": "ひな形の行: 訳の無い値",
+    "edits": [
+      {
+        "path": "/screens/1/objects/0/shape/textValues/0199ff45-0000-7000-8000-0000000000a1",
+        "value": {
+          "text": "{name}"
+        }
+      }
+    ],
+    "valid": true,
+    "firstPage": {
+      "0199ff45-0000-7000-8000-0000000000a1": {
+        "text": "1号機"
+      },
+      "0199ff45-0000-7000-8000-0000000000a2": {
+        "text": "No. 1"
+      }
+    }
+  },
+  {
+    "name": "ひな形の行: 波かっこの文字",
+    "edits": [
+      {
+        "path": "/screens/1/objects/0/shape/textValues/0199ff45-0000-7000-8000-0000000000a1",
+        "value": {
+          "text": "{{{name}}}"
+        }
+      }
+    ],
+    "valid": true,
+    "firstPage": {
+      "0199ff45-0000-7000-8000-0000000000a1": {
+        "text": "{1号機}"
+      },
+      "0199ff45-0000-7000-8000-0000000000a2": {
+        "text": "No. 1"
+      }
+    }
+  },
+  {
+    "name": "ひな形の値に、宣言に無い引数",
+    "edits": [
+      {
+        "path": "/screens/1/objects/0/shape/textValues/0199ff45-0000-7000-8000-0000000000a1",
+        "value": {
+          "text": "{other}"
+        }
+      }
+    ],
+    "valid": false,
+    "error": "宣言にありません"
+  },
+  {
+    "name": "ひな形の行で 1000 文字を超える",
+    "edits": [
+      {
+        "path": "/screens/1/objects/0/shape/textValues/0199ff45-0000-7000-8000-0000000000a1",
+        "value": {
+          "text": "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ{name}{name}"
+        }
+      },
+      {
+        "path": "/screens/1/template/instances/0/values/name",
+        "value": "1234"
+      }
+    ],
+    "valid": false
+  },
+  {
+    "name": "普通の画面の波かっこはそのまま",
+    "edits": [
+      {
+        "path": "/screens/0/objects/0/shape/textValues",
+        "value": {
+          "0199ff45-0000-7000-8000-0000000000a1": {
+            "text": "{name"
+          }
+        }
+      }
+    ],
+    "valid": true
+  },
+  {
+    "name": "定義の文言の波かっこはそのまま",
+    "edits": [
+      {
+        "path": "/symbols/0/objects/1/shape/text",
+        "value": "{x"
+      }
+    ],
+    "valid": true
+  }
+]

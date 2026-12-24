@@ -244,6 +244,14 @@ fn normalize_project_text(value: &mut Value) {
                 let Some(shape) = object.get_mut("shape") else {
                     continue;
                 };
+                // Symbol 配置の、配置ごとの文言（#345）。
+                if shape.get("type").and_then(Value::as_str) == Some("symbol") {
+                    let values = shape.get_mut("textValues").and_then(Value::as_object_mut);
+                    for owner in values.into_iter().flat_map(|map| map.values_mut()) {
+                        normalize_text_owner(owner);
+                    }
+                    continue;
+                }
                 // Text の文言と、面の図形の文字（#305）。画面切替ボタンの label は文字列で別の型なので、種類で分ける。
                 let target = if shape.get("type").and_then(Value::as_str) == Some("text") {
                     Some(shape)
@@ -253,21 +261,82 @@ fn normalize_project_text(value: &mut Value) {
                     None
                 };
                 if let Some(owner) = target {
-                    if let Some(text) = owner.get_mut("text") {
-                        normalize_text_newlines(text);
-                    }
-                    if let Some(map) = owner
-                        .get_mut("textTranslations")
-                        .and_then(Value::as_object_mut)
-                    {
-                        for text in map.values_mut() {
-                            normalize_text_newlines(text);
-                        }
-                    }
+                    normalize_text_owner(owner);
                 }
             }
         }
     }
+}
+
+/// `text` と `textTranslations` の改行を LF に直す。
+fn normalize_text_owner(owner: &mut Value) {
+    if let Some(text) = owner.get_mut("text") {
+        normalize_text_newlines(text);
+    }
+    if let Some(map) = owner
+        .get_mut("textTranslations")
+        .and_then(Value::as_object_mut)
+    {
+        for text in map.values_mut() {
+            normalize_text_newlines(text);
+        }
+    }
+}
+
+/// Symbol の配置ごとの文言（#345、docs/design/graphics/symbol-text-argument.md）の宣言・
+/// 参照・値の照合。宣言の id は定義の中だけで一意（Project 全体の id の検査には入れない）。
+/// TS の `validateSymbolTexts` と同じ順と文言。
+fn validate_symbol_texts(project: &Value) -> Result<(), String> {
+    let mut declared: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for definition in project["symbols"].as_array().unwrap() {
+        let mut ids = HashSet::new();
+        let mut names = HashSet::new();
+        for argument in definition["textArguments"].as_array().into_iter().flatten() {
+            if !ids.insert(argument["id"].as_str().unwrap()) {
+                return Err("「配置ごとの文言」の宣言の ID が重複しています".into());
+            }
+            if !names.insert(argument["name"].as_str().unwrap()) {
+                return Err("「配置ごとの文言」の宣言の名前が重複しています".into());
+            }
+        }
+        for object in definition["objects"].as_array().unwrap() {
+            if let Some(id) = text_argument_of(&object["shape"]) {
+                if !ids.contains(id) {
+                    return Err("文字が指す「配置ごとの文言」の宣言が見つかりません".into());
+                }
+            }
+        }
+        declared.insert(definition["id"].as_str().unwrap(), ids);
+    }
+    for screen in project["screens"].as_array().unwrap() {
+        for object in screen["objects"].as_array().unwrap() {
+            let shape = &object["shape"];
+            if text_argument_of(shape).is_some() {
+                return Err("「配置ごとの文言」は共有定義の中の文字にだけ付けられます".into());
+            }
+            let Some(values) = shape.get("textValues").and_then(Value::as_object) else {
+                continue;
+            };
+            let ids = shape["symbolId"].as_str().and_then(|id| declared.get(id));
+            if !values
+                .keys()
+                .all(|id| ids.is_some_and(|ids| ids.contains(id.as_str())))
+            {
+                return Err("Symbol 配置の文言に、定義に無い宣言の値があります".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Text か図形の文字が指す「配置ごとの文言」の宣言の id。
+fn text_argument_of(shape: &Value) -> Option<&str> {
+    let owner = if shape["type"] == "text" {
+        shape
+    } else {
+        shape.get("label")?
+    };
+    owner.get("textArgument")?["argumentId"].as_str()
 }
 
 /// `owner["text"]` の CR・CRLF・U+2028・U+2029 を LF に直す。TypeScript の `normalizeTextNewlines` と同じ。
@@ -483,6 +552,7 @@ impl Project {
                 }
             }
         }
+        validate_symbol_texts(value)?;
         let symbols: HashSet<_> = value["symbols"]
             .as_array()
             .unwrap()

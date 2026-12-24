@@ -48,6 +48,20 @@ function displayObject(
 ): ScreenObject {
   if (!("width" in object)) return object;
   const shape = object.shape;
+  // 配置ごとの文言（#345）。訳の無い値は原文のまま（定義の訳へは戻らない）。
+  if (shape.type === "symbol" && shape.textValues)
+    return {
+      ...object,
+      shape: {
+        ...shape,
+        textValues: Object.fromEntries(
+          Object.entries(shape.textValues).map(([id, value]) => [
+            id,
+            { ...value, text: value.textTranslations?.[locale] ?? value.text },
+          ]),
+        ),
+      },
+    };
   if (shape.type === "table")
     return {
       ...object,

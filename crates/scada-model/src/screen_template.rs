@@ -614,6 +614,16 @@ fn substitute_screen(screen: &mut Value, lookup: &dyn Lookup) -> Result<(), Loca
                     }
                     translations(shape.get_mut("textTranslations"))?;
                 }
+                // 配置ごとの文言（#345）。空になった原文は「文字を出さない」なので訳も外し、
+                // 空になった訳はその言語だけ外して原文を出す。
+                "symbol" => {
+                    let values = shape.get_mut("textValues").and_then(Value::as_object_mut);
+                    for owner in values.into_iter().flat_map(|map| map.values_mut()) {
+                        apply(&mut owner["text"], None)?;
+                        translations(owner.get_mut("textTranslations"))?;
+                        drop_blank_translations(owner);
+                    }
+                }
                 "navButton" => {
                     if let Some(label) = shape.get_mut("label") {
                         apply(label, None)?;
@@ -645,6 +655,30 @@ fn substitute_screen(screen: &mut Value, lookup: &dyn Lookup) -> Result<(), Loca
         .map_err(|problem: String| (part, problem))?;
     }
     Ok(())
+}
+
+/// 置き換えた後の、配置ごとの文言 1 つを保存の決まりに合わせる。TS の
+/// `dropBlankTranslations` と同じ。
+fn drop_blank_translations(owner: &mut Value) {
+    let hidden = owner["text"] == "";
+    let Some(map) = owner
+        .get_mut("textTranslations")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    // 空白の範囲は schema の訳の決まり（`shapeTextTranslations`）と同じ。
+    map.retain(|_, text| {
+        !hidden
+            && !text
+                .as_str()
+                .unwrap()
+                .chars()
+                .all(|c| c.is_whitespace() || c == '\u{feff}')
+    });
+    if map.is_empty() {
+        owner.as_object_mut().unwrap().remove("textTranslations");
+    }
 }
 
 /// 展開後の schema の検査のエラーに、どのひな形の何行目かを添える。
@@ -818,6 +852,69 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 配置ごとの文言（#345）。TS の `symbol-text.test.ts` も同じケースを読む。
+    #[test]
+    fn shared_symbol_text_argument_contract() {
+        let base: Value = serde_json::from_str(include_str!(
+            "../../../examples/symbol-text-argument.project.json"
+        ))
+        .unwrap();
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../examples/symbol-text-argument-cases.json"
+        ))
+        .unwrap();
+        for case in cases {
+            let name = &case["name"];
+            let mut input = base.clone();
+            edit(&mut input, &case["edits"]);
+            let parsed = Project::from_json(&input.to_string());
+            assert_eq!(
+                parsed.is_ok(),
+                case["valid"].as_bool().unwrap(),
+                "{name} {:?}",
+                parsed.as_ref().err()
+            );
+            match parsed {
+                Ok(project) => {
+                    assert_eq!(project.saved_value(), &input, "{name}");
+                    if let Some(expected) = case.get("firstPage") {
+                        let page = &project.as_value()["screens"][1];
+                        assert_eq!(
+                            &page["objects"][0]["shape"]["textValues"], expected,
+                            "{name}"
+                        );
+                    }
+                    // 展開後も、そのまま普通の Project として読める。
+                    Project::from_json(&project.as_value().to_string())
+                        .unwrap_or_else(|error| panic!("{name} {error}"));
+                }
+                Err(error) => {
+                    if let Some(expected) = case["error"].as_str() {
+                        assert!(error.contains(expected), "{name} {error}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// 改行は、配置の値でも訳でも LF にそろえてから検査する。
+    #[test]
+    fn symbol_text_values_normalize_newlines() {
+        let mut input: Value = serde_json::from_str(include_str!(
+            "../../../examples/symbol-text-argument.project.json"
+        ))
+        .unwrap();
+        let values = &mut input["screens"][0]["objects"][1]["shape"]["textValues"];
+        let value = values.as_object_mut().unwrap().values_mut().next().unwrap();
+        value["text"] = "a\r\nb\u{2028}c".into();
+        value["textTranslations"] = serde_json::json!({ "en": "d\re" });
+        let project = Project::from_json(&input.to_string()).unwrap();
+        let values = &project.saved_value()["screens"][0]["objects"][1]["shape"]["textValues"];
+        let value = values.as_object().unwrap().values().next().unwrap();
+        assert_eq!(value["text"], "a\nb\nc");
+        assert_eq!(value["textTranslations"]["en"], "d\ne");
     }
 
     /// 展開の結果そのもの。TS も同じファイルと比べる。作り直すときは
