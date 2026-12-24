@@ -7,11 +7,11 @@ import {
 } from "../project";
 import { projectTranslation } from "../screen-localization";
 import {
-  coversTextValues,
   planSymbolSwap,
+  planTextArgumentRemoval,
+  samePlan,
   textArgumentOf,
   textArgumentUsages,
-  textValuesOf,
 } from "../symbol-text";
 import { normalizeTextNewlines } from "../text-content";
 import type { ObjectPatch, SymbolCommand } from "./commands";
@@ -105,12 +105,16 @@ export function applyTextArgumentCommand(
       throw new Error(
         "定義の中の文字が使っている「配置ごとの文言」は削除できません。先に文字から外してください。",
       );
-    const lost = textValuesOf(next, definition.id, command.argumentId);
-    if (!coversTextValues(command.discardTextValues, lost))
+    const plan = planTextArgumentRemoval(
+      next,
+      definition.id,
+      command.argumentId,
+    )!;
+    if (!samePlan(command.confirmed, plan))
       throw new Error(
-        `${lost.length} 配置に入れた文言も消えます。消える文言を確かめ直してから削除してください。`,
+        "確かめた後に「配置ごとの文言」が変わりました。消える文言を確かめ直してから削除してください。",
       );
-    const ids = new Set(lost.map(({ objectId }) => objectId));
+    const ids = new Set(plan.values.map(({ objectId }) => objectId));
     for (const { objects } of next.screens)
       for (const object of objects)
         if (ids.has(object.id)) deleteTextValue(object, command.argumentId);
@@ -200,23 +204,27 @@ export function applyTextValues(
   }
 }
 
-/** 参照先を別の定義へ替える。名前が同じ宣言へ値を移し、捨てる値は確かめたものだけにする。 */
+/** 参照先を別の定義へ替える。名前が同じ宣言へ値を移し、消える値は確かめた計画だけで捨てる。 */
 export function swapSymbol(
   next: Project,
   object: ScreenObject,
   symbolId: string,
-  confirmed: ObjectPatch["discardTextValues"] = [],
+  confirmed?: ObjectPatch["symbolSwap"],
 ) {
   if (object.shape.type !== "symbol") return;
-  const plan = planSymbolSwap(next, object, symbolId);
-  const lost = plan.filter(({ target }) => target === undefined);
-  if (!coversTextValues(confirmed, lost))
+  const plan = planSymbolSwap(next, object, symbolId)!;
+  if (confirmed && !samePlan(confirmed, plan))
     throw new Error(
-      `差し替え先に同じ名前の「配置ごとの文言」が無いので、${lost.map(({ name }) => `「${name}」`).join("")}に入れた文言が消えます。先に既定に戻すか、消える文言を確かめ直してください。`,
+      "確かめた後に Symbol 定義か「配置ごとの文言」が変わりました。差し替えを確かめ直してください。",
     );
   if (object.shape.symbolId === symbolId) return;
+  const lost = plan.values.filter(({ target }) => target === undefined);
+  if (lost.length && !confirmed)
+    throw new Error(
+      `差し替え先に同じ名前の「配置ごとの文言」が無いので、${lost.map(({ name }) => `「${name}」`).join("")}に入れた文言が消えます。先に既定に戻してから差し替えてください。`,
+    );
   object.shape.symbolId = symbolId;
-  const moved = plan.flatMap(({ target, value }) =>
+  const moved = plan.values.flatMap(({ target, value }) =>
     target === undefined ? [] : [[target, value] as const],
   );
   if (moved.length) object.shape.textValues = Object.fromEntries(moved);

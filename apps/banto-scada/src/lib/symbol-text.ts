@@ -78,13 +78,6 @@ export function withSymbolText(
   } as ScreenObject;
 }
 
-/** ある配置に入れた、配置ごとの文言 1 つ。確かめる画面と、消す命令の照合に使う。 */
-export interface TextValueEntry {
-  objectId: string;
-  argumentId: string;
-  value: SymbolTextValue;
-}
-
 /** 宣言を使っている定義の中の文字（非表示・ロック中も含む。重なり順）。 */
 export function textArgumentUsages(
   definition: SymbolDefinition,
@@ -95,73 +88,108 @@ export function textArgumentUsages(
     .sort((a, b) => a.order - b.order);
 }
 
-/** 宣言を消すと一緒に消える、全画面の配置の値。 */
-export function textValuesOf(
+/**
+ * 宣言の削除で消えるもの。確かめる画面はこれを示し、命令にそのまま渡す。命令は今の Project
+ * から作り直したものと丸ごと比べるので、確かめた後に何かが変わっていれば実行しない。
+ * 宣言の id は定義の中だけで一意（定義を複製しても同じ id）なので、定義と名前も持つ。
+ */
+export interface TextArgumentRemoval {
+  symbolId: string;
+  argumentId: string;
+  name: string;
+  values: { objectId: string; value: SymbolTextValue }[];
+}
+export function planTextArgumentRemoval(
   project: Project,
   symbolId: string,
   argumentId: string,
-): TextValueEntry[] {
-  return project.screens.flatMap(({ objects }) =>
-    objects.flatMap(({ id, shape }) =>
-      shape.type === "symbol" &&
-      shape.symbolId === symbolId &&
-      shape.textValues &&
-      Object.hasOwn(shape.textValues, argumentId)
-        ? [{ objectId: id, argumentId, value: shape.textValues[argumentId] }]
-        : [],
-    ),
+): TextArgumentRemoval | undefined {
+  const argument = argumentsOf(project, symbolId).find(
+    ({ id }) => id === argumentId,
   );
+  if (!argument) return;
+  return {
+    symbolId,
+    argumentId,
+    name: argument.name,
+    values: project.screens.flatMap(({ objects }) =>
+      objects.flatMap(({ id, shape }) =>
+        shape.type === "symbol" &&
+        shape.symbolId === symbolId &&
+        shape.textValues &&
+        Object.hasOwn(shape.textValues, argumentId)
+          ? [{ objectId: id, value: shape.textValues[argumentId] }]
+          : [],
+      ),
+    ),
+  };
 }
 
-/** 別の定義へ差し替えるときの、値の行き先。名前が同じ宣言へ移し、無ければ捨てる。 */
-export interface TextValueMove extends TextValueEntry {
-  name: string;
-  /** 移る先の宣言。無ければ捨てる。 */
-  target?: string;
+/** 配置を別の定義へ差し替えるときの、値の行き先。使い方は `TextArgumentRemoval` と同じ。 */
+export interface SymbolSwapPlan {
+  objectId: string;
+  from: string;
+  to: string;
+  /** 今の定義の宣言の並び。名前が同じ宣言へ移し、`target` が無ければ捨てる。 */
+  values: {
+    argumentId: string;
+    name: string;
+    target?: string;
+    value: SymbolTextValue;
+  }[];
 }
 export function planSymbolSwap(
   project: Project,
   object: ScreenObject,
-  symbolId: string,
-): TextValueMove[] {
+  to: string,
+): SymbolSwapPlan | undefined {
   const { shape } = object;
-  if (shape.type !== "symbol" || shape.symbolId === symbolId) return [];
-  const declared = (id: string) =>
-    project.symbols.find((definition) => definition.id === id)?.textArguments ??
-    [];
-  const targets = new Map(declared(symbolId).map(({ id, name }) => [name, id]));
-  // 並びは、今の定義の宣言の並び。
-  return declared(shape.symbolId).flatMap(({ id, name }) =>
-    shape.textValues && Object.hasOwn(shape.textValues, id)
-      ? [
-          {
-            objectId: object.id,
-            argumentId: id,
-            value: shape.textValues[id],
-            name,
-            target: targets.get(name),
-          },
-        ]
-      : [],
+  if (shape.type !== "symbol") return;
+  const targets = new Map(
+    argumentsOf(project, to).map(({ id, name }) => [name, id]),
   );
-}
-
-/** 確かめた一覧に、消える値がすべて（同じ文言・訳で）入っているか。 */
-export function coversTextValues(
-  confirmed: readonly TextValueEntry[],
-  lost: readonly TextValueEntry[],
-): boolean {
-  return lost.every((entry) =>
-    confirmed.some(
-      (item) =>
-        item.objectId === entry.objectId &&
-        item.argumentId === entry.argumentId &&
-        item.value.text === entry.value.text &&
-        item.value.textTranslations?.ja === entry.value.textTranslations?.ja &&
-        item.value.textTranslations?.en === entry.value.textTranslations?.en,
+  return {
+    objectId: object.id,
+    from: shape.symbolId,
+    to,
+    values: argumentsOf(project, shape.symbolId).flatMap(({ id, name }) =>
+      shape.textValues && Object.hasOwn(shape.textValues, id)
+        ? [
+            {
+              argumentId: id,
+              name,
+              target: targets.get(name),
+              value: shape.textValues[id],
+            },
+          ]
+        : [],
     ),
-  );
+  };
 }
+const argumentsOf = (project: Project, symbolId: string) =>
+  project.symbols.find(({ id }) => id === symbolId)?.textArguments ?? [];
+
+/** 確かめた計画が、今作り直した計画と同じか。 */
+export function samePlan<T extends TextArgumentRemoval | SymbolSwapPlan>(
+  confirmed: T,
+  current: T,
+): boolean {
+  return planKey(confirmed) === planKey(current);
+}
+const planKey = (plan: TextArgumentRemoval | SymbolSwapPlan) =>
+  JSON.stringify([
+    "from" in plan
+      ? [plan.objectId, plan.from, plan.to]
+      : [plan.symbolId, plan.argumentId, plan.name],
+    plan.values.map((item) => [
+      "objectId" in item
+        ? item.objectId
+        : [item.argumentId, item.name, item.target ?? null],
+      item.value.text,
+      item.value.textTranslations?.ja ?? null,
+      item.value.textTranslations?.en ?? null,
+    ]),
+  ]);
 
 /** 文字から宣言を外す。文言はそのまま、全配置に共通の固定の文字になる。 */
 export function detachTextArgument(object: ScreenObject) {

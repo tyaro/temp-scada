@@ -18,10 +18,11 @@ import {
 import { expandProject } from "./screen-template";
 import {
   planSymbolSwap,
+  planTextArgumentRemoval,
   textArgumentUsages,
-  textValuesOf,
   withSymbolText,
-  type TextValueEntry,
+  type SymbolSwapPlan,
+  type TextArgumentRemoval,
 } from "./symbol-text";
 
 const [DEST, NO] = sample.symbols[0].textArguments.map(({ id }) => id);
@@ -451,14 +452,20 @@ it("sets, empties and resets a placement value, and undo tells them apart", () =
   ).toThrow(/Symbol 配置にだけ/);
 });
 
+const removal = (project: Project, argumentId = NO, id = symbolId) =>
+  planTextArgumentRemoval(project, id, argumentId)!;
+const remove = (
+  confirmed: TextArgumentRemoval,
+  id = symbolId,
+): EditCommand => ({
+  type: "remove-text-argument",
+  symbolId: id,
+  argumentId: confirmed.argumentId,
+  confirmed,
+});
+
 it("removes a declaration only when unused, with exactly the confirmed values", () => {
   const project = load();
-  const remove = (discardTextValues: TextValueEntry[]): EditCommand => ({
-    type: "remove-text-argument",
-    symbolId,
-    argumentId: NO,
-    discardTextValues,
-  });
   const used = load((input) => {
     input.symbols[0].objects[1].visible = false;
     input.symbols[0].objects[1].locked = true;
@@ -467,26 +474,35 @@ it("removes a declaration only when unused, with exactly the confirmed values", 
   expect(textArgumentUsages(used.symbols[0], NO).map(({ id }) => id)).toEqual([
     NUMBER,
   ]);
-  expect(() => run(used, remove(textValuesOf(used, symbolId, NO)))).toThrow(
-    /使っている/,
-  );
+  expect(() => run(used, remove(removal(used)))).toThrow(/使っている/);
 
   const unused = run(project, inDefinition(NUMBER, { textArgument: null }));
-  const lost = textValuesOf(unused, symbolId, NO);
+  const confirmed = removal(unused);
   // ひな形の画面の配置も数える。
-  expect(lost).toHaveLength(6);
-  expect(() => run(unused, remove([]))).toThrow(/6 配置/);
-  expect(() => run(unused, remove(lost.slice(1)))).toThrow(/6 配置/);
-  // 確かめた後に文言や訳が変わっていたら、消さない。
-  const changed = run(
-    unused,
-    setValues(placement(1), { [NO]: { text: "No. 2", translatedText: "x" } }),
+  expect(confirmed.values).toHaveLength(6);
+  const stale = (from: Project, plan = confirmed) =>
+    expect(() => run(from, remove(plan))).toThrow(/確かめ直して/);
+  stale(unused, { ...confirmed, values: [] });
+  stale(unused, { ...confirmed, values: confirmed.values.slice(1) });
+  // 確かめた後に、訳・値の数・宣言の名前が変わっていたら消さない。
+  stale(
+    run(
+      unused,
+      setValues(placement(1), { [NO]: { text: "No. 2", translatedText: "x" } }),
+    ),
   );
-  expect(() => run(changed, remove(lost))).toThrow(/確かめ直して/);
+  stale(run(unused, setValues(placement(1), { [NO]: null })));
+  stale(
+    run(unused, {
+      type: "rename-text-argument",
+      symbolId,
+      argumentId: NO,
+      name: "通し番号",
+    }),
+  );
 
-  const result = recordEdit(unused, emptyHistory(), remove(lost), "edit");
+  const result = recordEdit(unused, emptyHistory(), remove(confirmed), "edit");
   expect(names(result.project)).toEqual(["行き先"]);
-  expect(textValuesOf(result.project, symbolId, NO)).toEqual([]);
   expect(values(result.project, 0, 1)).toEqual({
     [DEST]: values(project, 0, 1)![DEST],
   });
@@ -495,30 +511,35 @@ it("removes a declaration only when unused, with exactly the confirmed values", 
   expect(undone.project.symbols).toEqual(unused.symbols);
 });
 
-it("moves values by declaration name when a placement switches definitions", () => {
-  // 差し替え先は「行き先」だけが同じ名前で、id は別。
-  const other = "0199ff45-0000-7000-8000-000000000050";
-  const project = load((input) => {
+// 差し替え先は「行き先」だけが同じ名前で、id は別。
+const OTHER = "0199ff45-0000-7000-8000-000000000050";
+const withOther = () =>
+  load((input) => {
     const copy = structuredClone(input.symbols[0]);
-    copy.id = other;
+    copy.id = OTHER;
     copy.textArguments = [{ id: EXTRA, name: "行き先" }];
     copy.objects[0].id = "0199ff45-0000-7000-8000-000000000051";
     copy.objects[0].shape.label.textArgument.argumentId = EXTRA;
     copy.objects = [copy.objects[0]];
     input.symbols.push(copy);
   });
-  const swap = (
-    objectId: string,
-    discardTextValues?: TextValueEntry[],
-    target = other,
-  ): EditCommand => ({
-    type: "update",
-    screenId,
-    objectId,
-    patch: { symbolId: target, discardTextValues },
-  });
-  const plan = planSymbolSwap(project, project.screens[0].objects[1], other);
-  expect(plan.map(({ name, target }) => [name, target])).toEqual([
+const swap = (
+  objectId: string,
+  to = OTHER,
+  symbolSwap?: SymbolSwapPlan,
+): EditCommand => ({
+  type: "update",
+  screenId,
+  objectId,
+  patch: { symbolId: to, symbolSwap },
+});
+const swapPlan = (project: Project, to = OTHER) =>
+  planSymbolSwap(project, project.screens[0].objects[1], to)!;
+
+it("moves values by declaration name when a placement switches definitions", () => {
+  const project = withOther();
+  const plan = swapPlan(project);
+  expect(plan.values.map(({ name, target }) => [name, target])).toEqual([
     ["行き先", EXTRA],
     ["番号", undefined],
   ]);
@@ -526,7 +547,7 @@ it("moves values by declaration name when a placement switches definitions", () 
   const result = recordEdit(
     project,
     emptyHistory(),
-    swap(placement(1), plan),
+    swap(placement(1), OTHER, plan),
     "edit",
   );
   expect(values(result.project, 0, 1)).toEqual({
@@ -540,7 +561,59 @@ it("moves values by declaration name when a placement switches definitions", () 
   expect(values(run(project, swap(placement(2))), 0, 2)).toEqual({
     [EXTRA]: { text: "予備" },
   });
-  expect(run(project, swap(placement(1), undefined, symbolId))).toBe(project);
+  expect(run(project, swap(placement(1), symbolId))).toBe(project);
+});
+
+it("refuses a swap confirmed for another definition, mapping or value", () => {
+  const project = withOther();
+  const plan = swapPlan(project);
+  const stale = (from: Project) =>
+    expect(() => run(from, swap(placement(1), OTHER, plan))).toThrow(
+      /確かめ直して/,
+    );
+  const rename = (
+    from: Project,
+    id: string,
+    argumentId: string,
+    name: string,
+  ) =>
+    run(from, { type: "rename-text-argument", symbolId: id, argumentId, name });
+
+  // 複製した定義は宣言の id が同じ。そこへ移した後は、値が同じでも古い確認を使えない。
+  const duplicated = run(project, { type: "duplicate-symbol", symbolId });
+  const copy = duplicated.symbols.at(-1)!.id;
+  const moved = run(duplicated, swap(placement(1), copy));
+  expect(values(moved, 0, 1)).toEqual(values(project, 0, 1));
+  stale(moved);
+  stale(rename(moved, copy, NO, "設備番号"));
+  // 今の定義の宣言の名前だけが変わった。
+  stale(rename(project, symbolId, NO, "設備番号"));
+  // 差し替え先の名前が変わり、移すはずの値の行き先が無くなった。
+  stale(rename(project, OTHER, EXTRA, "搬送先"));
+  // 移す値の文言が変わった。
+  stale(run(project, setValues(placement(1), { [DEST]: { text: "別" } })));
+  // 別の差し替え先・別の配置・差し替えた後の再送にも使えない。
+  expect(() => run(duplicated, swap(placement(1), copy, plan))).toThrow(
+    /確かめ直して/,
+  );
+  expect(() => run(project, swap(placement(4), OTHER, plan))).toThrow(
+    /確かめ直して/,
+  );
+  stale(run(project, swap(placement(1), OTHER, plan)));
+});
+
+it("refuses a removal confirmed for a duplicated definition", () => {
+  const unused = run(load(), inDefinition(NUMBER, { textArgument: null }));
+  const duplicated = run(unused, { type: "duplicate-symbol", symbolId });
+  const copy = duplicated.symbols.at(-1)!.id;
+  const confirmed = removal(duplicated, NO, copy);
+  expect(confirmed.values).toEqual([]);
+  expect(() => run(duplicated, remove(confirmed, symbolId))).toThrow(
+    /確かめ直して/,
+  );
+  expect(names(run(duplicated, remove(confirmed, copy)), 1)).toEqual([
+    "行き先",
+  ]);
 });
 
 it("copies a definition's text as a fixed text", () => {

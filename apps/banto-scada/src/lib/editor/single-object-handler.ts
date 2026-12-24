@@ -176,7 +176,7 @@ export function applySingleObjectCommand(
       tagColor,
       label,
       symbolId,
-      discardTextValues,
+      symbolSwap,
       textValues,
       textArgument,
       equipmentId,
@@ -297,7 +297,7 @@ export function applySingleObjectCommand(
         throw new Error("参照先は画面上の Symbol 配置にだけ設定できます");
       if (!next.symbols.some((item) => item.id === symbolId))
         throw new Error("Symbol 定義が見つかりません");
-      swapSymbol(next, object, symbolId, discardTextValues);
+      swapSymbol(next, object, symbolId, symbolSwap);
     }
     if (textValues !== undefined) {
       if (definitionId)

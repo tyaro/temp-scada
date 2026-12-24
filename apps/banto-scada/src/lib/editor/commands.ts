@@ -40,7 +40,7 @@ import type {
   TagBinding,
   TextStyle,
 } from "../project";
-import type { TextValueEntry } from "../symbol-text";
+import type { SymbolSwapPlan, TextArgumentRemoval } from "../symbol-text";
 export type AddKind =
   | "rectangle"
   | "ellipse"
@@ -132,10 +132,10 @@ export interface ObjectPatch {
   label?: ShapeLabel | null;
   symbolId?: string;
   /**
-   * `symbolId` で別の定義へ替えるときに消してよい、配置ごとの文言（#345）。
-   * 消えるのに入っていない値があれば、何も変えずに断る。
+   * `symbolId` で別の定義へ替えるときの、確かめた値の行き先（#345）。消える値があれば要る。
+   * 今の Project から作り直した計画と違えば、何も変えずに断る。
    */
-  discardTextValues?: TextValueEntry[];
+  symbolSwap?: SymbolSwapPlan;
   /** 配置ごとの文言（#345）。宣言の id → 値。null は既定に戻す。無い宣言はそのまま。 */
   textValues?: Record<string, TextValuePatch | null>;
   /**
@@ -620,8 +620,8 @@ export type SymbolCommand =
       type: "remove-text-argument";
       symbolId: string;
       argumentId: string;
-      /** 確かめた、一緒に消える値。入っていない値があれば、何も変えずに断る。 */
-      discardTextValues: TextValueEntry[];
+      /** 確かめた、消えるもの。今の Project から作り直したものと違えば断る。 */
+      confirmed: TextArgumentRemoval;
     }
   | {
       type: "add-symbol-readout";
