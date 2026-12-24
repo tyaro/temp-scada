@@ -17,6 +17,11 @@ import {
   symbolSlotFormCommand,
   acknowledgeSymbolSlotForm,
 } from "./forms/symbol-slot";
+import {
+  acknowledgeTextArgumentForm,
+  symbolTextCommand,
+  textArgumentFormCommand,
+} from "./forms/text-argument";
 import { equipmentTypeFormCommand } from "./forms/equipment-type";
 import { equipmentFormCommand } from "./forms/equipment";
 import { groupNameFormCommand } from "./forms/group-name";
@@ -80,6 +85,8 @@ import { shapeLabelCommand } from "./forms/shape-label";
 /** 編集コマンドを作るフォームの種類。足したら `FORM_COMMANDS` に handler が要る。 */
 export const COMMAND_FORM_KINDS = [
   "symbol-slot",
+  "text-argument",
+  "symbol-text-values",
   "equipment-type",
   "equipment",
   "background-crop",
@@ -172,12 +179,13 @@ function isCommandFormKind(kind: string | undefined): kind is CommandFormKind {
   return (COMMAND_FORM_KINDS as readonly string[]).includes(kind ?? "");
 }
 
-const objectCommand: FormCommandHandler = (_form, data, c) =>
+const objectCommand: FormCommandHandler = (form, data, c) =>
   objectFormCommand(data, {
     readSlots: ("readSlots" in c.screen ? c.screen.readSlots : []) ?? [],
     screenId: c.screen.id,
     definition: !!c.activeDefinition,
     selected: c.selected,
+    symbolSwap: form.dataset.symbolSwap,
   });
 
 const selectionTarget = (form: HTMLFormElement, data: FormData) => ({
@@ -220,6 +228,26 @@ export const FORM_COMMANDS: Record<CommandFormKind, FormCommandHandler> = {
         generation: c.workspaceGeneration,
         definitionId: c.activeDefinition?.id,
       },
+    ),
+  "text-argument": (form, data, c) =>
+    textArgumentFormCommand(
+      {
+        connected: form.isConnected,
+        targetKey: form.dataset.targetKey,
+        symbolId: form.dataset.symbolId,
+        argumentId: form.dataset.argumentId,
+        action: form.dataset.argumentAction,
+        data,
+      },
+      {
+        generation: c.workspaceGeneration,
+        definition: c.activeDefinition,
+      },
+    ),
+  "symbol-text-values": (form, data, c) =>
+    symbolTextCommand(
+      { ...objectTarget(form, data), symbolId: form.dataset.symbolId },
+      { ...selectedContext(c), project: c.project },
     ),
   "equipment-type": (form, data, c) =>
     equipmentTypeFormCommand(
@@ -425,6 +453,7 @@ export const FORM_ACKNOWLEDGES: Partial<
   Record<CommandFormKind, FormAcknowledgeHandler>
 > = {
   "symbol-slot": (form) => acknowledgeSymbolSlotForm(form),
+  "text-argument": (form) => acknowledgeTextArgumentForm(form),
   equipment: trimEquipmentFields,
   "equipment-type": trimEquipmentFields,
   "group-name": (form, c) => {

@@ -1,4 +1,5 @@
 import type { EditCommand } from "../../editor";
+import { currentTextArgumentChoice, textArgumentPatch } from "./text-argument";
 import { isAreaShape, type ScreenObject, type ShapeLabel } from "../../project";
 import {
   defaultShapeLabel,
@@ -32,6 +33,8 @@ export function shapeLabelFormValues(
       ? object.shape.label
       : defaultShapeLabel(object, background);
   return {
+    labelArgument: currentTextArgumentChoice(object),
+    textArgumentName: "",
     labelText: label.text ?? "",
     translatedLabel: Object.values(label.textTranslations ?? {})[0] ?? "",
     labelFontSize: String(label.style.fontSize),
@@ -65,6 +68,7 @@ export function shapeLabelCommand(
     throw new Error("文字の適用先が変更されています。選択し直してください。");
   const text = normalizeTextNewlines(String(data.get("labelText") ?? ""));
   const translatedLabel = data.get("translatedLabel");
+  const labelArgument = data.get("labelArgument");
   const update = (label: ShapeLabel | null): EditCommand => ({
     type: "update",
     screenId: context.screenId,
@@ -73,6 +77,13 @@ export function shapeLabelCommand(
       label,
       ...(label && typeof translatedLabel === "string"
         ? { translatedLabel }
+        : {}),
+      ...(label && typeof labelArgument === "string"
+        ? textArgumentPatch(
+            labelArgument,
+            String(data.get("textArgumentName") ?? ""),
+            selected,
+          )
         : {}),
     },
   });
@@ -84,6 +95,10 @@ export function shapeLabelCommand(
       /[^\s\u0085]/u.test(translatedLabel)
     )
       throw new Error("訳を設定するには元の文言を入力してください");
+    if (!selected.shape.label && labelArgument)
+      throw new Error(
+        "「配置ごとの文言」を付けるには、既定の文言を入力してください",
+      );
     return update(null);
   }
   let fontSize: number;
