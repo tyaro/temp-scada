@@ -47,10 +47,11 @@ it.each(
     error?: string;
     screens?: number;
     equipment?: string[][];
+    contents?: unknown[];
   }[],
 )(
   "screen template contract: $name",
-  ({ edits, valid, error, screens, equipment }) => {
+  ({ edits, valid, error, screens, equipment, contents }) => {
     const input = structuredClone(sample) as unknown;
     edit(input, edits);
     const json = JSON.stringify(input);
@@ -66,6 +67,22 @@ it.each(
     expect(runtime.screens).toHaveLength(screens!);
     if (equipment)
       expect(runtime.screens.map(screenEquipmentIds)).toEqual(equipment);
+    // ページの部品の数、グループごとの部品の数、配管の接続の端の数。
+    if (contents)
+      expect(
+        runtime.screens.map((screen) => ({
+          objects: screen.objects.length,
+          groups: screen.groups.map((group) => group.memberIds.length),
+          connections: screen.objects.reduce(
+            (count, { shape }) =>
+              count +
+              (shape.type === "polyline"
+                ? Object.keys(shape.connections ?? {}).length
+                : 0),
+            0,
+          ),
+        })),
+      ).toEqual(contents);
     // 展開後の Project は、ひな形の無い普通の Project として読める（Runtime の
     // 読取りの session と host は展開後を読み直す）。
     expect(parseProject(JSON.stringify(runtime))).toEqual(runtime);

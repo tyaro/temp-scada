@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import sample from "../../../../../examples/screen-template.project.json";
 import minimal from "../../../../../examples/minimal.project.json";
 import equipment from "../../../../../examples/equipment-symbol.project.json";
+import { bindingReferences } from "../binding-references";
 import { applyCommand, type EditCommand } from "../editor";
 import { copyObjectSnapshot } from "../clipboard";
 import {
@@ -568,5 +569,45 @@ describe("表示する行", () => {
   });
   it("ひな形でない画面では何も出さない", () => {
     expect(templateFieldResult("{q", undefined, undefined)).toBeNull();
+  });
+});
+
+describe("行ごとに隠す部品（T4）", () => {
+  const [, title, , value, unit] = template.objects.map((object) => object.id);
+  /** 2 行目で部品（既定は見出しと測定値）を隠した Project。 */
+  const hiding = (ids = [title, value]) => {
+    const next = structuredClone(base);
+    next.screens[1].template!.instances[1].hiddenObjectIds = ids;
+    return parseProject(JSON.stringify(next));
+  };
+  const hidden = (project: Project) =>
+    project.screens[1].template!.instances.map((row) => row.hiddenObjectIds);
+
+  it("部品を消すと、行の隠す部品からも外れる", () => {
+    const one = run(hiding([title, unit]), {
+      type: "remove",
+      screenId,
+      objectId: title,
+    });
+    expect(hidden(one)).toEqual([undefined, [unit], undefined]);
+    const none = run(one, { type: "remove", screenId, objectId: unit });
+    expect(hidden(none)).toEqual([undefined, undefined, undefined]);
+    expect(expandProject(none).screens).toHaveLength(4);
+  });
+  it("行を複製すると、隠す部品も写す", () => {
+    const copied = run(hiding(), {
+      type: "duplicate-template-row",
+      screenId,
+      rowId: rows[1].id,
+    });
+    expect(hidden(copied)[2]).toEqual([title, value]);
+  });
+  it("隠した部品は、そのページのタグに入らない", () => {
+    const tags = bindingReferences(expandProject(hiding())).map(
+      (row) => row.externalName,
+    );
+    expect(tags).toContain("LINE1.AN2.RUN");
+    expect(tags).not.toContain("LINE1.AN2.PV");
+    expect(tags).toContain("LINE1.AN1.PV");
   });
 });

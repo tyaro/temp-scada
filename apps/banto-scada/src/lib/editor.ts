@@ -18,6 +18,7 @@ import { applySymbolCommand } from "./editor/symbol-handler";
 import { applyScreenCommand } from "./editor/screen-handler";
 import { applyObjectCommand } from "./editor/object-handler";
 import { unhandledCommand } from "./editor/unhandled-command";
+import { pruneHiddenObjects } from "./screen-template";
 export { newId, symbolUsage } from "./editor/model-helpers";
 export { isObjectCommand } from "./editor/commands";
 export type {
@@ -63,6 +64,7 @@ export function applyCommand(
 }
 function finish(project: Project, next: Project): Project {
   followProjectConnections(next);
+  pruneHiddenObjects(next);
   const usedAssets = referencedAssets(next);
   next.assets = next.assets.filter((asset) => usedAssets.has(asset.id));
 
