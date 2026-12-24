@@ -24,7 +24,11 @@
           "height": 56,
           "rotation": 0,
           "shape": {
-            "type": "ellipse",
+            "type": "rectangle",
+            "form": {
+              "type": "rounded",
+              "ratio": 0.5
+            },
             "paint": {
               "fill": {
                 "enabled": true,
@@ -643,6 +647,10 @@
           "rotation": 0,
           "shape": {
             "type": "rectangle",
+            "form": {
+              "type": "sideLines",
+              "inset": 12
+            },
             "paint": {
               "fill": {
                 "enabled": true,
@@ -691,6 +699,10 @@
           "rotation": 0,
           "shape": {
             "type": "rectangle",
+            "form": {
+              "type": "sideLines",
+              "inset": 12
+            },
             "paint": {
               "fill": {
                 "enabled": true,
@@ -786,7 +798,11 @@
           "height": 56,
           "rotation": 0,
           "shape": {
-            "type": "ellipse",
+            "type": "rectangle",
+            "form": {
+              "type": "rounded",
+              "ratio": 0.5
+            },
             "paint": {
               "fill": {
                 "enabled": true,

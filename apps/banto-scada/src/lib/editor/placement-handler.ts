@@ -18,6 +18,8 @@ import { newAlarmBadgeShape } from "../alarm-badge";
 import { newAlarmBannerShape } from "../alarm-banner";
 import {
   isLabeledRectanglePreset,
+  isRectangleFormPreset,
+  RECTANGLE_FORM_PRESETS,
   isPolygonPreset,
   polygonPresetPoints,
   presetInitialLabel,
@@ -244,12 +246,15 @@ export function applyObjectCreation(
     });
   } else {
     const size = presetSize(command.kind);
+    const preset = isRectangleFormPreset(command.kind)
+      ? RECTANGLE_FORM_PRESETS[command.kind]
+      : undefined;
     const paint = {
       fill: {
         enabled: true,
         paint: { type: "solid" as const, color: base.fill, alpha: 1 },
       },
-      stroke: null,
+      stroke: preset?.stroke ? { ...preset.stroke } : null,
     };
     // 論理図の記号の初期の文字（NOT・S／R・T）。色は塗りに対する既定と同じ規則で決める。
     const initial = presetInitialLabel(command.kind);
@@ -286,11 +291,16 @@ export function applyObjectCreation(
                     // 初期形（三角形・台形・ひし形・行き先の札・論理図の記号）。頂点は枠に対する割合。
                     points: polygonPresetPoints(command.kind),
                   }
-                : {
-                    type: isLabeledRectanglePreset(command.kind)
-                      ? ("rectangle" as const)
-                      : command.kind,
-                  }),
+                : isRectangleFormPreset(command.kind)
+                  ? {
+                      type: "rectangle" as const,
+                      form: { ...RECTANGLE_FORM_PRESETS[command.kind].form },
+                    }
+                  : {
+                      type: isLabeledRectanglePreset(command.kind)
+                        ? ("rectangle" as const)
+                        : command.kind,
+                    }),
               paint,
               ...(label ? { label } : {}),
             },

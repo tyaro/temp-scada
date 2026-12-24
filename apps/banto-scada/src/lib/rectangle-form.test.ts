@@ -49,6 +49,11 @@ it("keeps the side lines at a fixed distance, up to a quarter of the width", () 
   expect(sideLineInset(box(20, 40, form))).toBe(5);
   expect(rectangleLabelInset(box(160, 40, form))).toBe(12);
   expect(rectangleLabelInset(box(160, 40))).toBe(0);
+  // 太い線は、半分が内側へ出る分も除く。狭い枠でも文字の場所を残す。
+  const thick = box(160, 40, form);
+  thick.shape.paint = { stroke: { width: 10 } };
+  expect(rectangleLabelInset(thick)).toBe(17);
+  expect(rectangleLabelInset({ ...thick, width: 16 })).toBe(6);
 });
 
 it("puts connection points on the rounded outline", () => {

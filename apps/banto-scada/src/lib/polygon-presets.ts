@@ -1,4 +1,4 @@
-import type { Point, TextStyle } from "./project";
+import type { Point, RectangleForm, TextStyle } from "./project";
 
 const round = (v: number) => Math.round(v * 10000) / 10000;
 
@@ -175,7 +175,44 @@ export function isLabeledRectanglePreset(
   return Object.hasOwn(LABELED_RECTANGLE_PRESETS, kind);
 }
 
-/** 論理図の記号（パレットの分類「論理・フロー」の 5 つ）。 */
+/**
+ * 形つきの矩形の初期形（#344）。フロー図の端子と、定義済みの処理を表す箱。縦線は枠線と
+ * 同じ線で描くので、`processBox` は枠線も持って入る。
+ */
+export const RECTANGLE_FORM_PRESETS: Record<
+  "terminal" | "processBox",
+  {
+    label: string;
+    size: { width: number; height: number };
+    form: RectangleForm;
+    stroke: { color: string; width: number } | null;
+  }
+> = {
+  terminal: {
+    label: "端子",
+    size: { width: 140, height: 56 },
+    form: { type: "rounded", ratio: 0.5 },
+    stroke: null,
+  },
+  processBox: {
+    label: "両脇に縦線の箱",
+    size: { width: 160, height: 56 },
+    form: { type: "sideLines", inset: 12 },
+    stroke: { color: "#1e293b", width: 2 },
+  },
+};
+export function isRectangleFormPreset(
+  kind: string,
+): kind is keyof typeof RECTANGLE_FORM_PRESETS {
+  return Object.hasOwn(RECTANGLE_FORM_PRESETS, kind);
+}
+
+/** 部品パレットの分類「論理・フロー」に置く部品か。 */
+export function isLogicFlowKind(kind: string): boolean {
+  return isLogicSymbolKind(kind) || isRectangleFormPreset(kind);
+}
+
+/** 論理図の記号。 */
 export const LOGIC_SYMBOL_KINDS = [
   "logicAnd",
   "logicOr",
@@ -199,7 +236,9 @@ function presetMeta(kind: string): PresetMeta | undefined {
     ? POLYGON_PRESETS[kind]
     : isLabeledRectanglePreset(kind)
       ? LABELED_RECTANGLE_PRESETS[kind]
-      : undefined;
+      : isRectangleFormPreset(kind)
+        ? RECTANGLE_FORM_PRESETS[kind]
+        : undefined;
 }
 
 /** 初期形の挿入時の大きさ。無ければ矩形の挿入と同じ 160 × 100。 */

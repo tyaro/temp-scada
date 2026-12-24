@@ -40,7 +40,10 @@ for (const theme of ["light", "dark"] as const)
     await expect(
       canvas.locator("[data-object-id]:not(:has([data-shape-label]))"),
     ).toHaveCount(objects.length - shapes.length);
-    expect(shapes.filter((o) => o.shape.type === "rectangle")).toHaveLength(10);
+    // 工程の箱 10（うち 2 は両脇に縦線）と、角丸の端子 2（#344）。
+    expect(shapes.filter((o) => o.shape.type === "rectangle")).toHaveLength(12);
+    await expect(canvas.locator("[data-side-lines]")).toHaveCount(2);
+    await expect(canvas.locator('rect[rx="28"]')).toHaveCount(2);
     expect(
       shapes.filter(
         (o) =>
