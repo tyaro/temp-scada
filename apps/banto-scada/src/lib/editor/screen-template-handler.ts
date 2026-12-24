@@ -209,6 +209,32 @@ export function applyScreenTemplateCommand(
     if (targets) checkTemplateEquipment(next, screen);
     return "finish";
   }
+  if (command.type === "import-template-rows") {
+    for (const given of command.rows) {
+      let row: ScreenTemplate["instances"][number];
+      if (given.rowId === null) {
+        checkRowLimit(template);
+        row = { id: newId(), values: initialValues(template) };
+        template.instances.push(row);
+      } else row = findRow(template, given.rowId);
+      Object.assign(row.values, given.values);
+      if (given.translations)
+        setTranslations(
+          next,
+          row,
+          given.translations.locale,
+          given.translations.values,
+        );
+      row.equipment = Object.fromEntries(
+        Object.entries({ ...row.equipment, ...given.equipment }).filter(
+          ([, id]) => id,
+        ),
+      );
+    }
+    dropEmptyEquipment(template);
+    checkTemplateEquipment(next, screen);
+    return command.rows.length ? "finish" : "unchanged";
+  }
   if (command.type === "set-template-values") {
     const before = JSON.stringify(
       template.instances.map((row) => row.equipment ?? {}),
@@ -229,23 +255,13 @@ export function applyScreenTemplateCommand(
       Object.assign(findRow(template, rowId).values, values);
     const { translations } = command;
     if (translations) {
-      if (
-        Object.values(translations.values).some((values) =>
-          Object.values(values).some((value) => value !== ""),
-        )
-      )
-        enableProjectTranslation(next);
-      for (const [rowId, values] of Object.entries(translations.values)) {
-        const row = findRow(template, rowId);
-        // 空の訳は「訳なし」（元の値を使う）。
-        row.valueTranslations = {
-          ...row.valueTranslations,
-          [translations.locale]: Object.fromEntries(
-            Object.entries(values).filter(([, value]) => value !== ""),
-          ),
-        };
-        dropEmptyTranslations(row);
-      }
+      for (const [rowId, values] of Object.entries(translations.values))
+        setTranslations(
+          next,
+          findRow(template, rowId),
+          translations.locale,
+          values,
+        );
     }
     return "finish";
   }
@@ -293,6 +309,26 @@ function dropEmptyEquipment(template: ScreenTemplate) {
   if (!template.sharedEquipment?.length) delete template.sharedEquipment;
   for (const row of template.instances)
     if (!Object.keys(row.equipment ?? {}).length) delete row.equipment;
+}
+
+/** 行の訳のうち、書いた引数だけを変える。空の文字は「訳なし」（元の値を使う）。 */
+function setTranslations(
+  next: Project,
+  row: ScreenTemplate["instances"][number],
+  locale: ProjectLocale,
+  values: Record<string, string>,
+) {
+  if (Object.values(values).some((value) => value !== ""))
+    enableProjectTranslation(next);
+  row.valueTranslations = {
+    ...row.valueTranslations,
+    [locale]: Object.fromEntries(
+      Object.entries({ ...row.valueTranslations?.[locale], ...values }).filter(
+        ([, value]) => value !== "",
+      ),
+    ),
+  };
+  dropEmptyTranslations(row);
 }
 
 function dropEmptyTranslations(row: ScreenTemplate["instances"][number]) {

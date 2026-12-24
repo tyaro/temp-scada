@@ -185,6 +185,23 @@ export type ScreenTemplateCommand = { screenId: string } & (
       equipment?: Record<string, string>;
     }
   | {
+      /** CSV の取り込み（#536 T3）。行は消さない。 */
+      type: "import-template-rows";
+      rows: {
+        /** 変える行。`null` は新しい行として末尾に足す。 */
+        rowId: string | null;
+        /** 書いた引数だけを変える。 */
+        values: Record<string, string>;
+        /** 空の文字は訳を消す。 */
+        translations?: {
+          locale: ProjectLocale;
+          values: Record<string, string>;
+        };
+        /** ひな形に置いた機器の id → 行の機器の id（空は対応を消す）。 */
+        equipment?: Record<string, string>;
+      }[];
+    }
+  | {
       type: "set-template-equipment";
       /** ひな形に置く（置いた）機器。 */
       equipmentId: string;
@@ -598,6 +615,7 @@ const commandScopes = {
   "remove-template-row": "screen",
   "move-template-row": "screen",
   "set-template-equipment": "screen",
+  "import-template-rows": "screen",
   "set-template-values": "screen",
   "add-screen-view": "object",
   "add-image": "object",
@@ -712,6 +730,7 @@ const templateCommands: Record<ScreenTemplateCommand["type"], true> = {
   "remove-template-row": true,
   "move-template-row": true,
   "set-template-equipment": true,
+  "import-template-rows": true,
   "set-template-values": true,
 };
 

@@ -235,6 +235,8 @@ native payloadの読取、snapshot／lease確保、Promise付きClipboardItemの
 
 機器の置き換え（T2）: 検査と置き換え先の決定は Rust `EquipmentRows`、TS `equipmentRows`（同じ文言）。機器を指す項目は `equipmentId` という名前で探すので、部品に機器を指す別の名前の項目を足すときは、ここにも足す（漏れると行のページが代表の機器へ書く）。host の試験は `operation_write/tests.rs` の `a_template_page_writes_only_to_its_own_equipment`。表の機器の列・候補は `designer/template-equipment.ts`、行を足すときに選ぶ欄は `designer/TemplateEquipmentPicker.svelte`、コマンドは `set-template-equipment` と、行の追加・複製・`set-template-values` の `equipment`。Designer の模擬の操作は `App.svelte` の `simulatedProject`（展開後のページと、表示中のひな形）と照合する。
 
+表の CSV（T3）: 書き出しと、取り込みの計画（足す行・変わる行・問題）は `designer/template-csv.ts` の純関数、画面は `designer/TemplateCsv.svelte`、適用は `import-template-rows`。CSV の読み方は機器の表と同じ `equipment-io-csv.ts` を使う。
+
 編集（T1c）: コマンドは `editor/commands.ts` の `ScreenTemplateCommand`、処理は `editor/screen-template-handler.ts`。画面の削除と行の削除が同じ使用先の検査（`assertScreenUnused`）を使う。引数を書ける場所の走査は展開と共通の `rewriteTemplateTexts` だけにあり、名前の変更・削除・`{{ }}` への書き直しもこれを通す（場所を足すときはここだけ直せば編集にも効く）。表は `designer/ScreenTemplateTable.svelte`、値のフォームは種類 `screen-template`（`designer/forms/screen-template-form.ts`）。保存した形の `project.screens` には行のページが無いので、行き先として画面の id を確かめるときは `hasPage`、ページの名前や中身を引くときは展開後（`App.svelte` の `operatorProject`、ひな形も要るなら `referenceScreens`・`templateReferenceProject`）を使う。表示する行は `App.svelte` の `templateRows`（表示だけの状態）で、描画（キャンバス・ミニマップ・読取りの状態）には `shownScreen`（`templateRowScreen`。id はひな形のまま）、編集・Inspector・レイヤーには保存した形の `screen` を渡す。入力欄の下の結果は `designer/TemplateResult.svelte` を欄の直後に置く（直前の兄弟要素の欄を読む。行は `designer/template-row.ts` の context）。引数を書ける欄を足したら、これも置く。試験は `screen-template-handler.test.ts` と `e2e/screen-template-edit.spec.ts`。
 
 ## Projectファイルの現行境界
