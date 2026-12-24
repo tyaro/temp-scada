@@ -21,6 +21,29 @@ export function templateEquipmentColumns(
   ].filter((id) => !shared.has(id));
 }
 
+/**
+ * 行のページに、その機器の部品が出るかを答える関数を作る（まだ置いていない機器は出る
+ * ものとする）。画面の部品をたどるのは 1 回だけで、行ごとには機器を持つ部品だけを見る
+ * （行と機器の多い表で、表のセルを何度もたどらない。#674 レビュー）。
+ */
+export function equipmentNeeds(screen: Pick<Screen, "objects">) {
+  const owners = screen.objects.flatMap((object) => {
+    const ids = screenEquipmentIds({ objects: [object] });
+    return ids.length ? [{ objectId: object.id, ids }] : [];
+  });
+  const placed = new Set(owners.flatMap(({ ids }) => ids));
+  return (
+    row?: Pick<ScreenTemplate["instances"][number], "hiddenObjectIds">,
+  ) => {
+    const hidden = new Set(row?.hiddenObjectIds);
+    if (!hidden.size) return () => true;
+    const shown = new Set(
+      owners.flatMap(({ objectId, ids }) => (hidden.has(objectId) ? [] : ids)),
+    );
+    return (from: string) => shown.has(from) || !placed.has(from);
+  };
+}
+
 /** 同じ種別の機器（`from` の置き換え先に選べるもの）。 */
 export function sameTypeEquipment(
   project: Pick<Project, "equipment">,

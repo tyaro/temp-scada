@@ -282,9 +282,17 @@ export function templateRowLookup(row: ScreenTemplateInstance): Lookup {
 export function templateRowScreen(
   screen: Screen,
   row: ScreenTemplateInstance,
+  mode: "edit" | "preview" = "edit",
 ): Screen {
   const shown = structuredClone(screen);
   delete shown.template;
+  // 隠した部品は、プレビューでは運転表示のページと同じく取り除く。編集では、選択と
+  // 部品どうしの参照を保つため、見えなくするだけにする。
+  const hidden = new Set(row.hiddenObjectIds);
+  if (mode === "preview") hideObjects(shown, row);
+  else
+    for (const object of shown.objects)
+      if (hidden.has(object.id)) object.visible = false;
   // 共通の機器と、対応の無い機器はそのまま（対応の漏れは Project の検査が拒否する）。
   const shared = new Set(screen.template?.sharedEquipment);
   const targets = new Map(Object.entries(row.equipment ?? {}));

@@ -6,6 +6,7 @@
   import type { createDraftGuard } from "./drafts.svelte";
   import { templateTranslationLocale } from "./forms/screen-template-form";
   import {
+    equipmentNeeds,
     sameTypeEquipment,
     templateEquipmentColumns,
   } from "./template-equipment";
@@ -81,19 +82,40 @@
     const item = project.equipment?.find(({ id }) => id === equipmentId);
     return item ? item.code : "（見つからない機器）";
   };
-  const pickFields = $derived(
-    picking?.kind === "column"
-      ? template.instances.map((row, index) => ({
-          key: row.id,
-          label: `${index + 1} 行目`,
-          from: (picking as { from: string }).from,
-        }))
-      : columns.map((from) => ({
-          key: from,
-          label: equipmentLabel(from),
-          from,
-        })),
-  );
+  const needs = $derived(equipmentNeeds(screen));
+  /** 行を足す・写すときに選ぶ機器。写す行で隠した部品だけが使う機器は聞かない。 */
+  const rowColumns = (copyOf?: string) => {
+    const row = template.instances.find(({ id }) => id === copyOf);
+    return columns.filter(needs(row));
+  };
+  /** 選ぶ欄に渡す表。隠した部品だけが使う機器の対応は、使用中と数えない。 */
+  const pickTemplate = $derived({
+    ...template,
+    instances: template.instances.map((row) => {
+      const needed = needs(row);
+      return {
+        ...row,
+        equipment: Object.fromEntries(
+          Object.entries(row.equipment ?? {}).filter(([from]) => needed(from)),
+        ),
+      };
+    }),
+  });
+  const pickFields = $derived.by(() => {
+    if (picking?.kind === "column") {
+      const { from } = picking;
+      return template.instances.flatMap((row, index) =>
+        needs(row)(from)
+          ? [{ key: row.id, label: `${index + 1} 行目`, from }]
+          : [],
+      );
+    }
+    return rowColumns(picking?.copyOf).map((from) => ({
+      key: from,
+      label: equipmentLabel(from),
+      from,
+    }));
+  });
   const pickTitle = $derived.by(() => {
     if (picking?.kind === "column")
       return `機器「${equipmentLabel(picking.from)}」を行ごとに選ぶ`;
@@ -110,8 +132,8 @@
     if (drafts.allow(run)) run();
   }
   function addRow(copyOf?: string) {
-    if (columns.length) picking = { kind: "row", copyOf };
-    else insertRow(copyOf);
+    if (rowColumns(copyOf).length) picking = { kind: "row", copyOf };
+    else insertRow(copyOf, columns.length ? {} : undefined);
   }
   function insertRow(copyOf?: string, equipment?: Record<string, string>) {
     return edit(
@@ -332,7 +354,7 @@
     {#key picking}
       <TemplateEquipmentPicker
         {project}
-        {template}
+        template={pickTemplate}
         title={pickTitle}
         fields={pickFields}
         confirm={picking.kind === "column"
@@ -373,7 +395,11 @@
         <tbody>
           {#each template.instances as row, index (row.id)}
             <tr data-template-row={row.id}>
-              <th scope="row">{index + 1}</th>
+              <th scope="row"
+                >{index + 1}{#if row.hiddenObjectIds}<small
+                    >（{row.hiddenObjectIds.length} 個を隠す）</small
+                  >{/if}</th
+              >
               {#each names as name (name)}
                 <td
                   ><input
