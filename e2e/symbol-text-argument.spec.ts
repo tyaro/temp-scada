@@ -1,6 +1,7 @@
-import { test, expect, type Locator } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import sample from "../examples/symbol-text-argument.project.json" with { type: "json" };
-import { chooseTheme, mainCanvas } from "./helpers/designer";
+import equipmentSample from "../examples/equipment-property.project.json" with { type: "json" };
+import { chooseTheme, mainCanvas, selectPanel } from "./helpers/designer";
 import { openProject } from "./helpers/project-files";
 
 // Symbol の配置ごとの文言（#345 A1）。仕様: docs/design/graphics/symbol-text-argument.md
@@ -111,4 +112,78 @@ test("ひな形のページごとに、札の文言が変わる", async ({ page 
   await expect.poll(shown).toEqual(["3号機 へ"]);
   await page.getByLabel("表示言語").selectOption("en");
   await expect.poll(shown).toEqual(["To Unit 3"]);
+});
+
+const dest = sample.symbols[0].textArguments[0].id;
+const long = "第1工場 東棟 2階 北側 第6工程の受入れ口へ";
+/** 同じ ID のまま中身だけを替えた Project を開き直す。 */
+const reopen = (page: Page, edit: (project: any) => void) => {
+  const project = structuredClone(sample) as any;
+  edit(project);
+  return openProject(page, {
+    name: "symbol-text-argument.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(project)),
+  });
+};
+
+test("省略の説明は、文字を描かなくなった配置に残らない", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  // 値は札だけ。札が消えると、説明を知らせ直す子が無い。
+  await reopen(page, (project) => {
+    project.screens[0].objects[2].shape.textValues = { [dest]: { text: long } };
+  });
+  const canvas = mainCanvas(page);
+  const title = canvas.locator(`[data-object-id="${id(2)}"] > title`);
+  await expect(title).toHaveText(`省略表示 · ${long}`);
+  await selectPanel(page, "プロジェクト");
+  await page.getByRole("button", { name: "定義を編集", exact: true }).click();
+  await selectPanel(page, "レイヤー");
+  await page.locator(`button[data-layer-id="${plate.id}"]`).click();
+  await page.keyboard.press("Delete");
+  await expect(page.locator(`button[data-layer-id="${plate.id}"]`)).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "画面へ戻る", exact: true }).click();
+  await expect.poll(() => words(canvas, 2)).toEqual(["", "No. -"]);
+  await expect(title).toHaveCount(0);
+  // 札が戻れば、説明も戻る。
+  await page.getByRole("button", { name: "元に戻す", exact: true }).click();
+  await expect(title).toHaveText(`省略表示 · ${long}`);
+  await page.getByRole("button", { name: "やり直す", exact: true }).click();
+  await expect.poll(() => words(canvas, 2)).toEqual(["", "No. -"]);
+  await expect(title).toHaveCount(0);
+});
+
+test("機器を関連付けた配置の説明は 1 つの title にまとめる", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  await reopen(page, (project) => {
+    project.equipmentTypes = equipmentSample.equipmentTypes;
+    project.equipment = equipmentSample.equipment;
+    project.screens[0].objects[6].shape.equipmentId =
+      equipmentSample.equipment[0].id;
+    project.screens[0].objects[6].shape.textValues[dest] = {
+      text: long,
+      textTranslations: { en: "Inlet" },
+    };
+  });
+  await page
+    .getByRole("button", { name: "表示プレビュー", exact: true })
+    .click();
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  const title = page.locator(
+    `[data-operator-region=main] [data-object-id="${id(6)}"] > title`,
+  );
+  // 先頭の 1 つしか出ないので、機器の説明と省略の全文を行で並べる。
+  await expect
+    .poll(() => title.allTextContents())
+    .toEqual([`P-101 循環ポンプ\n省略表示 · ${long}`]);
+  await page.getByLabel("表示言語").selectOption("en");
+  await expect
+    .poll(() => title.allTextContents())
+    .toEqual(["P-101 循環ポンプ"]);
 });
