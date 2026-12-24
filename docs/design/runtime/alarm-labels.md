@@ -22,7 +22,7 @@
 
 ## 2. 上流へ確かめること
 
-上流の設計書（`docs/alarm-server/alarm-server-design.md`、main `3cffa415`、2026-12-24 に読んだ）と照らして残ったもの。
+上流の設計書（`docs/alarm-server/alarm-server-design.md`、main `3cffa415`、2026-12-24 に読んだ）と照らして残ったもの。[banto-industrial#1659](https://github.com/tyaro/banto-industrial/issues/1659) で尋ねている。
 
 1. **保守・通知・工程の出来事（「立上げ開始」「攪拌開始」など）を、警報サーバーに載せてよいか。** 上流の決定は「確認の要るものは警報サーバー」（A2）と「現場の警報だけを持つ」（A11）。どちらも PLC の bit だが、確認は要らず、工程の出来事は警報でもない。載せないなら、別の置き場と口が要り、D6 を考え直す。
 2. **種別の持たせ方。** `labels` の決まったキー（案: `class`）に入れ、`severity` と `ackMode` は今の値のまま使うか、上流に正式な欄を作るか。ほかの利用側（LEAPS・ヒストリアン）も同じキーを使うかをそろえたい。
