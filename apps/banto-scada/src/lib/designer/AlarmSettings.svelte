@@ -7,6 +7,7 @@
     newAlarmDefinition,
     type AlarmDefinition,
   } from "../alarms";
+  import AlarmCsv from "./AlarmCsv.svelte";
   import { alarmDefinitionFormValues } from "./forms/alarm-definition-form";
   import { newId } from "../editor/model-helpers";
   import type { Project } from "../project";
@@ -20,6 +21,7 @@
     drafts,
     disabled,
     tagNames = [],
+    tags,
     problemRows = new Map(),
     oncommand,
     onsubmit,
@@ -30,6 +32,8 @@
     disabled: boolean;
     /** 入力候補（タグ一覧の外部名）。 */
     tagNames?: readonly string[];
+    /** 型を確かめるタグ一覧。無いときは型を確かめない。 */
+    tags?: readonly { externalName: string; type: string }[];
     /** 警報サーバーが受け付けなかった保存済みの Project の行（0 始まり）と、その文（§4）。 */
     problemRows?: ReadonlyMap<string, readonly string[]>;
     oncommand: (command: EditCommand) => boolean;
@@ -161,6 +165,7 @@
         >bit の警報を追加</button
       >
     </div>
+    <AlarmCsv {project} {disabled} {tags} settled={guard} edit={oncommand} />
     {#if definitions.length}
       <div class="scroll">
         <table aria-label="警報の定義">

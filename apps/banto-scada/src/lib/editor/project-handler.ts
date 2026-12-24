@@ -41,6 +41,7 @@ export function applyProjectCommand(
     case "update-alarm-definition":
     case "duplicate-alarm-definition":
     case "remove-alarm-definition":
+    case "import-alarm-definitions":
     case "set-alarm-blink":
       applyAlarmCommand(next, command);
       return;

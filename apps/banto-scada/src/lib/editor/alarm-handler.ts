@@ -9,6 +9,7 @@ import type { Project } from "../project";
 import { validateAlarmBadgeTarget } from "../alarm-badge";
 import { alarmReferences, validateAlarmColorTarget } from "../alarm-references";
 import type { ProjectCommand } from "./commands";
+import { newId } from "./model-helpers";
 
 type AlarmCommand = Extract<
   ProjectCommand,
@@ -18,6 +19,7 @@ type AlarmCommand = Extract<
       | "update-alarm-definition"
       | "duplicate-alarm-definition"
       | "remove-alarm-definition"
+      | "import-alarm-definitions"
       | "set-alarm-blink";
   }
 >;
@@ -72,6 +74,14 @@ export function applyAlarmCommand(next: Project, command: AlarmCommand): void {
     }
     case "remove-alarm-definition":
       definitions.splice(index(command.definitionId), 1);
+      break;
+    case "import-alarm-definitions":
+      for (const row of command.definitions) {
+        const definition = structuredClone(row);
+        if (definition.id) definitions[index(definition.id)] = definition;
+        else definitions.push({ ...definition, id: newId() });
+        if (hasAlarmTranslation(definition)) enableProjectTranslation(next);
+      }
       break;
     case "set-alarm-blink":
       alarms.blinkUnacked = command.blinkUnacked;

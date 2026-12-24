@@ -549,6 +549,8 @@ export type ProjectCommand =
   | { type: "update-alarm-definition"; definition: AlarmDefinition }
   | { type: "duplicate-alarm-definition"; definitionId: string; id: string }
   | { type: "remove-alarm-definition"; definitionId: string }
+  /** CSV の取込（#480）。id が空の定義は新しい id で末尾に足し、ほかは同じ id を置き換える。 */
+  | { type: "import-alarm-definitions"; definitions: AlarmDefinition[] }
   | { type: "set-alarm-blink"; blinkUnacked: boolean }
   /** server の自動の処理（S10b A3-3）。追加・複製は呼び出し側で id を決める。 */
   | { type: "add-automation"; automation: Automation }
@@ -690,6 +692,7 @@ const commandScopes = {
   "update-alarm-definition": "project",
   "duplicate-alarm-definition": "project",
   "remove-alarm-definition": "project",
+  "import-alarm-definitions": "project",
   "set-alarm-blink": "project",
   "add-automation": "project",
   "update-automation": "project",
