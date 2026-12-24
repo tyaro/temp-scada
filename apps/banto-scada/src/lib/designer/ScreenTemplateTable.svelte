@@ -6,7 +6,7 @@
   import type { createDraftGuard } from "./drafts.svelte";
   import { templateTranslationLocale } from "./forms/screen-template-form";
   import {
-    rowNeedsEquipment,
+    equipmentNeeds,
     sameTypeEquipment,
     templateEquipmentColumns,
   } from "./template-equipment";
@@ -82,28 +82,30 @@
     const item = project.equipment?.find(({ id }) => id === equipmentId);
     return item ? item.code : "（見つからない機器）";
   };
+  const needs = $derived(equipmentNeeds(screen));
   /** 行を足す・写すときに選ぶ機器。写す行で隠した部品だけが使う機器は聞かない。 */
   const rowColumns = (copyOf?: string) => {
     const row = template.instances.find(({ id }) => id === copyOf);
-    return columns.filter((from) => rowNeedsEquipment(screen, row, from));
+    return columns.filter(needs(row));
   };
   /** 選ぶ欄に渡す表。隠した部品だけが使う機器の対応は、使用中と数えない。 */
   const pickTemplate = $derived({
     ...template,
-    instances: template.instances.map((row) => ({
-      ...row,
-      equipment: Object.fromEntries(
-        Object.entries(row.equipment ?? {}).filter(([from]) =>
-          rowNeedsEquipment(screen, row, from),
+    instances: template.instances.map((row) => {
+      const needed = needs(row);
+      return {
+        ...row,
+        equipment: Object.fromEntries(
+          Object.entries(row.equipment ?? {}).filter(([from]) => needed(from)),
         ),
-      ),
-    })),
+      };
+    }),
   });
   const pickFields = $derived.by(() => {
     if (picking?.kind === "column") {
       const { from } = picking;
       return template.instances.flatMap((row, index) =>
-        rowNeedsEquipment(screen, row, from)
+        needs(row)(from)
           ? [{ key: row.id, label: `${index + 1} 行目`, from }]
           : [],
       );

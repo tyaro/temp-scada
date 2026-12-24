@@ -7,7 +7,7 @@ import { bindingReferences } from "../binding-references";
 import { applyCommand, type EditCommand } from "../editor";
 import { copyObjectSnapshot } from "../clipboard";
 import {
-  rowNeedsEquipment,
+  equipmentNeeds,
   templateEquipmentProblem,
   suggestTemplateEquipment,
   templateEquipmentColumns,
@@ -666,10 +666,10 @@ describe("行ごとに隠す部品（T4）", () => {
       { id: "a", shape: { type: "symbol", equipmentId: "pump" } },
       { id: "b", shape: { type: "symbol", equipmentId: "valve" } },
       { id: "c", shape: { type: "symbol", equipmentId: "valve" } },
-    ] as unknown as Parameters<typeof rowNeedsEquipment>[0]["objects"];
+    ] as unknown as Parameters<typeof equipmentNeeds>[0]["objects"];
     const row = { id: "r", values: {}, hiddenObjectIds: ["a", "b"] };
     const needs = (from: string, of?: typeof row) =>
-      rowNeedsEquipment({ objects }, of, from);
+      equipmentNeeds({ objects })(of)(from);
     expect(needs("pump", row)).toBe(false);
     expect(needs("valve", row)).toBe(true);
     expect(needs("notPlaced", row)).toBe(true);
@@ -716,5 +716,26 @@ describe("行ごとに隠す部品（T4）", () => {
     expect(() => parseProject(JSON.stringify(shown))).toThrow(
       "は 2 行目でも使っています",
     );
+  });
+  it("行と機器が多くても、表のセルをたどるのは 1 回（#674 レビュー）", () => {
+    let reads = 0;
+    const cells = Array.from({ length: 100 }, (_, r) =>
+      Array.from({ length: 32 }, (_, c) => ({
+        get equipmentSlot() {
+          reads++;
+          return { equipmentId: `e${(r * 32 + c) % 100}`, slotName: "run" };
+        },
+      })),
+    );
+    const objects = [
+      { id: "table", shape: { type: "table", cells } },
+      { id: "extra", shape: { type: "symbol", equipmentId: "e100" } },
+    ] as unknown as Parameters<typeof equipmentNeeds>[0]["objects"];
+    const needs = equipmentNeeds({ objects });
+    for (let n = 0; n < 99; n++) {
+      const needed = needs({ hiddenObjectIds: ["extra"] });
+      for (let e = 0; e <= 100; e++) expect(needed(`e${e}`)).toBe(e < 100);
+    }
+    expect(reads).toBe(3200);
   });
 });
