@@ -2473,6 +2473,34 @@ mod tests {
         }
     }
     #[test]
+    fn rectangle_form_shares_the_browser_contract() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../../examples/rectangle-form-cases.json"))
+                .unwrap();
+        for case in cases.as_array().unwrap() {
+            let mut value: Value =
+                serde_json::from_str(include_str!("../../../examples/process.project.json"))
+                    .unwrap();
+            let target = "/screens/0/objects/2/shape";
+            *value.pointer_mut(target).unwrap() = case["shape"].clone();
+            let result = Project::from_json(&value.to_string());
+            assert_eq!(
+                result.is_ok(),
+                case["valid"].as_bool().unwrap(),
+                "{}: {:?}",
+                case["name"],
+                result.err()
+            );
+            if let Ok(project) = result {
+                let again = Project::from_json(&project.to_json()).unwrap();
+                assert_eq!(
+                    again.as_value().pointer(target).unwrap()["form"],
+                    case["shape"]["form"]
+                );
+            }
+        }
+    }
+    #[test]
     fn shape_label_shares_the_browser_contract() {
         let cases: Value =
             serde_json::from_str(include_str!("../../../examples/shape-label-cases.json")).unwrap();

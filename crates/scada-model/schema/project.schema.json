@@ -473,6 +473,7 @@
                 "type": {
                   "const": "rectangle"
                 },
+                "form": { "$ref": "#/$defs/rectangleForm" },
                 "paint": {
                   "$ref": "#/$defs/shapePaint"
                 },
@@ -1719,6 +1720,28 @@
       },
       "required": ["fontSize", "fontWeight", "align"],
       "additionalProperties": false
+    },
+    "rectangleForm": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "rounded" },
+            "ratio": { "type": "number", "exclusiveMinimum": 0, "maximum": 0.5 }
+          },
+          "required": ["type", "ratio"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "sideLines" },
+            "inset": { "type": "number", "minimum": 1, "maximum": 1000 }
+          },
+          "required": ["type", "inset"],
+          "additionalProperties": false
+        }
+      ]
     },
     "shapeLabel": {
       "type": "object",

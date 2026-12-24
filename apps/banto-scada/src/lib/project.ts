@@ -371,6 +371,12 @@ export interface AlarmBannerShape {
   type: "alarmBanner";
   style: Pick<TextStyle, "fontSize" | "fontWeight">;
 }
+/**
+ * 矩形の形（Issue #344）。省くと角のある矩形。`rounded` は角の丸み（短い辺に対する割合。
+ * 0.5 で端が半円の端子）、`sideLines` は両脇の縦線（枠の左右からの距離、画面の単位）。
+ */
+export type RectangleForm =
+  { type: "rounded"; ratio: number } | { type: "sideLines"; inset: number };
 export type SymbolColorMode = "monochrome" | "definition";
 export interface LayoutObject extends BaseObject {
   width: number;
@@ -378,6 +384,7 @@ export interface LayoutObject extends BaseObject {
   shape:
     | {
         type: "rectangle";
+        form?: RectangleForm;
         paint: ShapePaint;
         stateColor?: StateColor;
         label?: ShapeLabel;

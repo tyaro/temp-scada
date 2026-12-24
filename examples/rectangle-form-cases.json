@@ -1,0 +1,437 @@
+[
+  {
+    "name": "角丸",
+    "valid": true,
+    "shape": {
+      "type": "rectangle",
+      "form": {
+        "type": "rounded",
+        "ratio": 0.2
+      },
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "端が半円（上限）",
+    "valid": true,
+    "shape": {
+      "type": "rectangle",
+      "form": {
+        "type": "rounded",
+        "ratio": 0.5
+      },
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "両脇の縦線",
+    "valid": true,
+    "shape": {
+      "type": "rectangle",
+      "form": {
+        "type": "sideLines",
+        "inset": 12
+      },
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "縦線の下限",
+    "valid": true,
+    "shape": {
+      "type": "rectangle",
+      "form": {
+        "type": "sideLines",
+        "inset": 1
+      },
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "縦線の上限",
+    "valid": true,
+    "shape": {
+      "type": "rectangle",
+      "form": {
+        "type": "sideLines",
+        "inset": 1000
+      },
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "角丸の割合が 0",
+    "valid": false,
+    "shape": {
+      "type": "rectangle",
+      "form": {
+        "type": "rounded",
+        "ratio": 0
+      },
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "角丸の割合が上限超え",
+    "valid": false,
+    "shape": {
+      "type": "rectangle",
+      "form": {
+        "type": "rounded",
+        "ratio": 0.51
+      },
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "角丸の割合が文字列",
+    "valid": false,
+    "shape": {
+      "type": "rectangle",
+      "form": {
+        "type": "rounded",
+        "ratio": "0.2"
+      },
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "角丸の割合が無い",
+    "valid": false,
+    "shape": {
+      "type": "rectangle",
+      "form": {
+        "type": "rounded"
+      },
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "縦線の距離が下限未満",
+    "valid": false,
+    "shape": {
+      "type": "rectangle",
+      "form": {
+        "type": "sideLines",
+        "inset": 0.5
+      },
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "縦線の距離が上限超え",
+    "valid": false,
+    "shape": {
+      "type": "rectangle",
+      "form": {
+        "type": "sideLines",
+        "inset": 1001
+      },
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "縦線の距離が無い",
+    "valid": false,
+    "shape": {
+      "type": "rectangle",
+      "form": {
+        "type": "sideLines"
+      },
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "角丸に縦線の項目",
+    "valid": false,
+    "shape": {
+      "type": "rectangle",
+      "form": {
+        "type": "rounded",
+        "ratio": 0.2,
+        "inset": 12
+      },
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "知らない形",
+    "valid": false,
+    "shape": {
+      "type": "rectangle",
+      "form": {
+        "type": "cut",
+        "ratio": 0.2
+      },
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "form が null",
+    "valid": false,
+    "shape": {
+      "type": "rectangle",
+      "form": null,
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "楕円の form",
+    "valid": false,
+    "shape": {
+      "type": "ellipse",
+      "form": {
+        "type": "rounded",
+        "ratio": 0.2
+      },
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "多角形の form",
+    "valid": false,
+    "shape": {
+      "type": "polygon",
+      "points": [
+        {
+          "x": 0,
+          "y": 1
+        },
+        {
+          "x": 0.5,
+          "y": 0
+        },
+        {
+          "x": 1,
+          "y": 1
+        }
+      ],
+      "form": {
+        "type": "sideLines",
+        "inset": 12
+      },
+      "paint": {
+        "fill": {
+          "enabled": true,
+          "paint": {
+            "type": "solid",
+            "color": "#83bfcd",
+            "alpha": 1
+          }
+        },
+        "stroke": {
+          "color": "#112233",
+          "width": 2
+        }
+      }
+    }
+  }
+]
