@@ -31,8 +31,10 @@
         y="5"
         width="18"
         height="14"
-        rx="1"
-      />
+        rx={object.shape.form?.type === "rounded" ? 6 : 1}
+      />{#if object.shape.form?.type === "sideLines"}<path
+          d="M7 5V19M17 5V19"
+        />{/if}
     {:else if object.shape.type === "ellipse"}<ellipse
         cx="12"
         cy="12"

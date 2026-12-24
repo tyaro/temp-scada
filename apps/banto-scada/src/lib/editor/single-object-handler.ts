@@ -174,6 +174,7 @@ export function applySingleObjectCommand(
       trendId,
       colorMode,
       paint,
+      rectangleForm,
       rotation,
       flipX,
       flipY,
@@ -251,6 +252,12 @@ export function applySingleObjectCommand(
       if (!isAreaShape(object.shape))
         throw new Error("塗りと枠線は矩形と楕円にだけ設定できます");
       object.shape.paint = structuredClone(paint);
+    }
+    if (rectangleForm !== undefined) {
+      if (object.shape.type !== "rectangle")
+        throw new Error("形は矩形にだけ設定できます");
+      if (rectangleForm === null) delete object.shape.form;
+      else object.shape.form = structuredClone(rectangleForm);
     }
     if (colorMode !== undefined) {
       if (object.shape.type !== "symbol" || definitionId)

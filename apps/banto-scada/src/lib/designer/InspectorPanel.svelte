@@ -26,6 +26,7 @@
   } from "../connections";
   import ImageCrop from "./ImageCrop.svelte";
   import ShapePaint from "./ShapePaint.svelte";
+  import RectangleForm from "./RectangleForm.svelte";
   import ShapeLabel from "./ShapeLabel.svelte";
   import ShapeLabelDisplay from "./ShapeLabelDisplay.svelte";
   import { labelCanvasBackground } from "../shape-label";
@@ -766,6 +767,15 @@
           <ShapePaint
             paint={selected.shape.paint}
             objectId={selected.id}
+            targetKey={`${generation}:${screen.id}:${activeDefinition}`}
+            locked={selectionLocked}
+            {drafts}
+            onsubmit={properties}
+          />
+        {/if}
+        {#if selected.shape.type === "rectangle"}
+          <RectangleForm
+            object={selected}
             targetKey={`${generation}:${screen.id}:${activeDefinition}`}
             locked={selectionLocked}
             {drafts}

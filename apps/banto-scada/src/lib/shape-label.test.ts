@@ -489,8 +489,15 @@ describe("フロー図のサンプル（#305 L3）", () => {
       "label" in o.shape && typeof o.shape.label === "object";
     const vertices = (o: ScreenObject) =>
       o.shape.type === "polygon" ? o.shape.points.length : 0;
-    expect(kinds("rectangle", labelled)).toHaveLength(10);
-    expect(kinds("ellipse", labelled)).toHaveLength(2);
+    expect(kinds("rectangle", labelled)).toHaveLength(12);
+    const form = (type: string) =>
+      kinds(
+        "rectangle",
+        (o) => o.shape.type === "rectangle" && o.shape.form?.type === type,
+      );
+    // 端子は角丸、工程の箱のうち 2 個は両脇に縦線（#344）。
+    expect(form("rounded")).toHaveLength(2);
+    expect(form("sideLines")).toHaveLength(2);
     expect(
       kinds("polygon", (o) => labelled(o) && vertices(o) === 4),
     ).toHaveLength(4);

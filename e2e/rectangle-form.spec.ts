@@ -53,7 +53,7 @@ for (const theme of ["light", "dark"])
     await expect(lines).toHaveAttribute("d", "M16 0V80M184 0V80");
     await expect(lines).toHaveAttribute("stroke", "#112233");
     await expect(lines).toHaveAttribute("stroke-width", "3");
-    await expect(text(1)).toHaveAttribute("width", "168");
+    await expect(text(1)).toHaveAttribute("width", "165");
     // 枠線の無い箱は、縦線も引かない。
     await expect(box(2).locator("[data-side-lines]")).toHaveCount(0);
   });

@@ -3,7 +3,11 @@ import type { RectangleForm } from "./project";
 interface Frame {
   width: number;
   height: number;
-  shape: { type: string; form?: RectangleForm };
+  shape: {
+    type: string;
+    form?: RectangleForm;
+    paint?: { stroke?: { width: number } | null };
+  };
 }
 const formOf = (object: Frame) =>
   object.shape.type === "rectangle" ? object.shape.form : undefined;
@@ -28,11 +32,16 @@ export function sideLineInset(object: Frame): number {
 }
 
 /**
- * 文字の領域を左右から狭める量。縦線の内側に収め、角丸では角の丸みにかからない分だけ狭める
+ * 文字の領域を左右から狭める量。縦線の内側（線の太さの半分も除く。枠の幅の 8 分の 3 まで）に収め、角丸では角の丸みにかからない分だけ狭める
  * （四分円に内接する正方形の角の位置）。上下は狭めない。
  */
 export function rectangleLabelInset(object: Frame): number {
-  return sideLineInset(object) + cornerRadius(object) * (1 - Math.SQRT1_2);
+  const side = sideLineInset(object);
+  if (side) {
+    const half = (object.shape.paint?.stroke?.width ?? 0) / 2;
+    return Math.min(side + half, (object.width * 3) / 8);
+  }
+  return cornerRadius(object) * (1 - Math.SQRT1_2);
 }
 
 /**

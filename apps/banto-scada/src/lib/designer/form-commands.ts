@@ -74,6 +74,7 @@ import {
 } from "./forms/project-form";
 import { moveFormCommand } from "./forms/move-form";
 import { shapePaintCommand } from "./forms/shape-paint";
+import { rectangleFormCommand } from "./forms/rectangle-form";
 import { shapeLabelCommand } from "./forms/shape-label";
 
 /** 編集コマンドを作るフォームの種類。足したら `FORM_COMMANDS` に handler が要る。 */
@@ -87,6 +88,7 @@ export const COMMAND_FORM_KINDS = [
   "image-fit",
   "image-crop",
   "shape-paint",
+  "rectangle-form",
   "shape-label",
   "shape-label-display",
   "state-color",
@@ -294,6 +296,8 @@ export const FORM_COMMANDS: Record<CommandFormKind, FormCommandHandler> = {
     ),
   "shape-paint": (form, data, c) =>
     shapePaintCommand(objectTarget(form, data), selectedContext(c)),
+  "rectangle-form": (form, data, c) =>
+    rectangleFormCommand(objectTarget(form, data), selectedContext(c)),
   "shape-label": (form, data, c) =>
     shapeLabelCommand(objectTarget(form, data), {
       ...selectedContext(c),

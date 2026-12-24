@@ -6,7 +6,7 @@ const button = (page: Page, name: string) =>
 const palette = (page: Page) =>
   page.getByRole("region", { name: "部品パレット", exact: true });
 
-// 論理図の記号の初期形（#313 P2）。分類「論理・フロー」から 5 つを置け、NOT は NOT と読める。
+// 論理図の記号の初期形（#313 P2）。分類「論理・フロー」の 7 つ（端子と縦線つきの箱は #344）のうち、記号の 5 つを置く。NOT は NOT と読める。
 for (const theme of ["light", "dark"] as const)
   test(`logic symbols are placed from the palette category in ${theme}`, async ({
     page,
@@ -23,7 +23,7 @@ for (const theme of ["light", "dark"] as const)
     });
     await expect(category).toBeVisible();
     await expect(category.getByRole("button", { name: /を追加$/ })).toHaveCount(
-      5,
+      7,
     );
 
     const canvas = mainCanvas(page);

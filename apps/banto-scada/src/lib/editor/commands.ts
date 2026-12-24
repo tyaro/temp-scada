@@ -26,6 +26,7 @@ import type {
   LineArrow,
   LineHopStyle,
   Point,
+  RectangleForm,
   ShapePaint,
   ShapeLabel,
   LevelShape,
@@ -47,6 +48,8 @@ export type AddKind =
   | "diamond"
   | "arrowTag"
   | "manualBox"
+  | "terminal"
+  | "processBox"
   | "logicAnd"
   | "logicOr"
   | "logicNot"
@@ -75,6 +78,8 @@ export interface ObjectPatch {
   fontSize?: number;
   textStyle?: TextStyle;
   paint?: ShapePaint;
+  /** 矩形の形（#344）。null は角のある矩形に戻す。 */
+  rectangleForm?: RectangleForm | null;
   name?: string | null;
   x?: number;
   y?: number;

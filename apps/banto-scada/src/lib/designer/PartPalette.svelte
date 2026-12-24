@@ -4,7 +4,7 @@
   import ContextActions from "./ContextActions.svelte";
   import type { AddKind } from "../editor";
   import {
-    isLogicSymbolKind as isLogicKind,
+    isLogicFlowKind as isLogicKind,
     isPolygonPreset,
     polygonPresetIcon,
   } from "../polygon-presets";
@@ -160,6 +160,20 @@
       keywords: "多角形 手入力 箱 フロー図 工程 polygon manual",
       description:
         "上辺が右上がりの四角形の多角形を描画します。フロー図の手入力の工程に使えます。文字は Inspector の「文字」で入れられます。",
+    },
+    {
+      kind: "terminal",
+      label: "端子を追加",
+      keywords: "端子 開始 終了 角丸 フロー図 矩形 terminal rounded",
+      description:
+        "端が半円の角丸の矩形を描画します。フロー図の開始・終了に使えます。文字と角の丸みは Inspector で変えられます。",
+    },
+    {
+      kind: "processBox",
+      label: "両脇に縦線の箱を追加",
+      keywords: "工程 箱 定義済み 処理 縦線 フロー図 矩形 process",
+      description:
+        "両脇に縦線のある矩形を描画します。フロー図の定義済みの処理に使えます。文字と縦線の位置は Inspector で変えられます。",
     },
     {
       kind: "logicAnd",
@@ -662,6 +676,16 @@
                           width="40"
                           height="28"
                           rx="2"
+                        />
+                      {:else if part.kind === "terminal"}<rect
+                          x="8"
+                          y="11"
+                          width="44"
+                          height="18"
+                          rx="9"
+                        />
+                      {:else if part.kind === "processBox"}<path
+                          d="M8 9H52V31H8ZM15 9V31M45 9V31"
                         />
                       {:else if part.kind === "ellipse"}<ellipse
                           cx="30"

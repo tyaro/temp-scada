@@ -102,6 +102,16 @@
                   height="20"
                   rx="1"
                 />
+              {:else if item.part.type === "basic" && item.part.kind === "terminal"}<rect
+                  x="5"
+                  y="9"
+                  width="30"
+                  height="14"
+                  rx="7"
+                />
+              {:else if item.part.type === "basic" && item.part.kind === "processBox"}<path
+                  d="M6 8H34V24H6ZM11 8V24M29 8V24"
+                />
               {:else if item.part.type === "basic" && item.part.kind === "ellipse"}<ellipse
                   cx="20"
                   cy="16"
