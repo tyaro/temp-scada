@@ -1,11 +1,18 @@
 <script lang="ts">
   import TemplateResult from "./TemplateResult.svelte";
   import { isRearrangingBlur } from "./dock-focus";
-  import { isAreaShape, type ScreenObject } from "../project";
+  import TextArgumentName from "./TextArgumentName.svelte";
+  import { NEW_TEXT_ARGUMENT, textArgumentChoice } from "./forms/text-argument";
+  import {
+    isAreaShape,
+    type ScreenObject,
+    type SymbolDefinition,
+  } from "../project";
   import { shapeLabelFormValues } from "./forms/shape-label";
   import type { createDraftGuard } from "./drafts.svelte";
   let {
     object,
+    definition,
     translationLanguage,
     background,
     targetKey,
@@ -14,6 +21,8 @@
     onsubmit,
   }: {
     object: ScreenObject;
+    /** 共有定義の編集中だけ。配置ごとの文言（#345）の宣言を選べる。 */
+    definition?: SymbolDefinition;
     translationLanguage: string;
     background: string;
     targetKey: string;
@@ -82,7 +91,11 @@
   <h3>文字</h3>
   <fieldset disabled={locked}>
     <label class="banto-field banto-field--stacked"
-      ><span class="banto-field-label">文言</span><textarea
+      ><span class="banto-field-label"
+        >{isAreaShape(object.shape) && object.shape.label?.textArgument
+          ? "既定の文言"
+          : "文言"}</span
+      ><textarea
         class="banto-field-control"
         name="labelText"
         aria-label="図形の文言"
@@ -110,6 +123,28 @@
     {#if stateLabel}<p id="shape-label-translation-note">
         運転表示にはタグの状態文言を表示します。「文字の状態表示」で設定してください。静的な文言の訳は保持されます。
       </p>{/if}
+    {#if definition}
+      <label class="banto-field banto-field--stacked"
+        ><span class="banto-field-label">文言の使い方</span><select
+          class="banto-field-control"
+          name="labelArgument"
+          aria-label="図形の文言の使い方"
+          ><option value="">すべての配置で同じ文言</option><optgroup
+            label="配置ごとの文言"
+            >{#each definition.textArguments ?? [] as argument (argument.id)}<option
+                value={textArgumentChoice(argument.id)}>{argument.name}</option
+              >{/each}<option value={NEW_TEXT_ARGUMENT}>新しく作る…</option
+            ></optgroup
+          ></select
+        ></label
+      >
+      <TextArgumentName
+        {object}
+        {definition}
+        selectName="labelArgument"
+        textName="labelText"
+      />
+    {/if}
     <div class="options">
       <label class="banto-field banto-field--stacked"
         ><span class="banto-field-label">文字サイズ</span><input

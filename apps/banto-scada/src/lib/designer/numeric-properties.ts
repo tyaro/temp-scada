@@ -1,4 +1,5 @@
 import { tableBatchValues } from "./forms/table-batch";
+import { currentTextArgumentChoice } from "./forms/text-argument";
 import { tableCellStateValues } from "./forms/table-cell-states";
 import { placementColor } from "../project";
 import type { ScreenObject } from "../project";
@@ -78,7 +79,9 @@ export function objectFormValues(
     else
       values.slotName = object.shape.equipmentProperty
         ? `@${object.shape.equipmentProperty.field}`
-        : (object.shape.slotBinding?.slotName ?? "");
+        : (object.shape.slotBinding?.slotName ??
+          currentTextArgumentChoice(object));
+    if (definition) values.textArgumentName = "";
     if (definition) values.pressWrite = object.shape.press ?? "";
   }
   if (object.shape.type === "level") {

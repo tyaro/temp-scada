@@ -100,6 +100,7 @@
   import EquipmentBindingTable from "./lib/designer/EquipmentBindingTable.svelte";
   import type { BindingTableChange } from "./lib/equipment-binding-table";
   import SymbolSlots from "./lib/designer/SymbolSlots.svelte";
+  import SymbolTextArguments from "./lib/designer/SymbolTextArguments.svelte";
   import { createDesignerActions } from "./lib/designer/controllers/designer-actions";
   import { createClipboardController } from "./lib/designer/controllers/clipboard.svelte";
   import { createImageImportController } from "./lib/designer/controllers/image-import.svelte";
@@ -2511,6 +2512,22 @@
           "文字の削除と文字の状態表示の変更は同時に適用できません。状態表示の入力を戻してから文字を消してください。",
         );
       }
+      // 差し替えは、名前が同じ宣言へ値を移す。文言の入力は今の定義の宣言に向けたものなので、
+      // 一緒には確定しない（#345）。
+      const symbolTextDraft = forms.find(
+        (form) => form.isConnected && isEditorForm(form, "symbol-text-values"),
+      );
+      if (
+        symbolTextDraft &&
+        objectDraft &&
+        new FormData(objectDraft).get("symbolId") !==
+          symbolTextDraft.dataset.symbolId
+      ) {
+        validatingForm = objectDraft;
+        throw new Error(
+          "Symbol 定義の差し替えと配置ごとの文言の変更は同時に適用できません。どちらかの入力を戻してから適用してください。",
+        );
+      }
       let candidate = project;
       for (const form of forms) {
         validatingForm = form;
@@ -3360,6 +3377,14 @@
   {/if}
   {#if activeDefinition}
     {#key `${workspaceGeneration}:${activeDefinition.id}`}<SymbolSlots
+        definition={activeDefinition}
+        generation={workspaceGeneration}
+        {drafts}
+        onsubmit={submitForm}
+        oncommand={edit}
+      />
+      <SymbolTextArguments
+        {project}
         definition={activeDefinition}
         generation={workspaceGeneration}
         {drafts}

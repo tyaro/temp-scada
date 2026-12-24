@@ -28,6 +28,10 @@
   import ShapePaint from "./ShapePaint.svelte";
   import RectangleForm from "./RectangleForm.svelte";
   import ShapeLabel from "./ShapeLabel.svelte";
+  import SymbolSwapPreview from "./SymbolSwapPreview.svelte";
+  import SymbolTextValues from "./SymbolTextValues.svelte";
+  import TextArgumentName from "./TextArgumentName.svelte";
+  import { NEW_TEXT_ARGUMENT, textArgumentChoice } from "./forms/text-argument";
   import ShapeLabelDisplay from "./ShapeLabelDisplay.svelte";
   import { labelCanvasBackground } from "../shape-label";
   import SelectionColor from "./SelectionColor.svelte";
@@ -1277,7 +1281,11 @@
                   ></label
                 >
                 <label class="full-width banto-field banto-field--stacked"
-                  ><span class="banto-field-label">テキスト</span><textarea
+                  ><span class="banto-field-label"
+                    >{selected.shape.textArgument
+                      ? "既定の文言"
+                      : "テキスト"}</span
+                  ><textarea
                     class="banto-field-control"
                     name="text"
                     aria-label="テキスト"
@@ -1331,10 +1339,24 @@
                         >{#each ("readSlots" in screen ? screen.readSlots : []) ?? [] as slot}<option
                             value={slot.name}>{slot.name} · {slot.type}</option
                           >{/each}</optgroup
+                      >
+                      <optgroup label="配置ごとの文言"
+                        >{#each ("textArguments" in screen ? screen.textArguments : []) ?? [] as argument (argument.id)}<option
+                            value={textArgumentChoice(argument.id)}
+                            >{argument.name}</option
+                          >{/each}<option value={NEW_TEXT_ARGUMENT}
+                          >新しく作る…</option
+                        ></optgroup
                       ></select
                     ></label
                   >
-                  <label class="banto-field full-width"
+                  {#if "objects" in screen}<TextArgumentName
+                      object={selected}
+                      definition={screen}
+                      selectName="slotName"
+                      textName="text"
+                    />{/if}
+                  <label class="banto-field banto-field--stacked full-width"
                     ><span class="banto-field-label">押したとき</span><select
                       class="banto-field-control"
                       name="pressWrite"
@@ -2083,6 +2105,10 @@
                     {/each}
                   </select></label
                 >
+                {#if !activeDefinition}<SymbolSwapPreview
+                    {project}
+                    object={selected}
+                  />{/if}
               {/if}
             </div>
             {#if selected.shape.type === "text" && !activeDefinition}
@@ -2205,6 +2231,19 @@
             />
           {/if}
         </form>
+        {#if selected.shape.type === "symbol" && !activeDefinition}
+          {#key selected.shape.symbolId}
+            <SymbolTextValues
+              {project}
+              object={selected}
+              symbolId={selected.shape.symbolId}
+              targetKey={`${generation}:${screen.id}`}
+              locked={selectionLocked}
+              {drafts}
+              onsubmit={properties}
+            />
+          {/key}
+        {/if}
         <!-- 面の図形の文字（#305 L2）。独立した draft のフォーム。object フォームの適用バーを押し下げないよう後ろに置く。 -->
         {#if isAreaShape(selected.shape)}
           <ShapeLabel
@@ -2212,6 +2251,7 @@
               ? "日本語"
               : "英語"}
             object={selected}
+            definition={activeDefinition ? screen : undefined}
             background={labelCanvasBackground(screen)}
             targetKey={`${generation}:${screen.id}:${activeDefinition}`}
             locked={selectionLocked}

@@ -221,7 +221,7 @@ export function swapSymbol(
   const lost = plan.values.filter(({ target }) => target === undefined);
   if (lost.length && !confirmed)
     throw new Error(
-      `差し替え先に同じ名前の「配置ごとの文言」が無いので、${lost.map(({ name }) => `「${name}」`).join("")}に入れた文言が消えます。先に既定に戻してから差し替えてください。`,
+      `差し替え先に同じ名前の「配置ごとの文言」が無いので、${lost.map(({ name }) => `「${name}」`).join("")}に入れた文言が消えます。消える文言を確かめてから差し替えてください。`,
     );
   object.shape.symbolId = symbolId;
   const moved = plan.values.flatMap(({ target, value }) =>

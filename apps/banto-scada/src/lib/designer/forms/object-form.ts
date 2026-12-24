@@ -1,3 +1,5 @@
+import { isTextArgumentChoice, textArgumentPatch } from "./text-argument";
+import type { SymbolSwapPlan } from "../../symbol-text";
 import { parseTableBatch } from "./table-batch";
 import { parseTableCellStates } from "./table-cell-states";
 import { parseLineArrow } from "../../line-arrow";
@@ -31,6 +33,8 @@ export interface ObjectFormContext {
   readSlots?: readonly EquipmentSlot[];
   definition: boolean;
   selected: ScreenObject | undefined;
+  /** 差し替えの確認（`SymbolSwapPreview`）で見せた計画。消える文言を確かめていなければ無い。 */
+  symbolSwap?: string;
 }
 export function objectFormCommand(
   data: Pick<FormData, "get" | "has">,
@@ -89,12 +93,22 @@ export function objectFormCommand(
         patch.slotBinding = null;
       } else {
         patch.equipmentProperty = null;
-        patch.slotBinding = slotName ? { slotName } : null;
+        patch.slotBinding =
+          slotName && !isTextArgumentChoice(slotName) ? { slotName } : null;
       }
+      Object.assign(
+        patch,
+        textArgumentPatch(
+          slotName,
+          String(data.get("textArgumentName") ?? ""),
+          selected,
+        ),
+      );
       // 押すとその場で書く（#312 W1a）は slot を表示元にしたときだけ。外したら外す。
       patch.press =
         slotName &&
         !slotName.startsWith("@") &&
+        !isTextArgumentChoice(slotName) &&
         data.get("pressWrite") === "write"
           ? "write"
           : null;
@@ -285,6 +299,10 @@ export function objectFormCommand(
   }
   if (selected.shape.type === "symbol") {
     patch.symbolId = String(data.get("symbolId"));
+    if (context.symbolSwap && patch.symbolId !== selected.shape.symbolId) {
+      const plan = JSON.parse(context.symbolSwap) as SymbolSwapPlan;
+      if (plan.to === patch.symbolId) patch.symbolSwap = plan;
+    }
     if (!context.definition && data.has("equipmentId"))
       patch.equipmentId = String(data.get("equipmentId") ?? "") || null;
   }
