@@ -3,7 +3,11 @@ import sample from "../../../../examples/symbol-text-argument.project.json";
 import cases from "../../../../examples/symbol-text-argument-cases.json";
 import { copyObjects } from "./clipboard";
 import { applyCommand } from "./editor";
-import type { EditCommand } from "./editor/commands";
+import type { EditCommand, ObjectPatch } from "./editor/commands";
+import { droppedPasteTexts } from "./editor/paste-handler";
+import { emptyHistory, recordEdit, travelHistory } from "./history";
+import { AssetStore } from "./image-assets";
+import { readProjectFile, writeProjectPackage } from "./project-package";
 import { displayProject } from "./project-display";
 import {
   parseProject,
@@ -12,7 +16,13 @@ import {
   type SymbolTextValue,
 } from "./project";
 import { expandProject } from "./screen-template";
-import { withSymbolText } from "./symbol-text";
+import {
+  planSymbolSwap,
+  textArgumentUsages,
+  textValuesOf,
+  withSymbolText,
+  type TextValueEntry,
+} from "./symbol-text";
 
 const [DEST, NO] = sample.symbols[0].textArguments.map(({ id }) => id);
 const screenId = sample.screens[0].id;
@@ -151,7 +161,7 @@ const paste = (project: Project, text: string, origin: string) =>
     center: { x: 300, y: 300 },
   } as EditCommand);
 
-it("pastes values into the same Project and refuses a value without a declaration", () => {
+it("pastes values into the same Project and drops a value whose declaration is gone", () => {
   const project = load();
   const text = copyObjects(project, screenId, [placement(1)], "a");
   const same = paste(project, text, "a");
@@ -168,7 +178,22 @@ it("pastes values into the same Project and refuses a value without a declaratio
         delete object.shape.textValues?.[NO];
       }
   });
-  expect(() => paste(removed, text, "a")).toThrow(/宣言が消えた/);
+  expect(droppedPasteTexts(project, text, "a")).toBe(0);
+  expect(droppedPasteTexts(removed, text, "a")).toBe(1);
+  const pasted = paste(removed, text, "a");
+  expect(values(pasted, 0, pasted.screens[0].objects.length - 1)).toEqual({
+    [DEST]: values(project, 0, 1)![DEST],
+  });
+  // 残る値が無ければ、欄ごと外す。別の作業場所からは、定義の写しごと持ち込む。
+  const only = copyObjects(
+    run(project, setValues(placement(1), { [DEST]: null })),
+    screenId,
+    [placement(1)],
+    "a",
+  );
+  const bare = paste(removed, only, "a");
+  expect(values(bare, 0, bare.screens[0].objects.length - 1)).toBeUndefined();
+  expect(droppedPasteTexts(removed, text, "b")).toBe(0);
 });
 
 it("carries declarations and swaps the languages into another Project", () => {
@@ -197,45 +222,168 @@ it("carries declarations and swaps the languages into another Project", () => {
   expect(values(pasted, 0, 2)![NO]).toEqual({ text: "" });
 });
 
-it("refuses edits that would lose a value or a reference", () => {
-  const project = load();
-  const definition = project.symbols[0];
-  const [plate, number] = definition.objects.map(({ id }) => id);
-  const other = run(project, {
-    type: "duplicate-symbol",
-    symbolId: definition.id,
-  } as EditCommand);
-  const swap = (objectId: string, symbolId: string) =>
-    run(other, {
-      type: "update",
-      screenId,
-      objectId,
-      patch: { symbolId },
-    } as EditCommand);
-  expect(() => swap(placement(1), other.symbols[1].id)).toThrow(
-    /差し替えられません/,
-  );
-  expect(swap(placement(1), definition.id)).toBe(other);
-  expect(swap(placement(0), other.symbols[1].id)).not.toBe(other);
+const symbolId = sample.symbols[0].id;
+const [PLATE, NUMBER] = sample.symbols[0].objects.map(({ id }) => id);
+const EXTRA = "0199ff45-0000-7000-8000-0000000000a3";
+const inDefinition = (objectId: string, patch: ObjectPatch): EditCommand => ({
+  type: "update",
+  screenId,
+  definitionId: symbolId,
+  objectId,
+  patch,
+});
+const setValues = (
+  objectId: string,
+  textValues: ObjectPatch["textValues"],
+): EditCommand => ({
+  type: "update",
+  screenId,
+  objectId,
+  patch: { textValues },
+});
+const names = (project: Project, index = 0) =>
+  project.symbols[index].textArguments?.map(({ name }) => name);
 
-  for (const id of [plate, number])
-    expect(() => copyObjects(project, definition.id, [id], "a")).toThrow(
-      /配置ごとの文言/,
-    );
-  const update = (objectId: string, patch: object) =>
+it("adds, renames and reorders declarations without touching any placement", () => {
+  const project = load();
+  const added = run(project, {
+    type: "add-text-argument",
+    symbolId,
+    argumentId: EXTRA,
+    name: " 備考 ",
+  });
+  expect(names(added)).toEqual(["行き先", "番号", "備考"]);
+  expect(added.screens).toEqual(project.screens);
+  const renamed = run(added, {
+    type: "rename-text-argument",
+    symbolId,
+    argumentId: DEST,
+    name: "搬送先",
+  });
+  expect(names(renamed)).toEqual(["搬送先", "番号", "備考"]);
+  expect(renamed.screens).toEqual(project.screens);
+  const move = (direction: "up" | "down", argumentId: string) =>
+    run(renamed, {
+      type: "move-text-argument",
+      symbolId,
+      argumentId,
+      direction,
+    });
+  expect(names(move("up", EXTRA))).toEqual(["搬送先", "備考", "番号"]);
+  expect(names(move("down", DEST))).toEqual(["番号", "搬送先", "備考"]);
+  expect(move("up", DEST)).toBe(renamed);
+  expect(move("down", EXTRA)).toBe(renamed);
+});
+
+it("explains a declaration name or id that cannot be used", () => {
+  const project = load();
+  const add = (name: string, argumentId = EXTRA) =>
+    run(project, { type: "add-text-argument", symbolId, argumentId, name });
+  expect(() => add("  ")).toThrow(/入力してください/);
+  expect(() => add("行き先")).toThrow(/同じ名前/);
+  expect(() => add("a\nb")).toThrow(/改行/);
+  expect(() => add("𠮷".repeat(41))).toThrow(/40文字以内/);
+  expect(names(add("𠮷".repeat(40)))).toHaveLength(3);
+  expect(() => add("別", DEST)).toThrow(/ID が重複/);
+  const rename = (name: string, argumentId = DEST) =>
+    run(project, { type: "rename-text-argument", symbolId, argumentId, name });
+  expect(rename("行き先")).toBe(project);
+  expect(() => rename("番号")).toThrow(/同じ名前/);
+  expect(() => rename("別", EXTRA)).toThrow(/見つかりません/);
+  const full = load((input) => {
+    for (let i = 0; i < 14; i++)
+      input.symbols[0].textArguments.push({
+        id: `0199ff45-0000-7000-8000-0000000001${10 + i}`,
+        name: `n${i}`,
+      });
+  });
+  expect(() =>
+    run(full, {
+      type: "add-text-argument",
+      symbolId,
+      argumentId: EXTRA,
+      name: "17",
+    }),
+  ).toThrow(/16件まで/);
+});
+
+it("attaches a declaration to a fixed text and detaches it without changing the default", () => {
+  const project = load();
+  const detached = run(project, inDefinition(NUMBER, { textArgument: null }));
+  expect(shown(detached, 0)).toEqual(shown(project, 0));
+  // 配置の値は残り、付け直せば戻る。
+  expect(shown(detached, 1)).toEqual(["第2工程へ", "No. -"]);
+  expect(values(detached, 0, 1)).toEqual(values(project, 0, 1));
+  const back = run(
+    detached,
+    inDefinition(NUMBER, { textArgument: { argumentId: NO } }),
+  );
+  expect(back.symbols).toEqual(project.symbols);
+  // 新しい宣言を、付けるのと同じ 1 回の操作で作る。
+  const result = recordEdit(
+    detached,
+    emptyHistory(),
+    inDefinition(NUMBER, {
+      textArgument: { argumentId: EXTRA, create: "通し番号" },
+    }),
+    "edit",
+  );
+  expect(names(result.project)).toEqual(["行き先", "番号", "通し番号"]);
+  expect(result.history.past).toHaveLength(1);
+  expect(
+    travelHistory(result.project, result.history, "undo", "edit").project
+      .symbols,
+  ).toEqual(detached.symbols);
+  expect(() =>
+    run(project, inDefinition(PLATE, { textArgument: { argumentId: EXTRA } })),
+  ).toThrow(/見つかりません/);
+  expect(() =>
     run(project, {
       type: "update",
       screenId,
-      definitionId: definition.id,
-      objectId,
-      patch,
-    } as EditCommand);
+      objectId: placement(0),
+      patch: { textArgument: { argumentId: DEST } },
+    }),
+  ).toThrow(/共有定義の中/);
+});
+
+it("switches a text between a value source and a declaration in one edit", () => {
+  const project = load();
   expect(() =>
-    update(number, { equipmentProperty: { field: "name" } }),
+    run(
+      project,
+      inDefinition(NUMBER, { equipmentProperty: { field: "name" } }),
+    ),
   ).toThrow(/割り当てられません/);
-  // 「文字」のフォームで文言と書式を替えても、宣言への参照は残る。
-  const { textArgument, ...label } = (definition.objects[0].shape as any).label;
-  const relabeled = update(plate, { label: { ...label, text: "搬送先" } });
+  const equipment = run(
+    project,
+    inDefinition(NUMBER, {
+      textArgument: null,
+      equipmentProperty: { field: "name" },
+    }),
+  );
+  expect(() =>
+    run(equipment, inDefinition(NUMBER, { textArgument: { argumentId: NO } })),
+  ).toThrow(/付けられません/);
+  const back = run(
+    equipment,
+    inDefinition(NUMBER, {
+      equipmentProperty: null,
+      textArgument: { argumentId: NO },
+    }),
+  );
+  expect(back.symbols).toEqual(project.symbols);
+});
+
+it("keeps the reference when the label form changes words or style", () => {
+  const project = load();
+  const { textArgument, ...label } = (
+    project.symbols[0].objects[0].shape as any
+  ).label;
+  const relabeled = run(
+    project,
+    inDefinition(PLATE, { label: { ...label, text: "搬送先" } }),
+  );
   expect((relabeled.symbols[0].objects[0].shape as any).label).toEqual({
     ...label,
     text: "搬送先",
@@ -243,4 +391,190 @@ it("refuses edits that would lose a value or a reference", () => {
   });
   expect(shown(relabeled, 0)[0]).toBe("搬送先");
   expect(shown(relabeled, 1)[0]).toBe("第2工程へ");
+});
+
+it("sets, empties and resets a placement value, and undo tells them apart", () => {
+  const project = load();
+  const target = placement(0);
+  const set = recordEdit(
+    project,
+    emptyHistory(),
+    setValues(target, {
+      [DEST]: { text: "a\r\nb", translatedText: "To a" },
+    }),
+    "edit",
+  );
+  expect(values(set.project, 0, 0)).toEqual({
+    [DEST]: { text: "a\nb", textTranslations: { en: "To a" } },
+  });
+  // 訳を省くと残り、空で消える。
+  const kept = run(set.project, setValues(target, { [DEST]: { text: "c" } }));
+  expect(values(kept, 0, 0)![DEST]).toEqual({
+    text: "c",
+    textTranslations: { en: "To a" },
+  });
+  const untranslated = run(
+    kept,
+    setValues(target, { [DEST]: { text: "c", translatedText: "" } }),
+  );
+  expect(values(untranslated, 0, 0)![DEST]).toEqual({ text: "c" });
+  const empty = recordEdit(
+    set.project,
+    set.history,
+    setValues(target, { [DEST]: { text: "" } }),
+    "edit",
+  );
+  expect(values(empty.project, 0, 0)).toEqual({ [DEST]: { text: "" } });
+  const reset = recordEdit(
+    empty.project,
+    empty.history,
+    setValues(target, { [DEST]: null }),
+    "edit",
+  );
+  expect(values(reset.project, 0, 0)).toBeUndefined();
+  const undone = travelHistory(reset.project, reset.history, "undo", "edit");
+  expect(values(undone.project, 0, 0)).toEqual({ [DEST]: { text: "" } });
+  expect(() =>
+    run(
+      project,
+      setValues(target, { [DEST]: { text: "", translatedText: "x" } }),
+    ),
+  ).toThrow(/訳も空/);
+  expect(() =>
+    run(project, setValues(target, { [EXTRA]: { text: "x" } })),
+  ).toThrow(/見つかりません/);
+  expect(() =>
+    run(project, setValues(target, { [DEST]: { text: "あ".repeat(1001) } })),
+  ).toThrow(/1000文字以内/);
+  expect(() =>
+    run(project, inDefinition(PLATE, { textValues: { [DEST]: null } })),
+  ).toThrow(/Symbol 配置にだけ/);
+});
+
+it("removes a declaration only when unused, with exactly the confirmed values", () => {
+  const project = load();
+  const remove = (discardTextValues: TextValueEntry[]): EditCommand => ({
+    type: "remove-text-argument",
+    symbolId,
+    argumentId: NO,
+    discardTextValues,
+  });
+  const used = load((input) => {
+    input.symbols[0].objects[1].visible = false;
+    input.symbols[0].objects[1].locked = true;
+  });
+  // 非表示・ロック中の文字も数える。
+  expect(textArgumentUsages(used.symbols[0], NO).map(({ id }) => id)).toEqual([
+    NUMBER,
+  ]);
+  expect(() => run(used, remove(textValuesOf(used, symbolId, NO)))).toThrow(
+    /使っている/,
+  );
+
+  const unused = run(project, inDefinition(NUMBER, { textArgument: null }));
+  const lost = textValuesOf(unused, symbolId, NO);
+  // ひな形の画面の配置も数える。
+  expect(lost).toHaveLength(6);
+  expect(() => run(unused, remove([]))).toThrow(/6 配置/);
+  expect(() => run(unused, remove(lost.slice(1)))).toThrow(/6 配置/);
+  // 確かめた後に文言や訳が変わっていたら、消さない。
+  const changed = run(
+    unused,
+    setValues(placement(1), { [NO]: { text: "No. 2", translatedText: "x" } }),
+  );
+  expect(() => run(changed, remove(lost))).toThrow(/確かめ直して/);
+
+  const result = recordEdit(unused, emptyHistory(), remove(lost), "edit");
+  expect(names(result.project)).toEqual(["行き先"]);
+  expect(textValuesOf(result.project, symbolId, NO)).toEqual([]);
+  expect(values(result.project, 0, 1)).toEqual({
+    [DEST]: values(project, 0, 1)![DEST],
+  });
+  const undone = travelHistory(result.project, result.history, "undo", "edit");
+  expect(undone.project.screens).toEqual(unused.screens);
+  expect(undone.project.symbols).toEqual(unused.symbols);
+});
+
+it("moves values by declaration name when a placement switches definitions", () => {
+  // 差し替え先は「行き先」だけが同じ名前で、id は別。
+  const other = "0199ff45-0000-7000-8000-000000000050";
+  const project = load((input) => {
+    const copy = structuredClone(input.symbols[0]);
+    copy.id = other;
+    copy.textArguments = [{ id: EXTRA, name: "行き先" }];
+    copy.objects[0].id = "0199ff45-0000-7000-8000-000000000051";
+    copy.objects[0].shape.label.textArgument.argumentId = EXTRA;
+    copy.objects = [copy.objects[0]];
+    input.symbols.push(copy);
+  });
+  const swap = (
+    objectId: string,
+    discardTextValues?: TextValueEntry[],
+    target = other,
+  ): EditCommand => ({
+    type: "update",
+    screenId,
+    objectId,
+    patch: { symbolId: target, discardTextValues },
+  });
+  const plan = planSymbolSwap(project, project.screens[0].objects[1], other);
+  expect(plan.map(({ name, target }) => [name, target])).toEqual([
+    ["行き先", EXTRA],
+    ["番号", undefined],
+  ]);
+  expect(() => run(project, swap(placement(1)))).toThrow(/「番号」/);
+  const result = recordEdit(
+    project,
+    emptyHistory(),
+    swap(placement(1), plan),
+    "edit",
+  );
+  expect(values(result.project, 0, 1)).toEqual({
+    [EXTRA]: values(project, 0, 1)![DEST],
+  });
+  expect(
+    travelHistory(result.project, result.history, "undo", "edit").project
+      .screens,
+  ).toEqual(project.screens);
+  // 捨てる値が無ければ確かめは要らない。同じ定義なら何も変えない。
+  expect(values(run(project, swap(placement(2))), 0, 2)).toEqual({
+    [EXTRA]: { text: "予備" },
+  });
+  expect(run(project, swap(placement(1), undefined, symbolId))).toBe(project);
+});
+
+it("copies a definition's text as a fixed text", () => {
+  const project = load();
+  const text = copyObjects(project, symbolId, [PLATE, NUMBER], "a");
+  // 元の文字は変えない。
+  expect(project.symbols).toEqual(load().symbols);
+  const pasted = paste(project, text, "a");
+  const [plate, number] = pasted.screens[0].objects
+    .slice(-2)
+    .map(({ shape }) => shape as any);
+  expect(plate.label).toMatchObject({
+    text: "行き先",
+    textTranslations: { en: "Destination" },
+  });
+  expect(plate.label).not.toHaveProperty("textArgument");
+  expect(number.text).toBe("No. -");
+  expect(number).not.toHaveProperty("textArgument");
+  // 定義の中での複製は、同じ宣言を指したまま。
+  const duplicated = run(project, {
+    type: "duplicate",
+    screenId,
+    definitionId: symbolId,
+    objectId: NUMBER,
+  });
+  expect(textArgumentUsages(duplicated.symbols[0], NO)).toHaveLength(2);
+});
+
+it("keeps declarations, values and translations through a .bantoscada package", async () => {
+  const project = load();
+  const store = new AssetStore();
+  const file = await writeProjectPackage(project, store);
+  const opened = await readProjectFile(file);
+  expect(opened.project).toEqual(project);
+  opened.store.dispose();
+  store.dispose();
 });

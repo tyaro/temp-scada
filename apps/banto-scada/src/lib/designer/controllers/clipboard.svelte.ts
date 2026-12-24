@@ -16,6 +16,7 @@ import {
   parseClipboard,
 } from "../../clipboard";
 import { applyCommand, type EditCommand } from "../../editor";
+import { droppedPasteTexts } from "../../editor/paste-handler";
 import type { Project, Point, ScreenObject } from "../../project";
 import type { AssetStore } from "../../image-assets";
 import type { Geometry } from "../../resize";
@@ -179,6 +180,7 @@ export function createClipboardController(host: ClipboardHost) {
               center,
             ]);
             const count = lastPaste?.key === key ? lastPaste.count + 1 : 0;
+            const dropped = droppedPasteTexts(host.project, text, origin);
             if (
               host.edit({
                 type: "paste",
@@ -191,6 +193,11 @@ export function createClipboardController(host: ClipboardHost) {
             ) {
               lastPaste = { key, count };
               host.stopPlacement();
+              if (dropped)
+                host.report(
+                  "info",
+                  `コピーした後に宣言が消えた「配置ごとの文言」${dropped}件を外して貼り付けました。`,
+                );
             }
           } finally {
             candidate.dispose();

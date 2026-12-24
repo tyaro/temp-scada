@@ -21,12 +21,40 @@ import { assertAlarmColorPasteTarget } from "../alarm-references";
 import { canList } from "../page-list";
 import { shapeTagBindings } from "../shape-bindings";
 import type { PasteCommand } from "./commands";
+import { deleteTextValue } from "./text-argument-handler";
 import {
   newId,
   registerAsset,
   remapStateColor,
   renewOwnerIds,
 } from "./model-helpers";
+
+/** 貼り付けると捨てる、配置ごとの文言の数。同じ Project の今の定義に宣言が無いもの。 */
+export function droppedPasteTexts(
+  project: Project,
+  text: string,
+  origin: string,
+): number {
+  const fragment = parseClipboard(text);
+  if (
+    fragment.origin !== origin ||
+    fragment.project.manifest.projectId !== project.manifest.projectId
+  )
+    return 0;
+  const [target, ...sources] = fragment.project.screens;
+  return [target, ...sources.filter(({ id }) => !hasPage(project.screens, id))]
+    .flatMap(({ objects }) => objects)
+    .reduce((count, { shape }) => {
+      if (shape.type !== "symbol" || !shape.textValues) return count;
+      const live = project.symbols.find(({ id }) => id === shape.symbolId);
+      return live
+        ? count +
+            Object.keys(shape.textValues).filter(
+              (key) => !live.textArguments?.some(({ id }) => id === key),
+            ).length
+        : count;
+    }, 0);
+}
 
 export function applyPasteCommand(
   next: Project,
@@ -206,18 +234,16 @@ export function applyPasteCommand(
     if (object.shape.type === "symbol") {
       object.shape.symbolId = references.get(object.shape.symbolId)!;
       const id = object.shape.symbolId;
-      // 配置ごとの文言（#345）。コピーの後に宣言が消えた値は、行き先が無い。
+      // 配置ごとの文言（#345）。コピーの後に宣言が消えた値は、行き先が無いので捨てる
+      // （貼付けの前に `droppedPasteTexts` で数えて知らせる）。
       const declared = [...next.symbols, ...importedSymbols].find(
         (definition) => definition.id === id,
       )?.textArguments;
       for (const [argument, value] of Object.entries(
         object.shape.textValues ?? {},
       )) {
-        if (!declared?.some((item) => item.id === argument))
-          throw new Error(
-            "コピーした後に「配置ごとの文言」の宣言が消えたので貼り付けられません。もう一度コピーしてください。",
-          );
-        remapWords(value);
+        if (declared?.some((item) => item.id === argument)) remapWords(value);
+        else deleteTextValue(object, argument);
       }
     }
     if (object.shape.type === "image")
