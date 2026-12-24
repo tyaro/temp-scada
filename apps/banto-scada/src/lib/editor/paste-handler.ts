@@ -212,8 +212,12 @@ export function applyPasteCommand(
     if (object.shape.type === "pageList") {
       const framed = frameScreenIds(next.operatorFrame);
       const screenIds = object.shape.screenIds
-        .map((id) => screenReferences.get(id) ?? id)
-        .filter((id) => !framed.has(id) && canList(next.screens, id));
+        // 一緒に取り込む画面は、まだ `next.screens` に無くても並べられる。
+        .map((id) => {
+          const imported = screenReferences.get(id);
+          return imported ?? (canList(next.screens, id) ? id : undefined);
+        })
+        .filter((id) => id !== undefined && !framed.has(id)) as string[];
       object.shape.screenIds = [...new Set(screenIds)];
     }
     if (

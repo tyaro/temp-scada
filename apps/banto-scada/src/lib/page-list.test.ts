@@ -195,6 +195,45 @@ describe("page list editing", () => {
     broken.pageLists = { other: ["x"] };
     expect(() => parseClipboard(JSON.stringify(broken))).toThrow("形式が不正");
   });
+  it("keeps links between embedded screens imported by the same paste", () => {
+    // メニューに 2 つの画面を埋め込み、先に取り込む「外」の一覧が、後の「内」も指す。
+    let project = run(base, plainScreen("外"), plainScreen("内"));
+    const [outer, inner] = project.screens.slice(-2).map((screen) => screen.id);
+    project = run(project, { type: "add", screenId: outer, kind: "pageList" });
+    const embed = (sourceScreenId: string): EditCommand => ({
+      type: "add-screen-view",
+      screenId: menu.id,
+      sourceScreenId,
+      frame: { x: 0, y: 0, width: 320, height: 180 },
+    });
+    project = run(
+      project,
+      {
+        type: "update",
+        screenId: outer,
+        objectId: project.screens.at(-2)!.objects.at(-1)!.id,
+        patch: { pageListScreens: [outer, inner, menu.id] },
+      },
+      embed(outer),
+      embed(inner),
+    );
+    const views = project.screens[0].objects.slice(-2).map(({ id }) => id);
+    const text = copyObjects(project, menu.id, views, "origin");
+    const elsewhere = parseProject(JSON.stringify(sample));
+    const next = run(elsewhere, {
+      type: "paste",
+      screenId: elsewhere.screens[0].id,
+      text,
+      origin: "other",
+      center: { x: 300, y: 300 },
+    });
+    const pasted = (name: string) =>
+      next.screens.findIndex((screen) => screen.name === name);
+    expect(listed(next, pasted("外"))).toEqual([
+      next.screens[pasted("外")].id,
+      next.screens[pasted("内")].id,
+    ]);
+  });
   it("a listed plain screen can become a template", () => {
     const free = run(base, plainScreen("予備"));
     const spare = free.screens.at(-1)!.id;
