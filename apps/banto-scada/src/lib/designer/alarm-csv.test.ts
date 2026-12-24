@@ -4,7 +4,7 @@ import type { AlarmDefinition } from "../alarms";
 import { applyCommand } from "../editor";
 import { parseIoCsv } from "../equipment-io-csv";
 import { parseProject, type Project } from "../project";
-import { alarmCsv, planAlarmCsv } from "./alarm-csv";
+import { alarmCsv, MAX_ALARM_CSV_BYTES, planAlarmCsv } from "./alarm-csv";
 
 const base = parseProject(JSON.stringify(sample));
 const [t01, p01] = base.alarms!.definitions;
@@ -122,6 +122,76 @@ describe("警報の定義の CSV", () => {
       source: { kind: "bit", tag: "X.Y", activeWhen: true },
       severity: "high",
     });
+  });
+
+  it("既定の言語が違う Project の CSV は、原文と訳が逆になるので拒む", () => {
+    const localized = (locale: "ja" | "en"): Project => {
+      const other = locale === "ja" ? "en" : "ja";
+      return {
+        ...withAlarms([
+          {
+            ...p01,
+            name: `${locale} 名`,
+            nameTranslations: { [other]: other },
+          },
+        ]),
+        localization: { defaultLocale: locale, locales: ["ja", "en"] },
+      };
+    };
+    for (const [from, to] of [
+      ["ja", "en"],
+      ["en", "ja"],
+    ] as const) {
+      const text = alarmCsv(localized(from));
+      // id を空にして別の Project へ足すときも、同じ Project の既定の言語を変えたときも同じ。
+      for (const csv of [text, text.replace(p01.id, "")]) {
+        const result = plan(localized(to), csv);
+        expect(result.definitions).toEqual([]);
+        expect(result.ignored).toEqual([]);
+        expect(result.problems).toHaveLength(1);
+        expect(result.problems[0]).toContain(
+          `見出し「名前@${to}」「メッセージ@${to}」「HH のメッセージ@${to}」`,
+        );
+      }
+      // 案内のとおり見出しを入れ替えれば、訳の対応を保って取り込める。
+      const moved = plan(
+        localized(to),
+        `id,名前@${from},名前,種類,タグ,重要度\n,原文,訳,bit,X,高\n`,
+      );
+      expect(moved.problems).toEqual([]);
+      expect(moved.definitions[0]).toMatchObject({
+        name: "訳",
+        nameTranslations: { [from]: "原文" },
+      });
+    }
+  });
+
+  it("件数と文字数の上限まで使った書き出しも、取り込める大きさに収まる", () => {
+    const long = (count: number) => "𠮷".repeat(count);
+    const limit = (value: number) => ({
+      value,
+      severity: "high" as const,
+      message: long(200),
+      messageTranslations: { en: long(200) },
+    });
+    const text = alarmCsv(
+      withAlarms(
+        Array.from({ length: 1000 }, (_, n) => ({
+          id: `0199f6a1-0000-7000-8000-${String(n).padStart(12, "0")}`,
+          name: `${n}${long(96)}`,
+          nameTranslations: { en: long(100) },
+          enabled: true,
+          source: {
+            kind: "threshold" as const,
+            tag: long(1024),
+            limits: { hh: limit(4), h: limit(3), l: limit(2), ll: limit(1) },
+          },
+        })),
+      ),
+    );
+    const { byteLength } = new TextEncoder().encode(text);
+    expect(byteLength).toBeGreaterThan(10 * 1024 * 1024);
+    expect(byteLength).toBeLessThan(MAX_ALARM_CSV_BYTES);
   });
 
   it("id の無い行は名前で同じ警報を探す", () => {

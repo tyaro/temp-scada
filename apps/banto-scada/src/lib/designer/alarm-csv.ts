@@ -17,7 +17,8 @@ import { escapeCell, unescapeCell } from "./template-csv";
 // 警報の定義の CSV（#480、docs/design/runtime/alarm-csv.md）。1 行が 1 つの定義。
 // 値の規則は詳細フォームと同じ（`alarm-definition-form.ts` に渡して組み立てる）。
 
-export const MAX_ALARM_CSV_BYTES = 5 * 1024 * 1024;
+/** 上限の件数・文字数まで使った書き出し（約 11 MB）も取り込める大きさ。 */
+export const MAX_ALARM_CSV_BYTES = 16 * 1024 * 1024;
 export const ALARM_CSV_FILE_NAME = "alarm-definitions.csv";
 
 type Choice = readonly [value: string, label: string, ...aliases: string[]];
@@ -212,6 +213,10 @@ export function planAlarmCsv(
 ): AlarmCsvPlan {
   const locale = translationLocale(project);
   const all = csvColumns(locale);
+  // 既定の言語が違う Project の CSV は、原文と訳が逆になる（#678 レビュー）。
+  const swapped = csvColumns(locale === "en" ? "ja" : "en").filter(
+    ({ label }) => label.includes("@"),
+  );
   const current = project.alarms?.definitions ?? [];
   const plan: AlarmCsvPlan = {
     definitions: [],
@@ -222,12 +227,22 @@ export function planAlarmCsv(
     ignored: [],
     problems: [],
   };
+  const reversed: string[] = [];
   const columns = header.map((raw) => {
     if (!raw.trim()) return null;
     const column = all.find(({ label }) => normalize(label) === normalize(raw));
-    if (!column) plan.ignored.push(raw.trim());
+    if (
+      !column &&
+      swapped.some(({ label }) => normalize(label) === normalize(raw))
+    )
+      reversed.push(raw.trim());
+    else if (!column) plan.ignored.push(raw.trim());
     return column ?? null;
   });
+  if (reversed.length)
+    plan.problems.push(
+      `見出し「${reversed.join("」「")}」は、この Project の既定の言語の訳です。既定の言語が違う Project の CSV は、原文と訳が逆になるので取り込めません。既定の言語が同じ Project で取り込むか、原文の列と訳の列の見出しを入れ替えてください（「名前」を「名前@${locale}」に、「名前@${locale === "en" ? "ja" : "en"}」を「名前」に）`,
+    );
   for (const column of all)
     if (columns.filter((item) => item === column).length > 1)
       plan.problems.push(`見出し「${column.label}」が重複しています`);
