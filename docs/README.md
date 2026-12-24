@@ -110,6 +110,7 @@ docs/
 - [塗りつぶした多角形（polygon）](design/graphics/polygon.md)
 - [図形の中の文字（面の図形の label）](design/graphics/shape-label.md)
 - [矩形の形（角の丸い端子・両脇に縦線のある箱）](design/graphics/rectangle-form.md)
+- [Symbol の配置ごとの文言（設計。未実装）](design/graphics/symbol-text-argument.md)
 - [図形の上の文字と単独の文字の文言・色をタグの状態で替える（#598、提案）](design/graphics/state-text.md)
 - [矩形・楕円の2色線形グラデーション](design/graphics/linear-gradient-design.md)
 - [静的Textの明示改行](design/graphics/multiline-text-design.md)
