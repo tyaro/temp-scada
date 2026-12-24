@@ -4,6 +4,7 @@ import fixtures from "../examples/read-display-cases.json" with { type: "json" }
 import alarmSample from "../examples/process.project.json" with { type: "json" };
 import { chooseTheme, mainCanvas } from "./helpers/designer";
 import { openProject } from "./helpers/project-files";
+import { holdBeat } from "./helpers/state-blink";
 
 // 状態の点滅（#310）。仕様: docs/design/graphics/bool-text-colors.md の「点滅」。
 
@@ -184,18 +185,6 @@ const style = (locator: Locator, property: string) =>
     (node, property) => getComputedStyle(node).getPropertyValue(property),
     property,
   );
-/** Stops every blink at `at` ms into the shared 1 s beat (0 = lit, 500 = off). */
-const holdBeat = (page: Page, at: number) =>
-  page.evaluate((at) => {
-    for (const animation of document.getAnimations())
-      if (
-        animation instanceof CSSAnimation &&
-        animation.animationName.includes("blink")
-      ) {
-        animation.pause();
-        animation.currentTime = at;
-      }
-  }, at);
 
 for (const theme of ["light", "dark"] as const) {
   test(`state blink: lit and off sides, shared beat, unknown steady and stilled marks in ${theme}`, async ({
