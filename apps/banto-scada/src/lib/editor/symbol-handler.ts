@@ -9,6 +9,10 @@ import {
   screenName,
   symbolUsage,
 } from "./model-helpers";
+import {
+  applyTextArgumentCommand,
+  isTextArgumentCommand,
+} from "./text-argument-handler";
 import { unhandledCommand } from "./unhandled-command";
 
 /** Mutates only the candidate. Validation and revision updates belong to applyCommand. */
@@ -49,6 +53,8 @@ export function applySymbolCommand(
   }
   const definition = next.symbols.find((s) => s.id === command.symbolId);
   if (!definition) throw new Error("Symbol 定義が見つかりません");
+  if (isTextArgumentCommand(command))
+    return applyTextArgumentCommand(next, definition, command);
   if (command.type === "add-symbol-slot") {
     if (definition.readSlots?.some((slot) => slot.name === command.name))
       throw new Error("読取slot名が重複しています");

@@ -40,6 +40,7 @@ import type {
   TagBinding,
   TextStyle,
 } from "../project";
+import type { SymbolSwapPlan, TextArgumentRemoval } from "../symbol-text";
 export type AddKind =
   | "rectangle"
   | "ellipse"
@@ -130,6 +131,18 @@ export interface ObjectPatch {
   /** 面の図形の中の文字（#305）。null は削除。文言は改行を正規化して保存契約と同じ検査をする。 */
   label?: ShapeLabel | null;
   symbolId?: string;
+  /**
+   * `symbolId` で別の定義へ替えるときの、確かめた値の行き先（#345）。消える値があれば要る。
+   * 今の Project から作り直した計画と違えば、何も変えずに断る。
+   */
+  symbolSwap?: SymbolSwapPlan;
+  /** 配置ごとの文言（#345）。宣言の id → 値。null は既定に戻す。無い宣言はそのまま。 */
+  textValues?: Record<string, TextValuePatch | null>;
+  /**
+   * 定義の中の文字に付ける「配置ごとの文言」の宣言（#345）。null は外す。
+   * `create` があれば、その名前の宣言を同じ操作で作る（id は呼び出し側で決める）。
+   */
+  textArgument?: { argumentId: string; create?: string } | null;
   equipmentId?: string | null;
   sourceScreenId?: string;
   trendId?: string;
@@ -143,6 +156,11 @@ export interface ObjectPatch {
   strokeWidth?: number;
   arrow?: LineArrow;
   lineStyle?: LineStyle;
+}
+/** 配置ごとの文言 1 つの変更。訳を省略すると、今の訳を残す（空の文言では消す）。 */
+export interface TextValuePatch {
+  text: string;
+  translatedText?: string;
 }
 export interface OutlineStylePatch {
   lineStyle?: LineStyle;
@@ -579,6 +597,32 @@ export type SymbolCommand =
       slotType: SlotType;
     }
   | { type: "remove-symbol-slot"; symbolId: string; slotName: string }
+  /** 「配置ごとの文言」の宣言（#345）。追加は呼び出し側で id を決める。 */
+  | {
+      type: "add-text-argument";
+      symbolId: string;
+      argumentId: string;
+      name: string;
+    }
+  | {
+      type: "rename-text-argument";
+      symbolId: string;
+      argumentId: string;
+      name: string;
+    }
+  | {
+      type: "move-text-argument";
+      symbolId: string;
+      argumentId: string;
+      direction: "up" | "down";
+    }
+  | {
+      type: "remove-text-argument";
+      symbolId: string;
+      argumentId: string;
+      /** 確かめた、消えるもの。今の Project から作り直したものと違えば断る。 */
+      confirmed: TextArgumentRemoval;
+    }
   | {
       type: "add-symbol-readout";
       symbolId: string;
@@ -718,6 +762,10 @@ const commandScopes = {
   "add-symbol-slot": "symbol",
   "update-symbol-slot": "symbol",
   "remove-symbol-slot": "symbol",
+  "add-text-argument": "symbol",
+  "rename-text-argument": "symbol",
+  "move-text-argument": "symbol",
+  "remove-text-argument": "symbol",
   "duplicate-symbol": "symbol",
   "remove-symbol": "symbol",
   "place-symbol": "symbol",

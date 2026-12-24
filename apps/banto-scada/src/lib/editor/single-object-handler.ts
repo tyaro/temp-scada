@@ -13,7 +13,6 @@ import {
   isAreaShape,
   type Project,
   type Screen,
-  type ScreenObject,
   type SymbolDefinition,
 } from "../project";
 import { normalizeRotation, replaceRotatedVertex } from "../rotation";
@@ -28,19 +27,17 @@ import { validateAlarmBadgeTarget } from "../alarm-badge";
 import { validateNavButtonShape } from "../nav-button";
 import { validatePageListShape } from "../page-list";
 import { parseShapeLabel } from "../shape-label";
-import { textArgumentOf } from "../symbol-text";
+import { detachTextArgument } from "../symbol-text";
+import {
+  applyTextValues,
+  assertFixedText,
+  attachTextArgument,
+  swapSymbol,
+} from "./text-argument-handler";
 import type { SingleObjectCommand } from "./commands";
 import { newId, copySymbol } from "./model-helpers";
 import { isImageEditCommand, applyImageEdit } from "./image-handler";
 import { unhandledCommand } from "./unhandled-command";
-
-/** 「配置ごとの文言」（#345）は固定の文言だけに付く。値を読む文字に替える前に断る。 */
-function assertFixedText(object: ScreenObject) {
-  if (textArgumentOf(object.shape) !== undefined)
-    throw new Error(
-      "「配置ごとの文言」を付けた文字には、slot・機器情報・タグを割り当てられません",
-    );
-}
 
 /** The caller checked locks; the existing object lookup precedes every single-object edit. */
 export function applySingleObjectCommand(
@@ -179,6 +176,9 @@ export function applySingleObjectCommand(
       tagColor,
       label,
       symbolId,
+      symbolSwap,
+      textValues,
+      textArgument,
       equipmentId,
       sourceScreenId,
       trendId,
@@ -297,13 +297,15 @@ export function applySingleObjectCommand(
         throw new Error("参照先は画面上の Symbol 配置にだけ設定できます");
       if (!next.symbols.some((item) => item.id === symbolId))
         throw new Error("Symbol 定義が見つかりません");
-      // 値は宣言の id で持つので、別の定義では行き先が無い（差し替えは #345 A2）。
-      if (object.shape.textValues && object.shape.symbolId !== symbolId)
-        throw new Error(
-          "配置ごとの文言を入れた Symbol は、まだ別の定義へ差し替えられません",
-        );
-      object.shape.symbolId = symbolId;
+      swapSymbol(next, object, symbolId, symbolSwap);
     }
+    if (textValues !== undefined) {
+      if (definitionId)
+        throw new Error("配置ごとの文言は画面の Symbol 配置にだけ入れられます");
+      applyTextValues(next, object, textValues);
+    }
+    // 外すのは表示元を付ける前、付けるのは表示元を外した後（下）に当てる。
+    if (textArgument === null) detachTextArgument(object);
     if (equipmentProperty !== undefined) {
       if (object.shape.type !== "text" || !definitionId)
         throw new Error("機器情報は共有定義内のTextだけに設定できます");
@@ -408,6 +410,12 @@ export function applySingleObjectCommand(
       if (binding === null) delete object.shape.binding;
       else object.shape.binding = binding;
     }
+    if (textArgument)
+      attachTextArgument(
+        next.symbols.find((item) => item.id === definitionId),
+        object,
+        textArgument,
+      );
     if (level !== undefined) {
       if (object.shape.type !== "level")
         throw new Error("下限・上限・向きは液位にだけ設定できます");

@@ -1,3 +1,6 @@
+import symbolText from "../../../../../../examples/symbol-text-argument.project.json";
+import { copyObjects } from "../../clipboard";
+import { parseProject } from "../../project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AssetStore } from "../../image-assets";
 import type { EditCommand } from "../../editor";
@@ -33,7 +36,9 @@ async function settle() {
  * （TARGETのinvalidate）と破棄はe2eで確かめる。ここでは実行中のbusy、下書きの
  * 確定待ちでの先送り、失敗時の後始末だけを試す。
  */
-function setup() {
+function setup(
+  project = { manifest: { projectRevision: 1 } } as unknown as Project,
+) {
   const owner = {
     generation: 1,
     screenId: "main",
@@ -46,7 +51,6 @@ function setup() {
   const reports: [string, string][] = [];
   const gate = { allow: true, held: [] as (() => void)[] };
   const draft = { pending: false, dirty: false };
-  const project = { manifest: { projectRevision: 1 } } as unknown as Project;
   const host: ClipboardHost = {
     owner,
     project,
@@ -153,5 +157,48 @@ describe("clipboard controller の要求（Banto #436）", () => {
     expect(edits).toHaveLength(0);
     expect(controller.busy).toBe(false);
     expect(reports.filter(([kind]) => kind === "info")).toHaveLength(0);
+  });
+});
+
+describe("配置ごとの文言の貼付け（#345）", () => {
+  it("コピーの後に宣言が消えた値の件数を知らせる", async () => {
+    const session = "00000000-0000-4000-8000-000000000001";
+    const uuid = vi.spyOn(crypto, "randomUUID").mockReturnValue(session);
+    try {
+      const source = parseProject(JSON.stringify(symbolText));
+      const text = copyObjects(
+        source,
+        source.screens[0].id,
+        [source.screens[0].objects[1].id],
+        `${session}:1`,
+      );
+      const pasteInto = async (target: Project) => {
+        const { controller, owner, edits, reports } = setup(target);
+        owner.screenId = target.screens[0].id;
+        controller.action("paste", {
+          preventDefault() {},
+          target: null,
+          clipboardData: { getData: () => text, files: [] },
+        } as unknown as ClipboardEvent);
+        await settle();
+        expect(edits).toHaveLength(1);
+        return reports;
+      };
+      expect(await pasteInto(source)).toEqual([]);
+      const removed = structuredClone(symbolText) as any;
+      const [{ id }] = removed.symbols[0].textArguments.splice(1);
+      delete removed.symbols[0].objects[1].shape.textArgument;
+      for (const screen of removed.screens)
+        for (const object of screen.objects)
+          delete object.shape.textValues?.[id];
+      expect(await pasteInto(parseProject(JSON.stringify(removed)))).toEqual([
+        [
+          "info",
+          "コピーした後に宣言が消えた「配置ごとの文言」1件を外して貼り付けました。",
+        ],
+      ]);
+    } finally {
+      uuid.mockRestore();
+    }
   });
 });
