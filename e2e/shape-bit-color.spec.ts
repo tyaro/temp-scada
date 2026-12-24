@@ -4,6 +4,7 @@ import fixtures from "../examples/read-display-cases.json" with { type: "json" }
 import { chooseTheme, mainCanvas } from "./helpers/designer";
 import { openProject } from "./helpers/project-files";
 import { fixtureEntry } from "./helpers/read-harness";
+import { holdBeat } from "./helpers/state-blink";
 
 // 図形・線が bit のタグで色を替える（#343 B2）。仕様: docs/design/graphics/shape-bit-color.md。
 
@@ -133,17 +134,6 @@ const style = (locator: Locator, property: string) =>
     (node, property) => getComputedStyle(node).getPropertyValue(property),
     property,
   );
-const holdBeat = (page: Page, at: number) =>
-  page.evaluate((at) => {
-    for (const animation of document.getAnimations())
-      if (
-        animation instanceof CSSAnimation &&
-        animation.animationName.includes("blink")
-      ) {
-        animation.pause();
-        animation.currentTime = at;
-      }
-  }, at);
 
 for (const theme of ["light", "dark"] as const) {
   test(`shape bit color: fill, line, mark and blink follow the bit in ${theme}`, async ({

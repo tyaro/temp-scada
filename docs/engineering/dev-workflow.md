@@ -44,7 +44,7 @@
 - 試験の途中で窓が閉じる・要素が消えて戻らないときは、負荷と決める前に trace の console を見る。`[vite] hot updated` があれば、試験の最中に開発サーバーの読むファイルが書き換わっている。`[vite] connecting...` が 2 回出ていれば、ページごと読み込み直されている。`operator-embed.spec.ts` と `release-csp.spec.ts` は試験中にビルドをするので、辞書の生成物（`src/lib/paraglide/`）は作り方で中身が変わらないようにしてある（`vite.i18n.ts` の `isDevelopment`、#658）。`--fully-parallel` では、この spec のビルドどうしが同じ出力を消し合って落ちるので付けない。
 - e2e（ローカルの全体実行で負荷に依存して落ちる。再実行で合格）: `selection-context.spec.ts:169`、asset-clipboard、background-image、binding-references、favorites、image-crop-gesture、panel-visibility、selection-paint-alpha。初回の light-theme の試験は dev server の初回ビルドで 30 秒の時間切れになることがある。runtime-mode の購読の失敗の 2 件（763・1055 行目）は全体実行で 1 回落ち、単独で合格した。
 - Rust（負荷に依存。単独や `--test-threads=2` では合格。CI で落ちたら再実行）: `the_first_setup_maps_applies_and_records_ticks`、`registry_call_inspection_recovers_lost_cancel_attach_and_control_acks`、`registry_discard_lease_registered_then_expired_is_never_reissued`。src-tauri の `a_known_file_is_overwritten_without_a_dialog` も 1 回だけ落ちた。
-- e2e の `shape-label-flow-tags.spec.ts` は、点滅の途中の色を読んで落ちることがある。落ちたら単独で走らせ直す。
+- 点滅中の色を `expect.poll` で待たない。読み直しの間隔（途中から 1 秒）が点滅の周期（1 秒）と揃い、消灯側だけを読んで時間切れになることがある（`shape-label-state-text.spec.ts` で起きた）。`data-state-blink` が付いたのを待ち、`e2e/helpers/state-blink.ts` の `holdBeat` で止めてから読む。
 - `scada-runtime` の `recorder_shutdown_leaves_separate_ui_owner_live` は、2026-12-23 に全体の試験で 1 度だけ落ち、単独で 4 回通った。原因は未調査。
 - Windows で `cargo test --workspace` が、並列のコンパイルでページング ファイルが足りず（os error 1455）止まることがある。`-j 4` で通る。
 - ローカルの Playwright のブラウザの版がリポジトリの求める版と違うときは、`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` で手元の headless shell の exe を指して走らせる。

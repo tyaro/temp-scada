@@ -5,6 +5,7 @@ import fixtures from "../examples/read-display-cases.json" with { type: "json" }
 import { chooseTheme, fileCommand, mainCanvas } from "./helpers/designer";
 import { openProject } from "./helpers/project-files";
 import { fixtureEntry } from "./helpers/read-harness";
+import { holdBeat } from "./helpers/state-blink";
 
 // 図形の中の文字の状態表示（#598 S3）。仕様: docs/design/graphics/state-text.md
 // フロー図のサンプルの工程の箱「バーナ 点火」の文字に、塗り（#343 の bit）と別の状態のタグを
@@ -183,7 +184,10 @@ for (const theme of ["light", "dark"] as const)
       { quality: "good", numericValue: 2 },
     );
     await expectLabel(label, "異常", "#dc2626", true);
-    await expect.poll(() => computed(fillOf(canvas), "fill")).toBe(GREEN);
+    // 表示プレビューでは塗りも点滅するので、点灯側で止めてから色を読む。
+    await expect(fillOf(canvas)).toHaveAttribute("data-state-blink", "fill");
+    await holdBeat(page, 0);
+    expect(await computed(fillOf(canvas), "fill")).toBe(GREEN);
     await page.screenshot({
       path: test.info().outputPath(`shape-label-state-preview-${theme}.png`),
     });
