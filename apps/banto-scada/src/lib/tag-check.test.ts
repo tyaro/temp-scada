@@ -4,7 +4,7 @@ import { usageLabel } from "./binding-references";
 import { catalogIndex } from "./equipment-binding-table";
 import { parseProject, type Project, type Shape } from "./project";
 import { expandProject } from "./screen-template";
-import { checkScreenTags, savedPlacement } from "./tag-check";
+import { checkScreenTags, savedPlacement, searchProblems } from "./tag-check";
 
 const load = (value: unknown) => parseProject(JSON.stringify(value));
 const index = (tags: Record<string, string>, disabled: string[] = []) =>
@@ -71,6 +71,42 @@ describe("画面のタグと Hub のタグ一覧との照合（#536 T3）", () =
       objectId: "x",
       rowId: null,
     });
+  });
+  it("タグ名・ページ名で絞り込み、ページ名では合う使用箇所だけを残す", () => {
+    const { missing } = checkScreenTags(expandProject(base), index({}));
+    expect(missing).toHaveLength(6);
+    expect(searchProblems(missing, " ")).toBe(missing);
+    expect(
+      searchProblems(missing, "ＡＮ2").map((item) => item.externalName),
+    ).toEqual(["LINE1.AN2.RUN", "LINE1.AN2.PV"]);
+    const [first] = missing;
+    const shared = [
+      { ...first, usages: missing.flatMap(({ usages }) => usages) },
+    ];
+    const [found] = searchProblems(shared, "3号機 / text");
+    expect(found.usages.map((usage) => usage.screenId)).toEqual([three]);
+    expect(searchProblems(shared, "無い")).toEqual([]);
+  });
+  it("大きい表は、セルの数に比例する手間で照合する（#671 レビュー）", () => {
+    let reads = 0;
+    const cells = Array.from({ length: 100 }, (_, row) =>
+      Array.from({ length: 32 }, (_, column) => ({
+        get binding() {
+          reads++;
+          return { externalName: `T${row}.${column}` };
+        },
+      })),
+    );
+    const table = { type: "table", cells } as unknown as Shape;
+    const project = {
+      screens: [
+        { id: "s", name: "表", objects: [{ id: "t", order: 0, shape: table }] },
+      ],
+    } as unknown as Project;
+    const result = checkScreenTags(project, index({ "T0.0": "f64" }));
+    expect(result.names).toBe(3200);
+    expect(result.missing).toHaveLength(3199);
+    expect(reads).toBeLessThan(3200 * 10);
   });
   it("使う型ごとに確かめ、無効なタグは型が合わない扱いにする", () => {
     const text = { true: { text: "運転" }, false: { text: "停止" } };

@@ -79,3 +79,76 @@ for (const theme of ["light", "dark"] as const)
     ).toHaveValue("{prefix}.PV");
     await page.screenshot({ path: testInfo.outputPath("opened.png") });
   });
+
+test("every problem can be reached and opened when there are many (#671 review)", async ({
+  page,
+}) => {
+  const many = structuredClone(project);
+  const screen = many.screens[1];
+  screen.template.instances = Array.from({ length: 99 }, (_, index) => ({
+    id:
+      screen.template.instances[index]?.id ??
+      `019c0536-0000-7000-8000-${(0x200 + index).toString(16).padStart(12, "0")}`,
+    values: { name: `${index + 1}号機`, prefix: `L.A${index + 1}` },
+  }));
+  // 展開後の画面は 100 枚まで。どのページも同じ名前を読む部品を 2 つ足す。
+  const text = screen.objects.find(
+    (object: any) => object.shape.binding?.externalName === "{prefix}.PV",
+  );
+  ["PV", "SP"].forEach((name, index) =>
+    screen.objects.push({
+      ...structuredClone(text),
+      id: `019c0536-0000-7000-8000-0000000000e${index + 1}`,
+      name: `共通の${name}`,
+      order: 90 + index,
+      y: text.y + 150 + 50 * index,
+      shape: { ...text.shape, binding: { externalName: `COMMON.${name}` } },
+    }),
+  );
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await entry(page);
+  await page.goto("/");
+  await openProject(page, {
+    name: "many.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(many)),
+  });
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  await page.locator(".references-toggle").click();
+  const check = page.getByRole("region", { name: "Hub のタグ一覧との照合" });
+  const running = screen.template.instances.map((row: any) =>
+    tag(`${row.values.prefix}.RUN`, "bit"),
+  );
+  expect(await publish(page, view(running))).toBe(true);
+  // 一覧に無いのは、ページごとの 99 個と共通の 2 個。
+  await expect(check.locator("[data-tag-check-summary]")).toContainText(
+    "一覧に無い 101 件",
+  );
+  const problems = check.locator("[data-tag-problem]");
+  await expect(problems).toHaveCount(100);
+  await check.getByRole("button", { name: "さらに表示（残り 1 件）" }).click();
+  await expect(problems).toHaveCount(101);
+
+  // 同じ名前の使用箇所も、最後のページまで出せる。
+  const common = check.locator('[data-tag-problem="COMMON.PV"]');
+  const uses = common.getByRole("button", { name: /を開く$/ });
+  await expect(uses).toHaveCount(20);
+  for (const left of [79, 59, 39, 19])
+    await common
+      .getByRole("button", { name: `さらに表示（残り ${left} か所）` })
+      .click();
+  await expect(uses).toHaveCount(99);
+  await uses.last().click();
+  const row = page.getByLabel("表示する行");
+  await expect(row).toHaveValue(screen.template.instances[98].id);
+  await expect(
+    page.getByLabel("表示タグ（外部名）", { exact: true }),
+  ).toHaveValue("COMMON.PV");
+
+  // ページ名で絞り込むと、そのページの使用箇所だけが残る。
+  await check.getByLabel("照合の結果を検索").fill("57号機");
+  await expect(problems).toHaveCount(3);
+  await expect(uses).toHaveCount(1);
+  await uses.click();
+  await expect(row).toHaveValue(screen.template.instances[56].id);
+});
