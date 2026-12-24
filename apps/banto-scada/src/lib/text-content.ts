@@ -26,6 +26,12 @@ export function normalizeProjectText(value: unknown): void {
       for (const object of objects) {
         const shape = record(record(object)?.shape);
         if (shape?.type === "text") normalizeOwner(shape);
+        // Symbol 配置の、配置ごとの文言（#345）。
+        if (shape?.type === "symbol")
+          for (const value of Object.values(record(shape.textValues) ?? {})) {
+            const text = record(value);
+            if (text) normalizeOwner(text);
+          }
         // 面の図形の文字（#305）。種類で分ける（画面切替ボタンの label は文字列で別の型）。
         if (
           shape?.type === "rectangle" ||

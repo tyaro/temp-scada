@@ -255,6 +255,14 @@
             "items": {
               "$ref": "#/$defs/symbolReadSlot"
             }
+          },
+          "textArguments": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/$defs/symbolTextArgument"
+            }
           }
         },
         "required": ["id", "name", "width", "height", "objects", "folders"],
@@ -637,6 +645,9 @@
                 },
                 "press": {
                   "const": "write"
+                },
+                "textArgument": {
+                  "$ref": "#/$defs/textArgumentReference"
                 }
               },
               "dependentSchemas": {
@@ -659,6 +670,15 @@
                   },
                   {
                     "required": ["slotBinding", "equipmentProperty"]
+                  },
+                  {
+                    "required": ["textArgument", "binding"]
+                  },
+                  {
+                    "required": ["textArgument", "slotBinding"]
+                  },
+                  {
+                    "required": ["textArgument", "equipmentProperty"]
                   },
                   {
                     "required": ["stateColors", "equipmentProperty"]
@@ -1231,6 +1251,9 @@
             },
             "equipmentId": {
               "$ref": "#/$defs/id"
+            },
+            "textValues": {
+              "$ref": "#/$defs/symbolTextValues"
             }
           },
           "required": ["type", "symbolId", "colorMode"],
@@ -1769,6 +1792,9 @@
         },
         "stateDisplay": {
           "$ref": "#/$defs/textStateDisplay"
+        },
+        "textArgument": {
+          "$ref": "#/$defs/textArgumentReference"
         }
       },
       "required": ["text", "style", "color"],
@@ -1777,7 +1803,12 @@
         "boolDisplay": ["binding"],
         "stateDisplay": ["binding"]
       },
-      "not": { "required": ["boolDisplay", "stateDisplay"] },
+      "not": {
+        "anyOf": [
+          { "required": ["boolDisplay", "stateDisplay"] },
+          { "required": ["textArgument", "binding"] }
+        ]
+      },
       "if": { "required": ["binding"] },
       "then": {
         "anyOf": [
@@ -2624,6 +2655,52 @@
       },
       "required": ["id", "memberIds"],
       "additionalProperties": false
+    },
+    "symbolTextArgument": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": {
+          "allOf": [{ "$ref": "#/$defs/placementName" }, { "maxLength": 40 }]
+        }
+      },
+      "required": ["id", "name"],
+      "additionalProperties": false
+    },
+    "textArgumentReference": {
+      "type": "object",
+      "properties": {
+        "argumentId": { "$ref": "#/$defs/id" }
+      },
+      "required": ["argumentId"],
+      "additionalProperties": false
+    },
+    "symbolTextValues": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 16,
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 1000,
+            "not": { "pattern": "[\\r\\u2028\\u2029]" }
+          },
+          "textTranslations": { "$ref": "#/$defs/shapeTextTranslations" }
+        },
+        "dependentSchemas": {
+          "textTranslations": {
+            "type": "object",
+            "properties": {
+              "text": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false
+      }
     },
     "symbolReadSlot": {
       "type": "object",

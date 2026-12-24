@@ -203,8 +203,23 @@ export function applyPasteCommand(
       for (const cells of shape.cells)
         for (const cell of cells)
           for (const row of displayRows(cell.boolDisplay)) remapStateRow(row);
-    if (object.shape.type === "symbol")
+    if (object.shape.type === "symbol") {
       object.shape.symbolId = references.get(object.shape.symbolId)!;
+      const id = object.shape.symbolId;
+      // 配置ごとの文言（#345）。コピーの後に宣言が消えた値は、行き先が無い。
+      const declared = [...next.symbols, ...importedSymbols].find(
+        (definition) => definition.id === id,
+      )?.textArguments;
+      for (const [argument, value] of Object.entries(
+        object.shape.textValues ?? {},
+      )) {
+        if (!declared?.some((item) => item.id === argument))
+          throw new Error(
+            "コピーした後に「配置ごとの文言」の宣言が消えたので貼り付けられません。もう一度コピーしてください。",
+          );
+        remapWords(value);
+      }
+    }
     if (object.shape.type === "image")
       object.shape.assetId = assetReferences.get(object.shape.assetId)!;
     if (object.shape.type === "screenView")

@@ -5,7 +5,13 @@
 // 画面切替は展開後を使う。Rust の `screen_template.rs` と同じ結果・同じ文言にする
 // （共通の契約: `examples/screen-template-cases.json`・`screen-template.expanded.json`）。
 import { imageAssetReferences } from "./asset-references";
-import type { Project, ProjectLocale, Screen, ScreenObject } from "./project";
+import type {
+  Project,
+  ProjectLocale,
+  Screen,
+  ScreenObject,
+  SymbolTextValue,
+} from "./project";
 
 export interface ScreenTemplateInstance {
   /** ページ（展開後の画面）の id。 */
@@ -239,6 +245,9 @@ export function rewriteTemplateTexts(
       const shape = object.shape as ScreenObject["shape"] & Bound;
       binding(shape);
       if (shape.type === "text") text(shape as Translated);
+      else if (shape.type === "symbol")
+        // 配置ごとの文言（#345）。
+        for (const value of Object.values(shape.textValues ?? {})) text(value);
       else if (shape.type === "navButton") shape.label = rewrite(shape.label);
       else if (shape.type === "table")
         for (const row of shape.cells)
@@ -261,6 +270,24 @@ function substituteScreen(screen: Screen, title: string, lookup: Lookup): void {
   rewriteTemplateTexts(screen, title, (text, locale) =>
     substituteTemplateText(text, lookup, locale),
   );
+  for (const { shape } of screen.objects)
+    if (shape.type === "symbol")
+      for (const value of Object.values(shape.textValues ?? {}))
+        dropBlankTranslations(value);
+}
+
+/**
+ * 置き換えた後の、配置ごとの文言 1 つを保存の決まりに合わせる。空になった原文は
+ * 「文字を出さない」なので訳も外し、空になった訳はその言語だけ外して原文を出す。
+ * Rust の `drop_blank_translations` と同じ。
+ */
+function dropBlankTranslations(value: SymbolTextValue): void {
+  const map = value.textTranslations;
+  if (!map) return;
+  for (const locale of Object.keys(map) as ProjectLocale[])
+    // 空白の範囲は schema の訳の決まり（`shapeTextTranslations`）と同じ。
+    if (!value.text || !/[^\s\u0085]/u.test(map[locale]!)) delete map[locale];
+  if (!Object.keys(map).length) delete value.textTranslations;
 }
 
 /** 行の値を引く。訳は、無い名前だけ元の値を使う。 */

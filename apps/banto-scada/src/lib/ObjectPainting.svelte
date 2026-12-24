@@ -10,11 +10,14 @@
   } from "./symbol-slots";
   import { definedSlotState } from "./slot-state";
   import { shapeSlotNames } from "./shape-bindings";
-  import type {
-    NavTarget,
-    Screen,
-    ScreenObject,
-    SymbolDefinition,
+  import { textArgumentOf, withSymbolText } from "./symbol-text";
+  import {
+    isAreaShape,
+    type NavTarget,
+    type Screen,
+    type ScreenObject,
+    type SymbolDefinition,
+    type SymbolTextValue,
   } from "./project";
   import type { TagReadings } from "./tag-presentation";
   import { labelMirror, objectTransform, readableChild } from "./rotation";
@@ -94,6 +97,41 @@
     /** 画面の一覧のボタンを押したとき。無いときは押せない。 */
     onnavigate?: (target: NavTarget) => void;
   } = $props();
+  /** 省略された、配置ごとの文言（#345）の全文。子の id → 全文。 */
+  const summaries: Record<string, string> = {};
+  /** 宣言の並び（同じ宣言の中は重なり順）で、同じ文言は 1 回だけ並べる。 */
+  function summarize(
+    definition: SymbolDefinition,
+    values: Record<string, SymbolTextValue> | undefined,
+    shown: ScreenObject,
+    value: string,
+  ) {
+    const text =
+      shown.shape.type === "text"
+        ? shown.shape.text
+        : isAreaShape(shown.shape)
+          ? shown.shape.label?.text
+          : undefined;
+    // 省略していないとき（説明が文言そのもの）と計測中は出さない。
+    summaries[shown.id] =
+      value === text || value.startsWith("文字の計測中") ? "" : value;
+    const order = (definition.textArguments ?? []).map(({ id }) => id);
+    const rank = (child: ScreenObject) =>
+      order.indexOf(textArgumentOf(child.shape) ?? "");
+    onsummary?.(
+      [
+        ...new Set(
+          definition.objects
+            .filter(
+              (child) =>
+                summaries[child.id] && withSymbolText(child, values) !== child,
+            )
+            .sort((a, b) => rank(a) - rank(b) || a.order - b.order)
+            .map((child) => summaries[child.id]),
+        ),
+      ].join("\n"),
+    );
+  }
   /** 画面直下・Symbol 定義の直下の配置の状態色と点滅（#310）。 */
   const ownPaint = $derived(
     ownerDefinition
@@ -149,8 +187,13 @@
             object.shape.equipmentId,
             equipmentContext,
           )}
+          {@const textValues = object.shape.textValues}
+          {@const shown = withSymbolText(child, textValues)}
           <Primitive
-            object={child}
+            object={shown}
+            onsummary={shown === child
+              ? undefined
+              : (value) => summarize(definition, textValues, shown, value)}
             labelFlip={labelMirror(child, object)}
             equipmentPropertyDisplay={child.shape.type === "text" &&
             child.shape.equipmentProperty

@@ -1074,6 +1074,7 @@
         : undefined}
     {@const description =
       (visual.shape.type === "text" ||
+        (visual.shape.type === "symbol" && visual.shape.textValues) ||
         (isAreaShape(visual.shape) && visual.shape.label)) &&
       textDescriptions[object.id]
         ? textDescriptions[object.id]
@@ -1109,7 +1110,15 @@
           }
         : undefined}
     >
-      {#if linked}<title>{`${linked.code} ${linked.name}`}</title>{/if}
+      <!-- 機器を関連付けた Symbol では、省略した「配置ごとの文言」（#345）を機器の説明の次の行に並べる。 -->
+      {#if linked}<title
+          >{[
+            `${linked.code} ${linked.name}`,
+            visual.shape.type === "symbol" && description,
+          ]
+            .filter(Boolean)
+            .join("\n")}</title
+        >{/if}
       <!-- Text と、文字（label）付きの面の図形の説明（省略の全文）。文字は pointer-events: none なので当たり判定の側に置く。 -->
       <!-- 図形・線が bit の色を取得不能で出しているときの理由（#343）。文字の省略の全文があれば同じ <title> の次の行に並べる（<title> は先頭の 1 つしか出ない）。 -->
       <!-- 図形の中の文字の状態表示の取得不能（#598 S3）も次の行に。塗りと文字の両方なら「（塗り）」「（文字）」で 2 行に分ける。 -->

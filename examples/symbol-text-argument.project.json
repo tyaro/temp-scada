@@ -1,0 +1,376 @@
+{
+  "manifest": {
+    "product": "banto-scada",
+    "schemaVersion": "0.38.0",
+    "projectId": "0199ff45-0000-7000-8000-000000000001",
+    "projectRevision": 1,
+    "minRuntimeVersion": "0.38.0",
+    "name": "Symbol の配置ごとの文言"
+  },
+  "localization": {
+    "defaultLocale": "ja",
+    "locales": ["ja", "en"]
+  },
+  "screens": [
+    {
+      "id": "0199ff45-0000-7000-8000-000000000002",
+      "name": "札の一覧",
+      "width": 960,
+      "height": 540,
+      "background": "#f8fafc",
+      "folders": [],
+      "groups": [],
+      "objects": [
+        {
+          "id": "0199ff45-0000-7000-8000-000000000021",
+          "order": 0,
+          "x": 40,
+          "y": 40,
+          "width": 200,
+          "height": 80,
+          "rotation": 0,
+          "fill": "#1e3a8a",
+          "name": "既定のまま",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "0199ff45-0000-7000-8000-000000000010",
+            "colorMode": "definition"
+          }
+        },
+        {
+          "id": "0199ff45-0000-7000-8000-000000000022",
+          "order": 1,
+          "x": 280,
+          "y": 40,
+          "width": 200,
+          "height": 80,
+          "rotation": 0,
+          "fill": "#1e3a8a",
+          "name": "訳のある文言",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "0199ff45-0000-7000-8000-000000000010",
+            "colorMode": "definition",
+            "textValues": {
+              "0199ff45-0000-7000-8000-0000000000a1": {
+                "text": "第2工程へ",
+                "textTranslations": {
+                  "en": "To process 2"
+                }
+              },
+              "0199ff45-0000-7000-8000-0000000000a2": {
+                "text": "No. 2"
+              }
+            }
+          }
+        },
+        {
+          "id": "0199ff45-0000-7000-8000-000000000023",
+          "order": 2,
+          "x": 520,
+          "y": 40,
+          "width": 200,
+          "height": 80,
+          "rotation": 0,
+          "fill": "#1e3a8a",
+          "name": "訳の無い文言",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "0199ff45-0000-7000-8000-000000000010",
+            "colorMode": "definition",
+            "textValues": {
+              "0199ff45-0000-7000-8000-0000000000a1": {
+                "text": "予備"
+              }
+            }
+          }
+        },
+        {
+          "id": "0199ff45-0000-7000-8000-000000000024",
+          "order": 3,
+          "x": 40,
+          "y": 160,
+          "width": 200,
+          "height": 80,
+          "rotation": 0,
+          "fill": "#1e3a8a",
+          "name": "文字を出さない",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "0199ff45-0000-7000-8000-000000000010",
+            "colorMode": "definition",
+            "textValues": {
+              "0199ff45-0000-7000-8000-0000000000a1": {
+                "text": "第3工程へ",
+                "textTranslations": {
+                  "en": "To process 3"
+                }
+              },
+              "0199ff45-0000-7000-8000-0000000000a2": {
+                "text": ""
+              }
+            }
+          }
+        },
+        {
+          "id": "0199ff45-0000-7000-8000-000000000025",
+          "order": 4,
+          "x": 280,
+          "y": 160,
+          "width": 200,
+          "height": 80,
+          "rotation": 0,
+          "fill": "#1e3a8a",
+          "name": "左右反転",
+          "flipX": true,
+          "shape": {
+            "type": "symbol",
+            "symbolId": "0199ff45-0000-7000-8000-000000000010",
+            "colorMode": "definition",
+            "textValues": {
+              "0199ff45-0000-7000-8000-0000000000a1": {
+                "text": "第4工程へ",
+                "textTranslations": {
+                  "en": "To process 4"
+                }
+              },
+              "0199ff45-0000-7000-8000-0000000000a2": {
+                "text": "No. 4"
+              }
+            }
+          }
+        },
+        {
+          "id": "0199ff45-0000-7000-8000-000000000026",
+          "order": 5,
+          "x": 520,
+          "y": 160,
+          "width": 200,
+          "height": 80,
+          "rotation": 15,
+          "fill": "#fde68a",
+          "name": "単色と回転",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "0199ff45-0000-7000-8000-000000000010",
+            "colorMode": "monochrome",
+            "textValues": {
+              "0199ff45-0000-7000-8000-0000000000a1": {
+                "text": "第5工程へ",
+                "textTranslations": {
+                  "en": "To process 5"
+                }
+              },
+              "0199ff45-0000-7000-8000-0000000000a2": {
+                "text": "No. 5"
+              }
+            }
+          }
+        },
+        {
+          "id": "0199ff45-0000-7000-8000-000000000027",
+          "order": 6,
+          "x": 40,
+          "y": 280,
+          "width": 200,
+          "height": 80,
+          "rotation": 0,
+          "fill": "#1e3a8a",
+          "name": "長い文言",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "0199ff45-0000-7000-8000-000000000010",
+            "colorMode": "definition",
+            "textValues": {
+              "0199ff45-0000-7000-8000-0000000000a1": {
+                "text": "第1工場 東棟 2階 北側 第6工程の受入れ口へ",
+                "textTranslations": {
+                  "en": "To the inlet of process 6, north side, second floor, east building"
+                }
+              },
+              "0199ff45-0000-7000-8000-0000000000a2": {
+                "text": "No. 6"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "0199ff45-0000-7000-8000-000000000003",
+      "name": "設備 {name}",
+      "width": 960,
+      "height": 540,
+      "background": "#f8fafc",
+      "folders": [],
+      "groups": [],
+      "objects": [
+        {
+          "id": "0199ff45-0000-7000-8000-000000000031",
+          "order": 0,
+          "x": 40,
+          "y": 40,
+          "width": 200,
+          "height": 80,
+          "rotation": 0,
+          "fill": "#1e3a8a",
+          "name": "行ごとの札",
+          "shape": {
+            "type": "symbol",
+            "symbolId": "0199ff45-0000-7000-8000-000000000010",
+            "colorMode": "definition",
+            "textValues": {
+              "0199ff45-0000-7000-8000-0000000000a1": {
+                "text": "{name} へ",
+                "textTranslations": {
+                  "en": "To {name}"
+                }
+              },
+              "0199ff45-0000-7000-8000-0000000000a2": {
+                "text": "{no}"
+              }
+            }
+          }
+        }
+      ],
+      "nameTranslations": {
+        "en": "Unit {name}"
+      },
+      "template": {
+        "parameters": [
+          {
+            "name": "name"
+          },
+          {
+            "name": "no"
+          }
+        ],
+        "instances": [
+          {
+            "id": "0199ff45-0000-7000-8000-000000000041",
+            "values": {
+              "name": "1号機",
+              "no": "No. 1"
+            },
+            "valueTranslations": {
+              "en": {
+                "name": "Unit 1"
+              }
+            }
+          },
+          {
+            "id": "0199ff45-0000-7000-8000-000000000042",
+            "values": {
+              "name": "2号機",
+              "no": "No. 2"
+            },
+            "valueTranslations": {
+              "en": {
+                "name": "Unit 2"
+              }
+            }
+          },
+          {
+            "id": "0199ff45-0000-7000-8000-000000000043",
+            "values": {
+              "name": "3号機",
+              "no": ""
+            },
+            "valueTranslations": {
+              "en": {
+                "name": "Unit 3"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "symbols": [
+    {
+      "id": "0199ff45-0000-7000-8000-000000000010",
+      "name": "行き先の札",
+      "width": 200,
+      "height": 80,
+      "folders": [],
+      "textArguments": [
+        {
+          "id": "0199ff45-0000-7000-8000-0000000000a1",
+          "name": "行き先"
+        },
+        {
+          "id": "0199ff45-0000-7000-8000-0000000000a2",
+          "name": "番号"
+        }
+      ],
+      "objects": [
+        {
+          "id": "0199ff45-0000-7000-8000-000000000011",
+          "order": 0,
+          "x": 0,
+          "y": 0,
+          "width": 200,
+          "height": 80,
+          "rotation": 0,
+          "name": "札",
+          "shape": {
+            "type": "rectangle",
+            "paint": {
+              "fill": {
+                "enabled": true,
+                "paint": {
+                  "type": "solid",
+                  "color": "#dbeafe",
+                  "alpha": 1
+                }
+              },
+              "stroke": {
+                "color": "#1e3a8a",
+                "width": 2
+              }
+            },
+            "label": {
+              "text": "行き先",
+              "textTranslations": {
+                "en": "Destination"
+              },
+              "style": {
+                "fontSize": 20,
+                "fontWeight": "normal",
+                "align": "center"
+              },
+              "color": "#0f172a",
+              "textArgument": {
+                "argumentId": "0199ff45-0000-7000-8000-0000000000a1"
+              }
+            }
+          }
+        },
+        {
+          "id": "0199ff45-0000-7000-8000-000000000012",
+          "order": 1,
+          "x": 8,
+          "y": 4,
+          "width": 60,
+          "height": 20,
+          "rotation": 0,
+          "fill": "#1e3a8a",
+          "name": "番号",
+          "shape": {
+            "type": "text",
+            "text": "No. -",
+            "style": {
+              "fontSize": 14,
+              "fontWeight": "normal",
+              "align": "left"
+            },
+            "textArgument": {
+              "argumentId": "0199ff45-0000-7000-8000-0000000000a2"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "assets": []
+}
