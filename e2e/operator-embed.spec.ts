@@ -83,9 +83,9 @@ test("embedded diagrams isolate language, report the initial screen, and survive
     if (path === "/")
       return route.fulfill({
         contentType: "text/html",
-        body: `<div id="a"></div><div id="b"></div><button id="close">close</button><output></output><span id="detail"></span><script type="module">
+        body: `<div id="a"></div><div id="b"></div><button id="close">close</button><output></output><span id="detail"></span><pre id="screens"></pre><script type="module">
       import {mountOperator,matchesSectionDetail} from "/embed.js";
-      const first = mountOperator(a,{locale:"en",theme:"light",onEvent: e => {
+      const first = mountOperator(a,{locale:"en",theme:"light",onScreens: list => {screens.textContent=JSON.stringify(list)},onEvent: e => {
         document.querySelector("output").textContent=e.screenId;
         if(e.type==="section-clear") detail.textContent="reselect";
         if(e.type==="section-select" && !e.cargo) detail.textContent="empty";
@@ -125,6 +125,14 @@ test("embedded diagrams isolate language, report the initial screen, and survive
   await expect(first.locator(".operator-view")).toHaveAttribute("lang", "en");
   await expect(second.locator(".operator-view")).toHaveAttribute("lang", "ja");
   await expect(page.locator("output")).toHaveText(project.screens[0].id);
+  expect(JSON.parse((await page.locator("#screens").textContent())!)).toEqual({
+    projectId: project.manifest.projectId,
+    screens: project.screens.map(({ id, name }: any) => ({
+      id,
+      name,
+      templateId: null,
+    })),
+  });
   const sections = first.locator("[data-section]");
   await expect(sections).toHaveCount(150);
   await sections.first().press("Enter");

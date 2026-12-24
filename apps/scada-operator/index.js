@@ -24,6 +24,21 @@ export function mountOperator(target, options = {}) {
     )
       return;
     const event = message.data.event;
+    if (event?.type === "screens") {
+      if (typeof event.projectId === "string" && Array.isArray(event.screens))
+        options.onScreens?.({
+          projectId: event.projectId,
+          screens: event.screens.map(
+            ({ id, name, nameTranslations, templateId }) => ({
+              id,
+              name,
+              ...(nameTranslations && { nameTranslations }),
+              templateId,
+            }),
+          ),
+        });
+      return;
+    }
     if (
       !event ||
       typeof event.projectId !== "string" ||

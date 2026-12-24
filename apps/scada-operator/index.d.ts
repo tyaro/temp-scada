@@ -23,6 +23,16 @@ export type OperatorEvent =
       targetId: string;
     };
 
+/** A page that can be opened with `screenId`, in display order. */
+export interface OperatorScreen {
+  id: string;
+  /** In the Project's default language. */
+  name: string;
+  nameTranslations?: Partial<Record<"ja" | "en", string>>;
+  /** The template the page comes from; null for an ordinary screen. */
+  templateId: string | null;
+}
+
 export function mountOperator(
   target: HTMLElement,
   options?: {
@@ -30,5 +40,10 @@ export function mountOperator(
     locale?: "ja" | "en";
     theme?: "light" | "dark";
     onEvent?: (event: OperatorEvent) => void;
+    /** Called each time the diagram loads its Project. */
+    onScreens?: (list: {
+      projectId: string;
+      screens: OperatorScreen[];
+    }) => void;
   },
 ): { destroy(): void };

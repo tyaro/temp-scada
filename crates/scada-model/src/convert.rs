@@ -113,7 +113,7 @@ fn convert_document(source: &Value) -> Result<Value, String> {
     Ok(document)
 }
 
-fn load(path: &Path, format: Format) -> Result<Package, String> {
+pub(crate) fn load(path: &Path, format: Format) -> Result<Package, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
     if !metadata.is_file() || metadata.len() > PACKAGE_LIMIT {
