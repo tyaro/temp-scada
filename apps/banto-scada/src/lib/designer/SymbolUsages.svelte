@@ -20,7 +20,7 @@
   const shown = $derived(
     usages.filter((usage) =>
       normalized(
-        `${usage.name ?? ""} ${usage.screenName} ${usage.screenId} ${usage.objectId} ${usage.order}`,
+        `${usage.name ?? ""} ${usage.screenName} ${usage.screenId} ${usage.objectId} ${usage.order} ${usage.texts.map(({ text }) => text).join(" ")}`,
       ).includes(normalized(query.trim())),
     ),
   );
@@ -46,7 +46,7 @@
         bind:this={search}
         type="search"
         aria-label="共有定義の使用先を検索"
-        placeholder="配置名・画面名・配置 ID で検索"
+        placeholder="配置名・画面名・文言・配置 ID で検索"
         bind:value={query}
       />
     </div>
@@ -56,6 +56,9 @@
         <button
           aria-label={`${usage.screenName} の ${usage.name ? `${usage.name}（Symbol ${usage.order}）` : `Symbol ${usage.order}`} を表示`}
           title={`${usage.name ?? ""}\n画面 ID: ${usage.screenId}\n配置 ID: ${usage.objectId}`}
+          aria-describedby={usage.texts.length
+            ? `symbol-usage-texts-${usage.objectId}`
+            : undefined}
           onclick={() => onopen(usage)}
         >
           <span>{usage.screenName}</span><small
@@ -63,6 +66,16 @@
               ? "（非表示）"
               : ""} · X {usage.x} / Y {usage.y}</small
           >
+          {#if usage.texts.length}<small
+              class="texts"
+              id={`symbol-usage-texts-${usage.objectId}`}
+              >{usage.texts
+                .map(
+                  ({ name, text, used }) =>
+                    `${name}: ${text || "（文字を出さない）"}${used ? "" : "（定義で未使用）"}`,
+                )
+                .join(" · ")}</small
+            >{/if}
         </button>
       {/each}
     </div>
@@ -130,6 +143,14 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .usages .texts {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    color: var(--banto-text);
+    white-space: normal;
   }
   .usages button {
     display: grid;

@@ -354,3 +354,56 @@ test("ロック中の配置では文言を変えられない", async ({ page }) 
   ).toBeDisabled();
   await expect(button(values(page), "文言を適用")).toBeDisabled();
 });
+
+for (const theme of ["light", "dark"] as const)
+  test(`名前の無い配置を、入れた文言で探す（${theme}）`, async ({ page }) => {
+    const project = structuredClone(sample) as any;
+    for (const object of project.screens[0].objects) delete object.name;
+    await open(page, project);
+    await chooseTheme(page, theme);
+    await selectPanel(page, "レイヤー");
+    const query = page.getByLabel("レイヤーを検索", { exact: true });
+    const rows = page.locator("button[data-layer-id]");
+    await query.fill("第4工程");
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveAttribute("data-layer-id", placement(4));
+    // 文言を変えると、絞込みも変わる。表示の名前は変わらない。
+    const label = await rows.innerText();
+    await rows.click();
+    const text = values(page).getByLabel("行き先 の文言", { exact: true });
+    await text.fill("第8工程へ");
+    await button(values(page), "文言を適用").click();
+    await expect(rows).toHaveCount(0);
+    await query.fill("第8工程");
+    await expect(rows).toHaveCount(1);
+    expect(await rows.innerText()).toBe(label);
+    await query.fill("");
+
+    await selectPanel(page, "プロジェクト");
+    await button(page, "共有定義：行き先の札").click({ button: "right" });
+    await page
+      .getByRole("menuitem", { name: "使用先を確認", exact: true })
+      .click();
+    const usages = page.getByRole("region", {
+      name: "共有定義の使用先",
+      exact: true,
+    });
+    const found = usages.getByRole("button", { name: /を表示$/ });
+    const total = sample.screens.flatMap(({ objects }) => objects).length;
+    await expect(found).toHaveCount(total);
+    await expect(found.nth(0)).not.toContainText("行き先:");
+    await expect(found.nth(3)).toContainText(
+      "行き先: 第3工程へ · 番号: （文字を出さない）",
+    );
+    await expect(found.nth(3)).toHaveAccessibleDescription(/第3工程へ/);
+    if (process.env.SHOT)
+      await usages.screenshot({
+        path: process.env.SHOT.replace("shot.png", `usages-${theme}.png`),
+      });
+    await page
+      .getByLabel("共有定義の使用先を検索", { exact: true })
+      .fill("第8工程");
+    await expect(found).toHaveCount(1);
+    await found.click();
+    await expect(text).toHaveValue("第8工程へ");
+  });

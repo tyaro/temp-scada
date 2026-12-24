@@ -88,6 +88,33 @@ export function textArgumentUsages(
     .sort((a, b) => a.order - b.order);
 }
 
+/** 配置に入れた文言を、宣言の並びで 1 行ずつにしたもの（一覧と検索で使う）。 */
+export interface PlacedSymbolText {
+  name: string;
+  /** 空は「文字を出さない」。 */
+  text: string;
+  /** 定義の中の文字が使っているか。使っていなければ、図面には出ていない。 */
+  used: boolean;
+}
+export function placedSymbolTexts(
+  definition: SymbolDefinition | undefined,
+  { shape }: ScreenObject,
+): PlacedSymbolText[] {
+  const values = shape.type === "symbol" ? shape.textValues : undefined;
+  if (!values || !definition) return [];
+  return (definition.textArguments ?? []).flatMap(({ id, name }) =>
+    Object.hasOwn(values, id)
+      ? [
+          {
+            name,
+            text: values[id].text.replace(/\n/g, " "),
+            used: textArgumentUsages(definition, id).length > 0,
+          },
+        ]
+      : [],
+  );
+}
+
 /**
  * 宣言の削除で消えるもの。確かめる画面はこれを示し、命令にそのまま渡す。命令は今の Project
  * から作り直したものと丸ごと比べるので、確かめた後に何かが変わっていれば実行しない。

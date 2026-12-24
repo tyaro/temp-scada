@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import textSample from "../../../../examples/symbol-text-argument.project.json" with { type: "json" };
 import { processSampleWithoutFrame } from "./__fixtures__/process-sample";
 // 画面が1つの前提なので、運転表示の枠の画面を除く。
 const sample = processSampleWithoutFrame();
@@ -102,4 +103,26 @@ it("independent copies and placement deletion update the impact scope without ma
     "edit",
   );
   expect(symbolUsages(removed, copy.id)).toEqual([]);
+});
+
+it("lists the placement texts in declaration order, with blank and unused ones told apart", () => {
+  const project = parseProject(JSON.stringify(textSample));
+  const [definition] = project.symbols;
+  const texts = () =>
+    symbolUsages(project, definition.id).map((usage) => usage.texts);
+  expect(texts()[0]).toEqual([]);
+  expect(texts()[3]).toEqual([
+    { name: "行き先", text: "第3工程へ", used: true },
+    { name: "番号", text: "", used: true },
+  ]);
+  definition.textArguments!.reverse();
+  for (const { shape } of definition.objects)
+    if (shape.type === "text") delete shape.textArgument;
+  const { shape } = project.screens[0].objects[1];
+  if (shape.type !== "symbol") throw new Error("not a symbol");
+  shape.textValues![definition.textArguments![1].id].text = "第2工程\n北側";
+  expect(texts()[1]).toEqual([
+    { name: "番号", text: "No. 2", used: false },
+    { name: "行き先", text: "第2工程 北側", used: true },
+  ]);
 });
