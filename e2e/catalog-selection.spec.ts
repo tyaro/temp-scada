@@ -6,46 +6,13 @@ import {
   openEquipmentLedger,
   selectPanel,
 } from "./helpers/designer";
+import { entry, publish } from "./helpers/catalog-harness";
 import { openProject, downloadBytes } from "./helpers/project-files";
 
 const dialog = (page: Page) =>
   page.getByRole("dialog", { name: "タグを選択", exact: true });
 const choose = (page: Page) =>
   dialog(page).getByRole("button", { name: "選択して入力", exact: true });
-
-async function entry(page: Page) {
-  await page.route("**/src/main.ts*", async (route) => {
-    const response = await route.fetch();
-    const original = await response.text();
-    const mount =
-      /mount\(App,\s*\{\s*target:\s*document\.getElementById\("app"\)\s*\}\);/;
-    expect(original).toMatch(mount);
-    const injected = `
-      const { createSubscriber } = await import("/node_modules/.vite/deps/svelte_reactivity.js");
-      let notify = () => {};
-      const track = createSubscriber(update => {notify = update; return () => {};});
-      const h = window.__catalogHarness = { throwSubscribe: false, throwUnsubscribe: false };
-      const makeSource = () => ({subscribe(project, begin) {
-        h.project = project; h.begin = begin; h.delivery = begin();
-        if (h.throwSubscribe) throw Error("test subscribe failure");
-        return () => {if(h.throwUnsubscribe) throw Error("test cleanup failure");};
-      }});
-      let source = makeSource();
-      h.replace = () => {h.previous = h.delivery; h.previousBegin = h.begin; source = makeSource(); notify();};
-      h.restart = () => {h.previous = h.delivery; h.delivery = h.begin();};
-      mount(App, {target: document.getElementById("app"), props: {get catalogSource() {track(); return source;}}});
-    `;
-    await route.fulfill({ response, body: original.replace(mount, injected) });
-  });
-}
-async function publish(page: Page) {
-  return page.evaluate((view) => {
-    const h = (window as any).__catalogHarness;
-    view.projectId = h.project.manifest.projectId;
-    view.projectRevision = h.project.manifest.projectRevision;
-    return h.delivery.receive(view);
-  }, structuredClone(fixture.view));
-}
 
 for (const theme of ["light", "dark"] as const) {
   test(`Host catalog selects Text and bool/number slots without retaining old candidates in ${theme}`, async ({
