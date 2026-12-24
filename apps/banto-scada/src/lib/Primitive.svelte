@@ -1,5 +1,10 @@
 <script lang="ts">
   import {
+    cornerRadius,
+    rectangleLabelInset,
+    sideLineInset,
+  } from "./rectangle-form";
+  import {
     getDisplayLocale,
     getShapeLanguage,
   } from "./operator/shape-language";
@@ -247,7 +252,9 @@
     const label = object.shape.label;
     if (!label) return undefined;
     const ellipse = object.shape.type === "ellipse";
-    const width = ellipse ? object.width / Math.SQRT2 : object.width;
+    const width = ellipse
+      ? object.width / Math.SQRT2
+      : object.width - rectangleLabelInset(object) * 2;
     const height = ellipse ? object.height / Math.SQRT2 : object.height;
     const mirror = labelFlip ?? labelMirror(object);
     const sx = mirror.flipX ? -1 : 1;
@@ -338,6 +345,7 @@
   {#if object.shape.type === "rectangle"}<rect
       width={object.width}
       height={object.height}
+      rx={cornerRadius(object) || undefined}
       fill={fillColor}
       {@attach stateBlink("fill", fillColor, followerBlink)}
       stroke={object.shape.paint.stroke
@@ -352,6 +360,20 @@
       )}
       stroke-linecap={lineCap(object.shape.paint.stroke?.lineStyle)}
     />
+    {@const side = sideLineInset(object)}
+    {#if side && object.shape.paint.stroke}<path
+        data-side-lines
+        d={`M${side} 0V${object.height}M${object.width - side} 0V${object.height}`}
+        fill="none"
+        stroke={color ?? object.shape.paint.stroke.color}
+        stroke-opacity={object.shape.paint.stroke.alpha}
+        stroke-width={object.shape.paint.stroke.width}
+        stroke-dasharray={lineDash(
+          object.shape.paint.stroke.lineStyle,
+          object.shape.paint.stroke.width,
+        )}
+        stroke-linecap={lineCap(object.shape.paint.stroke.lineStyle)}
+      />{/if}
   {:else if object.shape.type === "ellipse"}<ellipse
       cx={object.width / 2}
       cy={object.height / 2}
@@ -537,6 +559,7 @@
         {...markProps}
         width={object.width}
         height={object.height}
+        rx={cornerRadius(object) || undefined}
       />
     {:else if object.shape.type === "ellipse"}<ellipse
         {...markProps}

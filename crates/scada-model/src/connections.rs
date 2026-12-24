@@ -89,6 +89,29 @@ fn polygon_anchor_ratio(points: &[Value], anchor: &str, at: f64) -> Result<Point
     };
     Ok(if vertical { (at, value) } else { (value, at) })
 }
+/// 角丸の矩形の辺の上の位置で、外周が辺から内へ入る量（TS の `cornerDepth`、Issue #344）。
+fn corner_depth(along: f64, length: f64, radius: f64) -> f64 {
+    let near = along.min(length - along);
+    if near >= radius {
+        return 0.0;
+    }
+    let d = radius - near;
+    radius - (radius * radius - d * d).sqrt()
+}
+/// 上の量の、枠に対する割合。角丸でなければ 0。
+fn corner_ratio_depth(target: &Value, vertical: bool, at: f64) -> f64 {
+    let form = &target["shape"]["form"];
+    if form["type"] != "rounded" {
+        return 0.0;
+    }
+    let (width, height) = (number(target, "width"), number(target, "height"));
+    let radius = form["ratio"].as_f64().unwrap() * width.min(height);
+    if vertical {
+        corner_depth(at * width, width, radius) / height
+    } else {
+        corner_depth(at * height, height, radius) / width
+    }
+}
 /// 接続先の anchor の割合の空間の点（TS の `connectionAnchorRatio`、Issue #313 P1）。
 /// `at` の範囲と辺だけに付くことは schema が検査済み。
 fn anchor_ratio(target: &Value, anchor: &str, at: f64) -> Result<Point, String> {
@@ -111,10 +134,13 @@ fn anchor_ratio(target: &Value, anchor: &str, at: f64) -> Result<Point, String> 
         } else {
             0.5 + half
         }
-    } else if low {
-        0.0
     } else {
-        1.0
+        let depth = corner_ratio_depth(target, vertical, at);
+        if low {
+            depth
+        } else {
+            1.0 - depth
+        }
     };
     Ok(if vertical { (at, edge) } else { (edge, at) })
 }

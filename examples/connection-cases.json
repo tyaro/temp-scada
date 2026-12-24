@@ -2142,5 +2142,225 @@
         }
       }
     ]
+  },
+  {
+    "name": "rounded-rectangle-on-arc",
+    "valid": true,
+    "patches": [
+      {
+        "path": "/screens/0/objects/0",
+        "value": {
+          "id": "0199fd00-0000-7000-8000-000000000001",
+          "order": 0,
+          "name": "箱1",
+          "x": 100,
+          "y": 200,
+          "width": 80,
+          "height": 40,
+          "rotation": 0,
+          "shape": {
+            "type": "rectangle",
+            "form": {
+              "type": "rounded",
+              "ratio": 0.5
+            },
+            "paint": {
+              "fill": {
+                "enabled": true,
+                "paint": {
+                  "type": "solid",
+                  "color": "#83bfcd",
+                  "alpha": 1
+                }
+              },
+              "stroke": {
+                "color": "#112233",
+                "width": 2
+              }
+            }
+          }
+        }
+      },
+      {
+        "path": "/screens/0/objects/2/shape/connections/start",
+        "value": {
+          "targetObjectId": "0199fd00-0000-7000-8000-000000000001",
+          "anchor": "right",
+          "at": 0.25
+        }
+      },
+      {
+        "path": "/screens/0/objects/2/shape/points/0",
+        "value": {
+          "x": 177.32050807568876,
+          "y": 210
+        }
+      }
+    ]
+  },
+  {
+    "name": "rounded-rectangle-frame-edge-is-off-the-arc",
+    "valid": false,
+    "patches": [
+      {
+        "path": "/screens/0/objects/0",
+        "value": {
+          "id": "0199fd00-0000-7000-8000-000000000001",
+          "order": 0,
+          "name": "箱1",
+          "x": 100,
+          "y": 200,
+          "width": 80,
+          "height": 40,
+          "rotation": 0,
+          "shape": {
+            "type": "rectangle",
+            "form": {
+              "type": "rounded",
+              "ratio": 0.5
+            },
+            "paint": {
+              "fill": {
+                "enabled": true,
+                "paint": {
+                  "type": "solid",
+                  "color": "#83bfcd",
+                  "alpha": 1
+                }
+              },
+              "stroke": {
+                "color": "#112233",
+                "width": 2
+              }
+            }
+          }
+        }
+      },
+      {
+        "path": "/screens/0/objects/2/shape/connections/start",
+        "value": {
+          "targetObjectId": "0199fd00-0000-7000-8000-000000000001",
+          "anchor": "right",
+          "at": 0.25
+        }
+      },
+      {
+        "path": "/screens/0/objects/2/shape/points/0",
+        "value": {
+          "x": 180,
+          "y": 210
+        }
+      }
+    ]
+  },
+  {
+    "name": "rounded-rectangle-straight-part",
+    "valid": true,
+    "patches": [
+      {
+        "path": "/screens/0/objects/0",
+        "value": {
+          "id": "0199fd00-0000-7000-8000-000000000001",
+          "order": 0,
+          "name": "箱1",
+          "x": 100,
+          "y": 200,
+          "width": 80,
+          "height": 40,
+          "rotation": 0,
+          "shape": {
+            "type": "rectangle",
+            "form": {
+              "type": "rounded",
+              "ratio": 0.2
+            },
+            "paint": {
+              "fill": {
+                "enabled": true,
+                "paint": {
+                  "type": "solid",
+                  "color": "#83bfcd",
+                  "alpha": 1
+                }
+              },
+              "stroke": {
+                "color": "#112233",
+                "width": 2
+              }
+            }
+          }
+        }
+      },
+      {
+        "path": "/screens/0/objects/2/shape/connections/start",
+        "value": {
+          "targetObjectId": "0199fd00-0000-7000-8000-000000000001",
+          "anchor": "right",
+          "at": 0.25
+        }
+      },
+      {
+        "path": "/screens/0/objects/2/shape/points/0",
+        "value": {
+          "x": 180,
+          "y": 210
+        }
+      }
+    ]
+  },
+  {
+    "name": "side-lines-rectangle-uses-the-frame",
+    "valid": true,
+    "patches": [
+      {
+        "path": "/screens/0/objects/0",
+        "value": {
+          "id": "0199fd00-0000-7000-8000-000000000001",
+          "order": 0,
+          "name": "箱1",
+          "x": 100,
+          "y": 200,
+          "width": 80,
+          "height": 40,
+          "rotation": 0,
+          "shape": {
+            "type": "rectangle",
+            "form": {
+              "type": "sideLines",
+              "inset": 12
+            },
+            "paint": {
+              "fill": {
+                "enabled": true,
+                "paint": {
+                  "type": "solid",
+                  "color": "#83bfcd",
+                  "alpha": 1
+                }
+              },
+              "stroke": {
+                "color": "#112233",
+                "width": 2
+              }
+            }
+          }
+        }
+      },
+      {
+        "path": "/screens/0/objects/2/shape/connections/start",
+        "value": {
+          "targetObjectId": "0199fd00-0000-7000-8000-000000000001",
+          "anchor": "right",
+          "at": 0.25
+        }
+      },
+      {
+        "path": "/screens/0/objects/2/shape/points/0",
+        "value": {
+          "x": 180,
+          "y": 210
+        }
+      }
+    ]
   }
 ]

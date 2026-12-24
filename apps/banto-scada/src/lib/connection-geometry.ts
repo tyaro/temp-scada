@@ -1,3 +1,4 @@
+import { cornerDepth, cornerRadius } from "./rectangle-form";
 import {
   validatePolygonPoints,
   type LayoutObject,
@@ -107,7 +108,8 @@ export function polygonAnchorRatio(
 }
 
 /**
- * 接続先の anchor の割合の空間の点（Issue #313 P1）。矩形・Symbol は辺の上の割合の点、
+ * 接続先の anchor の割合の空間の点（Issue #313 P1）。矩形・Symbol は辺の上の割合の点
+ * （角丸の矩形は、角の丸みの上の点。Issue #344）、
  * 楕円は外周と辺に沿う線（`u = at`・`v = at`）の交点、多角形は `polygonAnchorRatio`。
  * Rust の `anchor_ratio` と同じ順序・同じ式。
  */
@@ -130,7 +132,17 @@ export function connectionAnchorRatio(
     const d = at - 0.5;
     const half = Math.sqrt(0.25 - d * d);
     edge = low ? 0.5 - half : 0.5 + half;
-  } else edge = low ? 0 : 1;
+  } else {
+    edge = low ? 0 : 1;
+    const radius = cornerRadius(object);
+    if (radius > 0) {
+      const { width, height } = object;
+      const depth = vertical
+        ? cornerDepth(at * width, width, radius) / height
+        : cornerDepth(at * height, height, radius) / width;
+      edge = low ? depth : 1 - depth;
+    }
+  }
   return vertical ? { x: at, y: edge } : { x: edge, y: at };
 }
 
