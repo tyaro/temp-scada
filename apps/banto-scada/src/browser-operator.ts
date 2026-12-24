@@ -8,7 +8,11 @@ import {
   useTerminalLocale,
   type PersonalLanguage,
 } from "./lib/display-language.svelte";
-import type { OperatorEvent } from "./lib/operator/operator-event";
+import type {
+  OperatorEvent,
+  OperatorScreensEvent,
+} from "./lib/operator/operator-event";
+import { operatorScreens } from "./lib/operator/operator-screens";
 import { writable } from "svelte/store";
 import type { SectionArrays } from "./lib/operator/conveyor";
 import { mount, unmount } from "svelte";
@@ -70,7 +74,7 @@ export async function open(
     screenId?: string;
     locale: DisplayLocale;
     theme: "light" | "dark";
-    notify: (event: OperatorEvent) => void;
+    notify: (event: OperatorEvent | OperatorScreensEvent) => void;
   },
   terminal?: Terminal,
 ) {
@@ -83,6 +87,13 @@ export async function open(
   // 運転端末は編集しないので、画面のひな形（#536）を展開した Project だけを持つ。
   const read = await readProjectFile(file);
   const candidate = { ...read, project: expandProject(read.project) };
+  // 指定の画面を開けないときも、呼び出し側が一覧から選び直せるように先に渡す。
+  embed?.notify({
+    type: "screens",
+    projectId: read.project.manifest.projectId,
+    projectRevision: read.project.manifest.projectRevision,
+    screens: operatorScreens(read.project, candidate.project),
+  });
   const showAlarms = (display?: BrowserAlarmDisplay) => {
     const { snapshot, override } = browserAlarmView(display);
     setAlarmViewSnapshot(snapshot);

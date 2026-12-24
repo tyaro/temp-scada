@@ -17,6 +17,7 @@ pub mod recording_plan;
 mod recording_project_tests;
 pub mod recording_wire;
 mod screen_template;
+pub mod screens;
 pub mod trend_definitions;
 #[cfg(test)]
 mod trend_project_tests;

@@ -83,9 +83,9 @@ test("embedded diagrams isolate language, report the initial screen, and survive
     if (path === "/")
       return route.fulfill({
         contentType: "text/html",
-        body: `<div id="a"></div><div id="b"></div><button id="close">close</button><output></output><span id="detail"></span><script type="module">
+        body: `<div id="a"></div><div id="b"></div><button id="close">close</button><output></output><span id="detail"></span><pre id="screens"></pre><script type="module">
       import {mountOperator,matchesSectionDetail} from "/embed.js";
-      const first = mountOperator(a,{locale:"en",theme:"light",onEvent: e => {
+      const first = mountOperator(a,{locale:"en",theme:"light",onScreens: list => {screens.textContent=JSON.stringify(list)},onEvent: e => {
         document.querySelector("output").textContent=e.screenId;
         if(e.type==="section-clear") detail.textContent="reselect";
         if(e.type==="section-select" && !e.cargo) detail.textContent="empty";
@@ -125,6 +125,15 @@ test("embedded diagrams isolate language, report the initial screen, and survive
   await expect(first.locator(".operator-view")).toHaveAttribute("lang", "en");
   await expect(second.locator(".operator-view")).toHaveAttribute("lang", "ja");
   await expect(page.locator("output")).toHaveText(project.screens[0].id);
+  expect(JSON.parse((await page.locator("#screens").textContent())!)).toEqual({
+    projectId: project.manifest.projectId,
+    projectRevision: project.manifest.projectRevision,
+    screens: project.screens.map(({ id, name }: any) => ({
+      id,
+      name,
+      templateId: null,
+    })),
+  });
   const sections = first.locator("[data-section]");
   await expect(sections).toHaveCount(150);
   await sections.first().press("Enter");
@@ -572,4 +581,133 @@ test("the list shows the originals while no diagram is delivered (#650)", async 
   await expect(name).toHaveText("ポンプ 1");
   terminal.hasProject = true;
   await expect(name).toHaveText("Pump 1", slow);
+});
+
+/** 埋め込みに要るファイルと、登録済みの端末の答えを返す。 */
+async function serveEmbed(
+  page: Page,
+  origin: string,
+  project: object,
+  more: Record<string, [string, string]>,
+) {
+  const http = "crates/scada-server/src/http/";
+  const dist = "apps/banto-scada/dist/browser/";
+  const js = "application/javascript";
+  const read = (path: string) => readFileSync(path, "utf8");
+  const files: Record<string, [string, string]> = {
+    "/embed.js": [js, read("apps/scada-operator/index.js")],
+    "/browser/embed/v1": ["text/html", read(http + "browser.html")],
+    "/browser/app.js": [js, read(http + "browser.js")],
+    "/browser/delivery.js": [js, read(http + "browser-delivery.js")],
+    "/browser/operator.js": [js, read(dist + "operator.js")],
+    "/browser/operator.css": ["text/css", read(dist + "operator.css")],
+    ...more,
+  };
+  await page.route(origin + "/**", async (route) => {
+    const file = files[new URL(route.request().url()).pathname];
+    if (file) return route.fulfill({ contentType: file[0], body: file[1] });
+    const { action } = route.request().postDataJSON();
+    if (action === "subscribe") return route.fulfill({ status: 503 });
+    if (action === "project") return route.fulfill({ json: project });
+    return route.fulfill({
+      json: {
+        state: "registered",
+        terminalId: "panel",
+        name: "panel",
+        binding: "session",
+        instanceId: "test",
+        hasProject: true,
+        overview: { hub: "connected", alarms: { engine: "running", rows: [] } },
+        access: { username: "tester", operate: false, ack: false },
+      },
+    });
+  });
+}
+
+test("the host page picks a page from the list when its screen is gone (#536 T3)", async ({
+  page,
+}) => {
+  const origin = "https://embed.test";
+  const project = JSON.parse(
+    readFileSync("examples/screen-template.project.json", "utf8"),
+  );
+  const { screens } = JSON.parse(
+    readFileSync("examples/screen-template.screens.json", "utf8"),
+  );
+  await serveEmbed(page, origin, project, {
+    "/": [
+      "text/html",
+      `<div id="a" style="height:600px"></div><output></output><script type="module">
+      import {mountOperator} from "/embed.js";
+      let view;
+      window.lists = [];
+      window.show = (screenId) => {
+        view?.destroy();
+        view = mountOperator(a, {screenId,
+          onScreens: list => lists.push(list),
+          onEvent: e => {document.querySelector("output").textContent = e.screenId}});
+      };
+      show("deleted");
+      </script>`,
+    ],
+  });
+  await page.goto(origin);
+  const lists = () => page.evaluate(() => (window as any).lists);
+  await expect.poll(async () => (await lists()).length).toBeGreaterThan(0);
+  expect((await lists())[0]).toEqual({
+    projectId: project.manifest.projectId,
+    projectRevision: project.manifest.projectRevision,
+    screens,
+  });
+  await expect(page.locator("output")).toHaveText("");
+  const { id, name } = screens[2];
+  await page.evaluate((next) => (window as any).show(next), id);
+  await expect(page.locator("output")).toHaveText(id);
+  await expect(page.frameLocator("#a iframe").locator("body")).toContainText(
+    name,
+  );
+});
+
+test("an overtaken opening does not report its list (#672 review)", async ({
+  page,
+}) => {
+  const origin = "https://embed.test";
+  const js = "application/javascript";
+  await serveEmbed(
+    page,
+    origin,
+    {},
+    {
+      "/browser/delivery.js": [
+        js,
+        "export function readEvents(){};export function subscribeDisplay({render,initial}){window.change=()=>render({...initial,access:{...initial.access,ack:true}});return ()=>{}}",
+      ],
+      // 1 回目は Project の読込みを止めておき、権限の変化で追い越された後に終わらせる。
+      "/browser/operator.js": [
+        js,
+        `let count = 0;
+      window.reports = [];
+      window.addEventListener("message", ({data}) => reports.push(data.event));
+      export async function open(node, file, message, access, embed) {
+        const own = ++count;
+        window.started = own;
+        if (own === 1) await new Promise((done) => (window.release = done));
+        embed.notify({type: "screens", from: own});
+        node.textContent = "ready " + own;
+        return {refresh() {}, close() {embed.notify({type: "closed", from: own})}};
+      }`,
+      ],
+    },
+  );
+  await page.goto(origin + "/browser/embed/v1");
+  const value = (name: string) =>
+    page.evaluate((key) => (window as any)[key], name);
+  await expect.poll(() => value("started")).toBe(1);
+  await page.evaluate("window.change()");
+  await page.evaluate("window.release()");
+  await expect.poll(() => value("started")).toBe(2);
+  await expect(page.locator("#canvas")).toHaveText("ready 2");
+  await expect
+    .poll(() => value("reports"))
+    .toEqual([{ type: "screens", from: 2 }]);
 });

@@ -1,3 +1,20 @@
+// One page of the list, or null when the message does not have its form.
+function screenRow(row) {
+  if (
+    typeof row?.id !== "string" ||
+    typeof row.name !== "string" ||
+    (row.templateId !== null && typeof row.templateId !== "string")
+  )
+    return null;
+  const { id, name, templateId, nameTranslations } = row;
+  if (nameTranslations === undefined) return { id, name, templateId };
+  if (nameTranslations === null || typeof nameTranslations !== "object")
+    return null;
+  const names = Object.entries(nameTranslations);
+  if (names.some(([, text]) => typeof text !== "string")) return null;
+  return { id, name, nameTranslations: Object.fromEntries(names), templateId };
+}
+
 export function mountOperator(target, options = {}) {
   const doc = target.ownerDocument;
   const win = doc.defaultView;
@@ -24,6 +41,22 @@ export function mountOperator(target, options = {}) {
     )
       return;
     const event = message.data.event;
+    if (event?.type === "screens") {
+      const screens = Array.isArray(event.screens)
+        ? event.screens.map(screenRow)
+        : [null];
+      if (
+        typeof event.projectId === "string" &&
+        Number.isSafeInteger(event.projectRevision) &&
+        screens.every(Boolean)
+      )
+        options.onScreens?.({
+          projectId: event.projectId,
+          projectRevision: event.projectRevision,
+          screens,
+        });
+      return;
+    }
     if (
       !event ||
       typeof event.projectId !== "string" ||

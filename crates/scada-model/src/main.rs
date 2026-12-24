@@ -3,6 +3,7 @@ use std::{env, fs, path::Path, process::ExitCode};
 
 const USAGE: &str = "Usage: scada-model validate <project.json>
        scada-model manifest <project.json|project.bantoscada>
+       scada-model screens <project.json|project.bantoscada>
        scada-model convert <input.json|input.bantoscada> <new output file>";
 
 fn main() -> ExitCode {
@@ -17,6 +18,9 @@ fn main() -> ExitCode {
         ["manifest", file] => scada_model::manifest::read_versions(Path::new(file))
             .map(|versions| serde_json::to_string(&versions).expect("serializable manifest"))
             .map_err(|e| format!("Cannot read Project manifest: {e}")),
+        ["screens", file] => scada_model::screens::read_screens(Path::new(file))
+            .map(|list| serde_json::to_string_pretty(&list).expect("serializable screens"))
+            .map_err(|e| format!("Cannot list the screens: {e}")),
         ["convert", input, output] => {
             scada_model::convert::convert_file(Path::new(input), Path::new(output))
                 .map(|report| serde_json::to_string_pretty(&report).expect("serializable report"))
