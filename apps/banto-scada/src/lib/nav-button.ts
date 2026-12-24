@@ -31,7 +31,9 @@ export function validateNavButtonShape(
       target.kind !== "alarmList" &&
       target.kind !== "operationList" &&
       target.kind !== "silenceBuzzer" &&
-      target.kind !== "print"
+      target.kind !== "print" &&
+      target.kind !== "nextPage" &&
+      target.kind !== "previousPage"
     )
       throw new Error("画面切替ボタンの行き先を選択してください");
   }
@@ -108,6 +110,9 @@ export function navButtonAction(
     return target;
   if (target.kind === "silenceBuzzer") return buzzer ? target : undefined;
   if (target.kind === "print") return history ? target : undefined;
+  // 行を選んでいないひな形では、どのページの隣か決まらない。
+  if (target.kind === "nextPage" || target.kind === "previousPage")
+    return undefined;
   if (target.kind === "back") return history?.canBack ? target : undefined;
   return history?.canForward ? target : undefined;
 }
@@ -133,6 +138,8 @@ export function navTargetLabel(
   if (target.kind === "operationList") return "操作履歴";
   if (target.kind === "silenceBuzzer") return "ブザー停止";
   if (target.kind === "print") return "印刷";
+  if (target.kind === "nextPage") return "次のページ";
+  if (target.kind === "previousPage") return "前のページ";
   if (target.kind === "forward") return "進む";
   return (
     screens.find((s) => s.id === target.screenId)?.name ?? "見つからない画面"

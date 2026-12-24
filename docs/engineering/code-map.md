@@ -241,6 +241,8 @@ native payloadの読取、snapshot／lease確保、Promise付きClipboardItemの
 
 Hub のタグ一覧との照合（T3）: `lib/tag-check.ts`（`checkScreenTags` は展開後の Project を渡す。`savedPlacement` はページの部品からひな形の部品と行に戻す）と `designer/TagCheck.svelte`。タグを直接読む部品を足すときは `expectedTypes` にも型を足す。e2e は `e2e/tag-check.spec.ts`（候補は `helpers/catalog-harness.ts` で渡す）。
 
+次・前のページの行き先（T4）: 置き換えは Rust `resolve_page_steps`、TS `resolvePageSteps`。普通の画面に残っているものは `validate_nav_buttons`・`parseProject` が断る。
+
 行ごとに隠す部品（T4）: 取り除くのは Rust `hide_objects`、TS `hideObjects`（同じ文言。id の付け替えの前に行う）。部品どうしの参照を増やしたときは、隠した部品を指す場合の扱いをここに足す。部品を消したときの後始末は `pruneHiddenObjects`（`editor.ts` の `finish`）。編集はコマンド `set-template-hidden` と `designer/TemplateHidden.svelte`。キャンバスの行の表示は `templateRowScreen`（編集では `visible: false`、プレビューでは取り除く）。
 
 編集（T1c）: コマンドは `editor/commands.ts` の `ScreenTemplateCommand`、処理は `editor/screen-template-handler.ts`。画面の削除と行の削除が同じ使用先の検査（`assertScreenUnused`）を使う。引数を書ける場所の走査は展開と共通の `rewriteTemplateTexts` だけにあり、名前の変更・削除・`{{ }}` への書き直しもこれを通す（場所を足すときはここだけ直せば編集にも効く）。表は `designer/ScreenTemplateTable.svelte`、値のフォームは種類 `screen-template`（`designer/forms/screen-template-form.ts`）。保存した形の `project.screens` には行のページが無いので、行き先として画面の id を確かめるときは `hasPage`、ページの名前や中身を引くときは展開後（`App.svelte` の `operatorProject`、ひな形も要るなら `referenceScreens`・`templateReferenceProject`）を使う。表示する行は `App.svelte` の `templateRows`（表示だけの状態）で、描画（キャンバス・ミニマップ・読取りの状態）には `shownScreen`（`templateRowScreen`。id はひな形のまま）、編集・Inspector・レイヤーには保存した形の `screen` を渡す。入力欄の下の結果は `designer/TemplateResult.svelte` を欄の直後に置く（直前の兄弟要素の欄を読む。行は `designer/template-row.ts` の context）。引数を書ける欄を足したら、これも置く。試験は `screen-template-handler.test.ts` と `e2e/screen-template-edit.spec.ts`。

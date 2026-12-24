@@ -1873,6 +1873,14 @@
                           ? "（この画面）"
                           : ""}</option
                       >{/each}
+                    {#if "template" in screen && screen.template}
+                      <option value="nextPage"
+                        >次のページ（ひな形の表の次の行）</option
+                      >
+                      <option value="previousPage"
+                        >前のページ（ひな形の表の前の行）</option
+                      >
+                    {/if}
                     <option value="back">戻る（運転表示の履歴）</option>
                     <option value="forward">進む（運転表示の履歴）</option>
                     <option value="alarmList">アラーム一覧を開く</option>
@@ -2017,6 +2025,9 @@
             {#if selected.shape.type === "navButton"}
               <p>
                 プレビューで押すと行き先の画面へ移ります。編集中は押しても選択だけです。戻る・進むは運転表示（後続）の履歴で使い、プレビューでは押せません。
+                {#if "template" in screen && screen.template}
+                  次のページ・前のページは、表の並びで隣の行へ移ります。最初と最後の行では、隣が無い向きのボタンは押せません。
+                {/if}
               </p>
               {#if selected.shape.target?.kind === "screen"}
                 <button

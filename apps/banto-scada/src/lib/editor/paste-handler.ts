@@ -63,9 +63,13 @@ export function applyPasteCommand(
   // clipboard の外に控えた行き先を戻す。貼付け先に無い画面は remapReferences で外す。
   for (const source of fragment.project.screens)
     for (const object of source.objects) {
-      const screenId = fragment.navTargets?.[object.id];
-      if (screenId && object.shape.type === "navButton")
-        object.shape.target = { kind: "screen", screenId };
+      const target = fragment.navTargets?.[object.id];
+      if (!target || object.shape.type !== "navButton") continue;
+      if (target === "nextPage" || target === "previousPage") {
+        // 次・前のページは、ひな形の画面でだけ意味を持つ。
+        if ("template" in screen && screen.template)
+          object.shape.target = { kind: target };
+      } else object.shape.target = { kind: "screen", screenId: target };
     }
   const sameWorkspace =
     fragment.origin === command.origin &&

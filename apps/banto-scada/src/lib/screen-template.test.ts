@@ -48,10 +48,11 @@ it.each(
     screens?: number;
     equipment?: string[][];
     contents?: unknown[];
+    navTargets?: (string | null)[][];
   }[],
 )(
   "screen template contract: $name",
-  ({ edits, valid, error, screens, equipment, contents }) => {
+  ({ edits, valid, error, screens, equipment, contents, navTargets }) => {
     const input = structuredClone(sample) as unknown;
     edit(input, edits);
     const json = JSON.stringify(input);
@@ -67,6 +68,20 @@ it.each(
     expect(runtime.screens).toHaveLength(screens!);
     if (equipment)
       expect(runtime.screens.map(screenEquipmentIds)).toEqual(equipment);
+    if (navTargets)
+      expect(
+        runtime.screens.map((screen) =>
+          screen.objects.flatMap(({ shape }) =>
+            shape.type !== "navButton"
+              ? []
+              : [
+                  shape.target?.kind === "screen"
+                    ? shape.target.screenId
+                    : null,
+                ],
+          ),
+        ),
+      ).toEqual(navTargets);
     // ページの部品の数、グループごとの部品の数、配管の接続の端の数。
     if (contents)
       expect(

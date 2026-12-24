@@ -231,7 +231,7 @@
     else if (target.kind === "print") void print();
     else if (target.kind === "back") history = goBack(history);
     else if (target.kind === "forward") history = goForward(history);
-    else if (find(target.screenId))
+    else if (target.kind === "screen" && find(target.screenId))
       history = pushScreen(history, target.screenId);
   }
   // 印刷（#314）。押した時点の枠と主画面の写しを A4 横 1 枚で刷る。

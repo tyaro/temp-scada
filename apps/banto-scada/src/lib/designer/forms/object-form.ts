@@ -343,7 +343,9 @@ export function objectFormCommand(
       targetValue === "alarmList" ||
       targetValue === "operationList" ||
       targetValue === "silenceBuzzer" ||
-      targetValue === "print"
+      targetValue === "print" ||
+      targetValue === "nextPage" ||
+      targetValue === "previousPage"
         ? { kind: targetValue }
         : targetValue.startsWith("screen:")
           ? { kind: "screen", screenId: targetValue.slice("screen:".length) }
