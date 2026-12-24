@@ -155,6 +155,9 @@
                   height="14"
                   rx="4"
                 /><path d="M15 16h10M21 12l4 4-4 4" />
+              {:else if item.part.type === "basic" && item.part.kind === "pageList"}<path
+                  d="M4 6h14v8H4zM22 6h14v8H22zM4 18h14v8H4zM22 18h14v8H22z"
+                />
               {:else if item.part.type === "basic" && item.part.kind === "alarmBadge"}<rect
                   x="8"
                   y="9"

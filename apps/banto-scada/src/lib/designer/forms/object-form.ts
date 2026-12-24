@@ -372,6 +372,22 @@ export function objectFormCommand(
         : {}),
     };
   }
+  if (selected.shape.type === "pageList") {
+    const text = (name: string) => String(data.get(name) ?? "");
+    patch.pageList = {
+      columns: parseNumericProperty(text("pageListColumns")),
+      gap: parseNumericProperty(text("pageListGap")),
+      fontSize: parseNumericProperty(text("pageListFontSize")),
+      fill: text("pageListFill"),
+      textColor: text("pageListTextColor"),
+      ...(data.get("pageListCurrentMode") === "color"
+        ? {
+            currentFill: text("pageListCurrentFill"),
+            currentTextColor: text("pageListCurrentTextColor"),
+          }
+        : {}),
+    };
+  }
   if (selected.shape.type === "polyline") {
     patch.lineStyle = parseLineStyle(data.get("lineStyle"));
     patch.points = parsePoints(String(data.get("points")));

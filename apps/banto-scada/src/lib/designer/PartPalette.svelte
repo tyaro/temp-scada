@@ -253,6 +253,14 @@
         "プレビューで押すと行き先の画面へ移るボタンを配置します。画面の直下にだけ置けます。",
     },
     {
+      kind: "pageList",
+      label: "画面の一覧を追加",
+      keywords:
+        "画面 一覧 ページ 遷移 ナビ メニュー ひな形 navigation page list",
+      description:
+        "選んだ画面へ移るボタンを並べます。ひな形の画面を選ぶと、表の行のページがすべて並びます。画面の直下にだけ置けます。",
+    },
+    {
       kind: "alarmBadge",
       label: "警報の小札を追加",
       keywords: "警報 アラーム 小札 バッジ ランプ HH LL alarm badge",
@@ -291,6 +299,7 @@
         (p.kind !== "switch" || !allowSymbols) &&
         (allowSymbols ||
           (p.kind !== "navButton" &&
+            p.kind !== "pageList" &&
             p.kind !== "alarmBadge" &&
             p.kind !== "alarmBanner")) &&
         matches(p.label + " " + p.keywords),
@@ -316,6 +325,7 @@
         part.kind !== "clock" &&
         part.kind !== "switch" &&
         part.kind !== "navButton" &&
+        part.kind !== "pageList" &&
         part.kind !== "alarmBadge" &&
         part.kind !== "alarmBanner",
     ),
@@ -328,6 +338,7 @@
         part.kind === "clock" ||
         part.kind === "switch" ||
         part.kind === "navButton" ||
+        part.kind === "pageList" ||
         part.kind === "alarmBadge" ||
         part.kind === "alarmBanner",
     ),
@@ -728,6 +739,9 @@
                           height="20"
                           rx="6"
                         /><path d="M22 20h16M33 15l5 5-5 5" />
+                      {:else if part.kind === "pageList"}<path
+                          d="M6 8h22v10H6zM32 8h22v10H32zM6 22h22v10H6zM32 22h22v10H32z"
+                        />
                       {:else if part.kind === "alarmBadge"}<rect
                           x="12"
                           y="10"

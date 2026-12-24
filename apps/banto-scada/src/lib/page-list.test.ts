@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import sample from "../../../../examples/read-presentation.project.json";
 import cases from "../../../../examples/page-list-cases.json";
+import template from "../../../../examples/screen-template.project.json";
+import { copyObjects, parseClipboard } from "./clipboard";
+import { objectFormCommand } from "./designer/forms/object-form";
+import { objectFormValues } from "./designer/numeric-properties";
+import { applyCommand, type EditCommand } from "./editor";
 import { pageListCells } from "./page-list";
-import { parseProject, type PageListShape } from "./project";
+import { parseProject, type PageListShape, type Project } from "./project";
 
 it.each(cases)("page list contract: $name", (item) => {
   const { valid, object, error, operatorFrame } = item as typeof item & {
@@ -56,5 +61,158 @@ describe("page list layout", () => {
   });
   it("draws nothing without screens", () => {
     expect(boxes(shape({ screenIds: [] }), 100, 100)).toEqual([]);
+  });
+});
+
+const plainScreen = (name: string): EditCommand => ({
+  type: "create-screen",
+  name,
+  width: 960,
+  height: 540,
+  background: "#0b1220",
+});
+
+describe("page list editing", () => {
+  const base = parseProject(JSON.stringify(template));
+  const [menu, pages] = base.screens;
+  const rows = pages.template!.instances;
+  const run = (project: Project, ...commands: EditCommand[]) =>
+    commands.reduce(
+      (current, command) => applyCommand(current, command, "edit"),
+      project,
+    );
+  const added = run(base, { type: "add", screenId: menu.id, kind: "pageList" });
+  const id = added.screens[0].objects.at(-1)!.id;
+  const listed = (project: Project, screen = 0) => {
+    const { shape } = project.screens[screen].objects.at(-1)!;
+    if (shape.type !== "pageList") throw new Error();
+    return shape.screenIds;
+  };
+  const list = (pageListScreens: string[], project = added) =>
+    run(project, {
+      type: "update",
+      screenId: menu.id,
+      objectId: id,
+      patch: { pageListScreens },
+    });
+
+  const form = (
+    data: FormData,
+    selected: Project["screens"][0]["objects"][0],
+  ) =>
+    objectFormCommand(data, {
+      screenId: menu.id,
+      definition: false,
+      selected,
+    });
+
+  it("starts empty and lists plain screens, templates and single pages", () => {
+    expect(listed(added)).toEqual([]);
+    const ids = [rows[2].id, pages.id, menu.id];
+    expect(listed(list(ids))).toEqual(ids);
+    expect(() => list(["missing"])).toThrow("見つかりません");
+    expect(() => list([menu.id, menu.id])).toThrow("1つだけ");
+  });
+  it("refuses header and footer screens", () => {
+    const framed = run(added, plainScreen("ヘッダー"));
+    const header = framed.screens.at(-1)!.id;
+    const project = {
+      ...framed,
+      operatorFrame: { startScreenId: menu.id, headerScreenId: header },
+    } as Project;
+    expect(() => list([header], project)).toThrow("ヘッダー・フッター");
+  });
+  it("keeps the listed screens when the look is applied from the form", () => {
+    const project = list([pages.id]);
+    const object = project.screens[0].objects.at(-1)!;
+    const data = new FormData();
+    for (const [key, value] of Object.entries(objectFormValues(object, false)))
+      data.set(key, value);
+    // 画面の一覧の設定には、共通の「色の不透明度」の欄が無い。
+    data.delete("colorAlpha");
+    data.set("pageListColumns", "2");
+    data.set("pageListCurrentMode", "none");
+    const command = form(data, object);
+    const { shape } = run(project, command).screens[0].objects.at(-1)!;
+    expect(shape).toMatchObject({ columns: 2, screenIds: [pages.id] });
+    expect(shape).not.toHaveProperty("currentFill");
+    data.set("pageListColumns", "1.5");
+    expect(() => run(project, form(data, object))).toThrow("列の数");
+  });
+  it("protects a listed screen and page, but not the owner's own list", () => {
+    const project = list([pages.id, menu.id]);
+    const remove = (id: string) =>
+      ({ type: "remove-screen", screenId: id }) as EditCommand;
+    expect(() => run(project, remove(pages.id))).toThrow();
+    const free = run(base, plainScreen("予備"));
+    const spare = free.screens.at(-1)!.id;
+    const onSpare = run(free, {
+      type: "add",
+      screenId: spare,
+      kind: "pageList",
+    });
+    const set = (ids: string[], screenId: string, value: Project) =>
+      run(value, {
+        type: "update",
+        screenId,
+        objectId: value.screens
+          .find((screen) => screen.id === screenId)!
+          .objects.at(-1)!.id,
+        patch: { pageListScreens: ids },
+      });
+    expect(
+      run(set([spare], spare, onSpare), remove(spare)).screens,
+    ).toHaveLength(2);
+    const other = set(
+      [spare],
+      menu.id,
+      run(free, { type: "add", screenId: menu.id, kind: "pageList" }),
+    );
+    expect(() => run(other, remove(spare))).toThrow("画面の一覧に並んでいます");
+  });
+  it("copies the list and drops screens the destination does not have", () => {
+    const project = list([pages.id, rows[0].id, menu.id]);
+    const text = copyObjects(project, menu.id, [id], "origin");
+    expect(parseClipboard(text).pageLists).toEqual({
+      [id]: [pages.id, rows[0].id, menu.id],
+    });
+    const paste = (target: Project, screenId: string) =>
+      run(target, {
+        type: "paste",
+        screenId,
+        text,
+        origin: "origin",
+        center: { x: 300, y: 300 },
+      });
+    expect(listed(paste(project, pages.id), 1)).toEqual([
+      pages.id,
+      rows[0].id,
+      menu.id,
+    ]);
+    const elsewhere = parseProject(JSON.stringify(sample));
+    expect(listed(paste(elsewhere, elsewhere.screens[0].id))).toEqual([]);
+    const broken = JSON.parse(text);
+    broken.pageLists = { other: ["x"] };
+    expect(() => parseClipboard(JSON.stringify(broken))).toThrow("形式が不正");
+  });
+  it("a listed plain screen can become a template", () => {
+    const free = run(base, plainScreen("予備"));
+    const spare = free.screens.at(-1)!.id;
+    const withList = run(free, {
+      type: "add",
+      screenId: menu.id,
+      kind: "pageList",
+    });
+    const next = run(
+      withList,
+      {
+        type: "update",
+        screenId: menu.id,
+        objectId: withList.screens[0].objects.at(-1)!.id,
+        patch: { pageListScreens: [spare] },
+      },
+      { type: "make-screen-template", screenId: spare },
+    );
+    expect(listed(next)).toEqual([spare]);
   });
 });

@@ -35,6 +35,7 @@ import type {
   AlarmBadgeShape,
   AlarmBannerShape,
   NavButtonShape,
+  PageListShape,
   TagBinding,
   TextStyle,
 } from "../project";
@@ -59,6 +60,7 @@ export type AddKind =
   | "clock"
   | "switch"
   | "navButton"
+  | "pageList"
   | "alarmBadge"
   | "alarmBanner";
 export interface ObjectPatch {
@@ -110,6 +112,10 @@ export interface ObjectPatch {
   alarmBanner?: Omit<AlarmBannerShape, "type">;
   /** Whole content of a nav button; a missing target or current color clears it. */
   navButton?: Omit<NavButtonShape, "type">;
+  /** Layout and colors of a page list; a missing current color clears it. */
+  pageList?: Omit<PageListShape, "type" | "screenIds">;
+  /** 画面の一覧に並べる画面（並び順）。見た目とは別に、押すたびに確定する。 */
+  pageListScreens?: string[];
   stateColor?: StateColor | null;
   /**
    * 画面直下の矩形・楕円・多角形・線のタグの色（#343 B3）。タグと色は両方あるか両方ないかなので、

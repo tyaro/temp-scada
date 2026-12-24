@@ -60,17 +60,37 @@ export function assertScreenUnused(
     );
 }
 
+/** ほかの画面の「画面の一覧」に並んでいれば、使用先を示して断る。 */
+function assertScreenUnlisted(
+  project: Project,
+  id: string,
+  subject = "この画面",
+  ignoredOwner?: string,
+): void {
+  const lists = project.screens.flatMap((owner) =>
+    owner.id === ignoredOwner
+      ? []
+      : owner.objects.flatMap(({ shape, name }) =>
+          shape.type === "pageList" && shape.screenIds.includes(id)
+            ? [`${owner.name}／${name ?? "画面の一覧"}`]
+            : [],
+        ),
+  );
+  if (lists.length)
+    throw new Error(
+      `${subject}は画面の一覧に並んでいます：${lists.slice(0, 5).join("、")}${lists.length > 5 ? " ほか" : ""}。先に一覧から外してください。`,
+    );
+}
+
 /** 画面（ひな形ならその行のページも）を消せるか確かめる。 */
 export function assertScreenRemovable(project: Project, screen: Screen): void {
   assertScreenUnused(project, screen.id, undefined, screen.id);
-  screen.template?.instances.forEach((row, index) =>
-    assertScreenUnused(
-      project,
-      row.id,
-      `このひな形の ${index + 1} 行目のページ`,
-      screen.id,
-    ),
-  );
+  assertScreenUnlisted(project, screen.id, undefined, screen.id);
+  screen.template?.instances.forEach((row, index) => {
+    const subject = `このひな形の ${index + 1} 行目のページ`;
+    assertScreenUnused(project, row.id, subject, screen.id);
+    assertScreenUnlisted(project, row.id, subject, screen.id);
+  });
 }
 
 /**
@@ -295,6 +315,7 @@ export function applyScreenTemplateCommand(
   }
   if (command.type === "remove-template-row") {
     assertScreenUnused(next, row.id, `${index + 1} 行目のページ`);
+    assertScreenUnlisted(next, row.id, `${index + 1} 行目のページ`);
     template.instances.splice(index, 1);
     return "finish";
   }

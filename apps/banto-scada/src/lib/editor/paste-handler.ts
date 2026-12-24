@@ -18,6 +18,7 @@ import {
 import { parseClipboard } from "../clipboard";
 import { assertAlarmBadgePasteTarget } from "../alarm-badge";
 import { assertAlarmColorPasteTarget } from "../alarm-references";
+import { canList } from "../page-list";
 import { shapeTagBindings } from "../shape-bindings";
 import type { PasteCommand } from "./commands";
 import {
@@ -46,13 +47,14 @@ export function applyPasteCommand(
         o.shape.type === "symbol" ||
         o.shape.type === "screenView" ||
         o.shape.type === "navButton" ||
+        o.shape.type === "pageList" ||
         o.shape.type === "alarmBadge" ||
         o.shape.type === "alarmBanner" ||
         shapeTagBindings(o.shape).length > 0,
     )
   )
     throw new Error(
-      "Symbol定義には埋込画面・画面切替ボタン・警報の小札・警報の帯・Symbol配置・タグ付きのText・液位・表を貼り付けできません",
+      "Symbol定義には埋込画面・画面切替ボタン・画面の一覧・警報の小札・警報の帯・Symbol配置・タグ付きのText・液位・表を貼り付けできません",
     );
   if (
     !Number.isFinite(command.center.x) ||
@@ -63,6 +65,8 @@ export function applyPasteCommand(
   // clipboard の外に控えた行き先を戻す。貼付け先に無い画面は remapReferences で外す。
   for (const source of fragment.project.screens)
     for (const object of source.objects) {
+      if (object.shape.type === "pageList")
+        object.shape.screenIds = [...(fragment.pageLists?.[object.id] ?? [])];
       const target = fragment.navTargets?.[object.id];
       if (!target || object.shape.type !== "navButton") continue;
       if (target === "nextPage" || target === "previousPage") {
@@ -205,6 +209,13 @@ export function applyPasteCommand(
       object.shape.assetId = assetReferences.get(object.shape.assetId)!;
     if (object.shape.type === "screenView")
       object.shape.screenId = screenReferences.get(object.shape.screenId)!;
+    if (object.shape.type === "pageList") {
+      const framed = frameScreenIds(next.operatorFrame);
+      const screenIds = object.shape.screenIds
+        .map((id) => screenReferences.get(id) ?? id)
+        .filter((id) => !framed.has(id) && canList(next.screens, id));
+      object.shape.screenIds = [...new Set(screenIds)];
+    }
     if (
       object.shape.type === "navButton" &&
       object.shape.target?.kind === "screen"
