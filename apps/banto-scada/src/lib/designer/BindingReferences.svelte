@@ -1,5 +1,7 @@
 <script lang="ts">
   import BindingReplacement from "./BindingReplacement.svelte";
+  import TagCheck from "./TagCheck.svelte";
+  import type { CatalogSelection } from "../catalog-session";
   import type { Project } from "../project";
   import type { EditCommand } from "../editor";
   import type { createDraftGuard } from "./drafts.svelte";
@@ -19,7 +21,10 @@
     drafts,
     onedit,
     references,
+    expanded,
+    catalogSelection,
     onopen,
+    onopenpage,
   }: {
     project: Project;
     scope: string;
@@ -31,7 +36,12 @@
       onerror: (message: string) => void,
     ) => boolean;
     references: BindingReference[];
+    /** ひな形を行ごとのページに置き換えた Project（照合に使う）。 */
+    expanded: Project;
+    catalogSelection: CatalogSelection;
     onopen: (usage: BindingUsage) => void;
+    /** 展開後のページの使用箇所を開く。 */
+    onopenpage: (usage: BindingUsage) => void;
   } = $props();
   let replacing = $state<string | null>(null);
   function beginReplacement(from: string) {
@@ -52,6 +62,7 @@
         Project 内の割り当てから算出した一覧です。Hub
         のタグ一覧ではありません。使用箇所から編集できます。
       </p>
+      <TagCheck {expanded} {catalogSelection} onopen={onopenpage} />
       <div class="search">
         <label class="banto-field banto-field--stacked"
           ><span class="banto-field-label">タグ参照を検索</span><input
