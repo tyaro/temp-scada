@@ -282,9 +282,17 @@ export function templateRowLookup(row: ScreenTemplateInstance): Lookup {
 export function templateRowScreen(
   screen: Screen,
   row: ScreenTemplateInstance,
+  mode: "edit" | "preview" = "edit",
 ): Screen {
   const shown = structuredClone(screen);
   delete shown.template;
+  // 隠した部品は、プレビューでは運転表示のページと同じく取り除く。編集では、選択と
+  // 部品どうしの参照を保つため、見えなくするだけにする。
+  const hidden = new Set(row.hiddenObjectIds);
+  if (mode === "preview") hideObjects(shown, row);
+  else
+    for (const object of shown.objects)
+      if (hidden.has(object.id)) object.visible = false;
   // 共通の機器と、対応の無い機器はそのまま（対応の漏れは Project の検査が拒否する）。
   const shared = new Set(screen.template?.sharedEquipment);
   const targets = new Map(Object.entries(row.equipment ?? {}));
@@ -292,10 +300,6 @@ export function templateRowScreen(
     shared.has(id) ? undefined : targets.get(id),
   );
   substituteScreen(shown, screen.name, templateRowLookup(row));
-  // 隠した部品は、取り除かずに見えなくする（部品どうしの参照と選択を保つ）。
-  const hidden = new Set(row.hiddenObjectIds);
-  for (const object of shown.objects)
-    if (hidden.has(object.id)) object.visible = false;
   return shown;
 }
 
@@ -410,7 +414,10 @@ export function screenEquipmentIds(screen: Pick<Screen, "objects">): string[] {
 function equipmentRows(
   saved: Project,
   screen: Screen,
-  /** 画面で使っていなくても確かめる機器（対応の無い行は許す）。 */
+  /**
+   * 画面に置いていなくても確かめる機器（対応の無い行は許す）。置いてあって、行で
+   * 隠した部品だけが使う機器は、その行では確かめない（出すときに展開が確かめる）。
+   */
   unused: readonly string[] = [],
 ) {
   const ledger = new Map(
@@ -445,7 +452,8 @@ function equipmentRows(
         : paged,
     );
     const needed = paged.filter((id) => shown.has(id));
-    for (const from of new Set([...needed, ...unused])) {
+    const unplaced = unused.filter((id) => !paged.includes(id));
+    for (const from of new Set([...needed, ...unplaced])) {
       const source = ledger.get(from)!;
       const to = given.get(from);
       if (to === undefined && !needed.includes(from)) continue;

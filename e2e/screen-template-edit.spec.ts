@@ -659,6 +659,11 @@ for (const theme of ["light", "dark"] as const)
       .getByRole("button", { name: "表示プレビュー", exact: true })
       .click();
     await expect(group).toHaveCount(0);
+    await page.locator(`[data-template-page="${second.id}"]`).click();
+    await expect(
+      canvas.locator("text", { hasText: "2号機 運転" }).first(),
+    ).toBeVisible();
+    await expect(part).toHaveCount(0);
     const view = page.getByRole("region", { name: "運転表示" });
     for (const [row, unit, count] of [
       [first, "1号機", 1],
@@ -685,3 +690,55 @@ for (const theme of ["light", "dark"] as const)
     await page.keyboard.press("Control+z");
     await expect(part).toBeHidden();
   });
+
+test("a hidden part's equipment is free for other rows (#536 T4)", async ({
+  page,
+}) => {
+  const project = structuredClone(equipment) as unknown as typeof sample & {
+    equipment: { id: string; typeId: string; code: string; name: string }[];
+  };
+  const screen = project.screens[0] as (typeof project.screens)[0] & {
+    template?: object;
+  };
+  const placed = screen.objects.filter(
+    (object) => "equipmentId" in object.shape,
+  );
+  expect(placed.length).toBeGreaterThan(0);
+  const used = [
+    ...new Set(
+      placed.map(
+        ({ shape }) =>
+          (shape as unknown as { equipmentId: string }).equipmentId,
+      ),
+    ),
+  ];
+  const own = Object.fromEntries(used.map((id) => [id, id]));
+  const ids = [1, 2].map((n) => `019c0536-0000-7000-8000-000000000f0${n}`);
+  screen.template = {
+    parameters: [],
+    instances: [
+      { id: ids[0], values: {}, equipment: own },
+      {
+        id: ids[1],
+        values: {},
+        equipment: own,
+        hiddenObjectIds: placed.map(({ id }) => id),
+      },
+    ],
+  };
+  await openEditor(page, project);
+  await screenRow(page, screen.id).click();
+  await expect(rows(page)).toHaveCount(2);
+  // 部品を隠した行を写すときは、使わない機器を聞かない。
+  await page.getByRole("button", { name: "2 行目を複製" }).click();
+  await expect(rows(page)).toHaveCount(3);
+  // 重なる機器の部品は、理由を示して出さない。
+  await page.locator(`[data-template-page="${ids[1]}"]`).click();
+  const group = page.getByRole("group", { name: "このページで隠す部品" });
+  await group.getByText(/^隠した部品/u).click();
+  await group.getByRole("button", { name: "すべて出す" }).click();
+  await expect(
+    page.getByText(/は 1 行目でも使っています/u).first(),
+  ).toBeVisible();
+  await expect(group.getByText(/^隠した部品/u)).toBeVisible();
+});

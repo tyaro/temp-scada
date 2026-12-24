@@ -87,6 +87,18 @@
     const row = template.instances.find(({ id }) => id === copyOf);
     return columns.filter((from) => rowNeedsEquipment(screen, row, from));
   };
+  /** 選ぶ欄に渡す表。隠した部品だけが使う機器の対応は、使用中と数えない。 */
+  const pickTemplate = $derived({
+    ...template,
+    instances: template.instances.map((row) => ({
+      ...row,
+      equipment: Object.fromEntries(
+        Object.entries(row.equipment ?? {}).filter(([from]) =>
+          rowNeedsEquipment(screen, row, from),
+        ),
+      ),
+    })),
+  });
   const pickFields = $derived.by(() => {
     if (picking?.kind === "column") {
       const { from } = picking;
@@ -340,7 +352,7 @@
     {#key picking}
       <TemplateEquipmentPicker
         {project}
-        {template}
+        template={pickTemplate}
         title={pickTitle}
         fields={pickFields}
         confirm={picking.kind === "column"
