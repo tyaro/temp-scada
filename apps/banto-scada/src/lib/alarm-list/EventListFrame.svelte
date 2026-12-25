@@ -48,8 +48,8 @@
     notices: readonly string[];
     /** 変わったら大きさを決め直すもの（行など）。 */
     changed: unknown;
-    /** 「一覧を開く」で見せる表。 */
-    tab: "current" | "history";
+    /** 「一覧を開く」で見せる表（アラーム一覧の窓の表か、操作履歴の窓）。 */
+    tab: "current" | "history" | "operations";
     counts?: Snippet;
     /** 見出しの右、「一覧を開く」の左。 */
     actions?: Snippet;
@@ -166,6 +166,8 @@
                 type="button"
                 onclick={(event) => {
                   event.stopPropagation();
+                  if (tab === "operations")
+                    return onnavigate({ kind: "operationList" });
                   requestAlarmListTab(tab);
                   onnavigate({ kind: "alarmList" });
                 }}>{m.event_list_open({}, { locale: ui })}</button

@@ -53,6 +53,7 @@
   import { createAlarmFeedController } from "../../lib/alarm-list/alarm-feed-controller.svelte";
   import { provideAlarmAckHost } from "../../lib/alarm-list/alarm-ack-host";
   import { provideAlarmHistory } from "../../lib/alarm-list/alarm-history-source.svelte";
+  import { provideOperationHistory } from "../../lib/alarm-list/operation-history-source.svelte";
   import {
     deliveredGatePort,
     provisionalGatePort,
@@ -72,7 +73,10 @@
     type HistoryService,
   } from "../../lib/history/workspace-model";
   import RuntimeOperator from "./RuntimeOperator.svelte";
-  import { createOperationHost } from "../../lib/operation-faceplate";
+  import {
+    createOperationHost,
+    notifyingOperationHost,
+  } from "../../lib/operation-faceplate";
   import { createBatchHost } from "../../lib/operation-batch";
   import {
     createTagoutHost,
@@ -144,19 +148,22 @@
   // The faceplate's operation rows (operation stage 3 §8) for the startup Project.
   const operations = $derived(
     loaded?.status === "opened"
-      ? createOperationHost(
-          (command, args) => invoke(command, args),
-          loaded.project.manifest.projectId,
-          loaded.projectDigest,
-          // 一括の進み具合は呼んだ webview にだけ届く（#312 W4c・W4d）。
-          createBatchHost(
+      ? notifyingOperationHost(
+          createOperationHost(
             (command, args) => invoke(command, args),
-            (event, handler) => getCurrentWebview().listen(event, handler),
+            loaded.project.manifest.projectId,
+            loaded.projectDigest,
+            // 一括の進み具合は呼んだ webview にだけ届く（#312 W4c・W4d）。
+            createBatchHost(
+              (command, args) => invoke(command, args),
+              (event, handler) => getCurrentWebview().listen(event, handler),
+            ),
+            // 札掛け（#315 T3b）: 札は server が持ち、host の知らせで読み直す。
+            tagoutHost,
+            // server が今書けるか（S9b-5c）: 書き手が無ければ理由を行に出す。
+            async () => (await serverHost.status()).server?.writer,
           ),
-          // 札掛け（#315 T3b）: 札は server が持ち、host の知らせで読み直す。
-          tagoutHost,
-          // server が今書けるか（S9b-5c）: 書き手が無ければ理由を行に出す。
-          async () => (await serverHost.status()).server?.writer,
+          () => operationRows.signal(),
         )
       : undefined,
   );
@@ -276,6 +283,13 @@
   const operationHistory = createOperationHistoryHost((command, args) =>
     invoke(command, args),
   );
+  // 画面に置く操作履歴（置いた部品のすべてが同じ行を見る）。
+  const operationRows = provideOperationHistory({
+    history: operationHistory,
+    tags: tagoutHost,
+    project: () => project,
+    viewer: () => viewerKey(authSession.view),
+  });
   let operationHistoryOpen = $state(false);
   let operationHistoryOpener: Element | null = null;
   let operationHistoryEntry = $state<HTMLButtonElement>();

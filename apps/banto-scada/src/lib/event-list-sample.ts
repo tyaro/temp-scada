@@ -6,6 +6,8 @@ import {
   type AlarmListCurrent,
   type AlarmListRow,
 } from "./alarm-list";
+import { outcomeText } from "./operation";
+import type { HistoryEntry } from "./tag-history";
 
 const row = (
   id: string,
@@ -80,4 +82,57 @@ export function sampleAlarmHistory(): (AlarmHistoryRow & { lang: "" })[] {
     otherProject: false,
     lang: "",
   }));
+}
+
+export function sampleOperationHistory(): HistoryEntry[] {
+  const line = (index: number) => ({
+    seq: -index,
+    time: `1/1 00:00:0${2 - index}`,
+    user: "利用者の名前",
+    equipment: "機器 1",
+    value: "",
+    reason: "",
+    repeat: "",
+    duration: "",
+    auditId: "",
+  });
+  const ok = {
+    ...line(0),
+    operation: "運転",
+    value: "true",
+    outcome: outcomeText("ok"),
+  };
+  return [
+    {
+      kind: "operation",
+      key: "sample-1",
+      atMs: 2,
+      line: { ...ok, duration: "250 ms", auditId: "1" },
+    },
+    {
+      kind: "tag",
+      key: "sample-2",
+      atMs: 1,
+      line: {
+        ...line(1),
+        terminal: "端末の名前",
+        operation: "札を外す",
+        outcome: "札: 外しました",
+        reason: "札を外す理由",
+      },
+    },
+    {
+      kind: "operation",
+      key: "sample-3",
+      atMs: 0,
+      line: {
+        ...line(2),
+        operation: "運転",
+        value: "true",
+        outcome: outcomeText("refused"),
+        reason: "拒否の理由",
+        repeat: "×2",
+      },
+    },
+  ];
 }

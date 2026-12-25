@@ -594,5 +594,194 @@
         }
       }
     }
+  },
+  {
+    "name": "operations with the required columns",
+    "target": "/screens/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c301",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "operationHistory",
+        "columns": ["time", "equipment", "operation", "outcome"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "operations with every column",
+    "target": "/screens/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c302",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "operationHistory",
+        "columns": [
+          "time",
+          "user",
+          "terminal",
+          "equipment",
+          "operation",
+          "value",
+          "outcome",
+          "reason",
+          "repeat",
+          "duration",
+          "auditId"
+        ],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "operations without the time",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c303",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "operationHistory",
+        "columns": ["equipment", "operation", "outcome"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "operations without the equipment",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c304",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "operationHistory",
+        "columns": ["time", "operation", "outcome"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "operations without the operation",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c305",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "operationHistory",
+        "columns": ["time", "equipment", "outcome"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "operations without the outcome",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c306",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "operationHistory",
+        "columns": ["time", "equipment", "operation"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "operations with a column of the alarm history",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c307",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "operationHistory",
+        "columns": ["time", "equipment", "operation", "outcome", "kind"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "operations cannot ACK",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c308",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "operationHistory",
+        "columns": ["time", "equipment", "operation", "outcome"],
+        "style": {
+          "fontSize": 14
+        },
+        "ack": true
+      }
+    }
   }
 ]

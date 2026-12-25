@@ -404,14 +404,29 @@ export type AlarmHistoryColumn =
   | "sourceTime"
   | "message"
   | "note";
-export type EventListColumn = AlarmCurrentColumn | AlarmHistoryColumn;
+/** 操作履歴の列。`time`・`equipment`・`operation`・`outcome` は外せない。 */
+export type OperationHistoryColumn =
+  | "time"
+  | "user"
+  | "terminal"
+  | "equipment"
+  | "operation"
+  | "value"
+  | "outcome"
+  | "reason"
+  | "repeat"
+  | "duration"
+  | "auditId";
+export type EventListColumn =
+  AlarmCurrentColumn | AlarmHistoryColumn | OperationHistoryColumn;
 export type EventListSource = EventListShape["source"];
 /**
- * 警報の一覧（`source` で、今出ている警報か履歴かを選ぶ）。画面の直下にだけ置ける（Symbol 定義には置かない）。行はアラーム一覧の窓と
+ * 警報の一覧（`source` で、今出ている警報・警報の履歴・操作履歴から選ぶ）。画面の直下にだけ置ける（Symbol 定義には置かない）。行はアラーム一覧の窓と
  * 同じで、色は部品で固定し、Project には持たない。
  * 仕様: docs/design/graphics/event-list-part.md
  */
-export type EventListShape = AlarmCurrentShape | AlarmHistoryShape;
+export type EventListShape =
+  AlarmCurrentShape | AlarmHistoryShape | OperationHistoryShape;
 export interface AlarmCurrentShape extends EventListBase {
   source: "alarmCurrent";
   /** 選んだ警報を ACK できる。無ければ見るだけ。 */
@@ -421,6 +436,10 @@ export interface AlarmCurrentShape extends EventListBase {
 export interface AlarmHistoryShape extends EventListBase {
   source: "alarmHistory";
   columns: AlarmHistoryColumn[];
+}
+export interface OperationHistoryShape extends EventListBase {
+  source: "operationHistory";
+  columns: OperationHistoryColumn[];
 }
 interface EventListBase {
   type: "eventList";

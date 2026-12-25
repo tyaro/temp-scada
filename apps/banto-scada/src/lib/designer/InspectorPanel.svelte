@@ -1931,10 +1931,14 @@
                   /></label
                 >
                 <p class="full-width tag-note">
-                  編集中は見本の行を出します。表示プレビューと運転表示では、アラーム一覧の窓の{selected
-                    .shape.source === "alarmHistory"
-                    ? "「履歴」の新しい 100 件"
-                    : "「現在」と同じ行と並び"}になります。
+                  編集中は見本の行を出します。{selected.shape.source ===
+                  "operationHistory"
+                    ? "Runtime では、この端末の操作と札の履歴の新しい 100 件になります。表示プレビューとブラウザの運転端末では出ません。"
+                    : `表示プレビューと運転表示では、アラーム一覧の窓の${
+                        selected.shape.source === "alarmHistory"
+                          ? "「履歴」の新しい 100 件"
+                          : "「現在」と同じ行と並び"
+                      }になります。`}
                 </p>
               {/if}
               {#if selected.shape.type === "navButton"}

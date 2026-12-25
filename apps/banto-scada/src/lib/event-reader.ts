@@ -15,9 +15,9 @@ export const EVENT_READ_MS = {
 /** 応答が無かったことを示す失敗。 */
 export class EventReadTimeout extends Error {}
 
-export interface EventReaderState<Row> {
+export interface EventReaderState<Rows> {
   /** 最後に読めた行（新しい順）。まだ読めていなければ null。 */
-  readonly rows: readonly Row[] | null;
+  readonly rows: Rows | null;
   /** 最後に読めた時刻（壁時計）。 */
   readonly okAtMs: number | null;
   /** 直近の読み直しの失敗。読めたら null。 */
@@ -38,13 +38,13 @@ export interface EventReader {
   dispose(): void;
 }
 
-export function createEventReader<Row>(options: {
-  read: () => Promise<readonly Row[]>;
-  onchange: (state: EventReaderState<Row>) => void;
+export function createEventReader<Rows>(options: {
+  read: () => Promise<Rows>;
+  onchange: (state: EventReaderState<Rows>) => void;
   /** この失敗では、持っている行も見せない（権限を失ったなど）。 */
   hides?: (error: unknown) => boolean;
 }): EventReader {
-  let state: EventReaderState<Row> = EMPTY_EVENT_READ;
+  let state: EventReaderState<Rows> = EMPTY_EVENT_READ;
   let disposed = false;
   let reading = false;
   let pending = false;
@@ -56,7 +56,7 @@ export function createEventReader<Row>(options: {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let limit: ReturnType<typeof setTimeout> | undefined;
 
-  const publish = (next: Partial<EventReaderState<Row>>) => {
+  const publish = (next: Partial<EventReaderState<Rows>>) => {
     state = { ...state, ...next };
     options.onchange(state);
   };
@@ -78,7 +78,7 @@ export function createEventReader<Row>(options: {
     )
       publish({ stale: true });
     const mine = ++turn;
-    const settle = (next: Partial<EventReaderState<Row>>) => {
+    const settle = (next: Partial<EventReaderState<Rows>>) => {
       if (disposed || mine !== turn) return;
       turn += 1;
       clearTimeout(limit);

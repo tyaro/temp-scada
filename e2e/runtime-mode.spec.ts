@@ -41,6 +41,8 @@ interface RuntimeHostOptions {
   tableCell?: boolean;
   /** The screen gets a selectable table with a batch action on the pump's `running`. */
   batchTable?: boolean;
+  /** The screen gets the list of the operation history (eventList S4b). */
+  operationList?: boolean;
   /** What `server_status` answers (S9b-2b); an embedded local server by default. */
   server?: Record<string, unknown>;
   /**
@@ -159,6 +161,10 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         tagoutChangeHold: null as Promise<void> | null,
         /** The rows `tagout_history` answers, newest first (#315 T4c). */
         tagHistory: [] as Record<string, unknown>[],
+        /** When set, `operation_history` answers these rows (newest first); a write adds one. */
+        operationRows: null as null | Record<string, any>[],
+        /** When set, `operation_history` rejects with this. */
+        operationHistoryError: null as null | string,
         /** When set, `tagout_history` rejects with this code. */
         tagHistoryError: null as null | string,
         /** The limits `tagout_history` received. */
@@ -336,6 +342,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                 // Two pages: the first says where the second starts.
                 const request = args!.request as Record<string, unknown>;
                 host.histories.push(request);
+                if (host.operationHistoryError)
+                  throw host.operationHistoryError;
                 const row = (seq: number, patch: Record<string, unknown>) => ({
                   seq,
                   id: `row-${seq}`,
@@ -355,6 +363,18 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                   repeatCount: 1,
                   ...patch,
                 });
+                if (host.operationRows) {
+                  const limit = (request.limit as number) ?? 500;
+                  const rows = host.operationRows.map((patch) =>
+                    row(patch.seq, patch),
+                  );
+                  return {
+                    projectId: options.projectId,
+                    rows: rows.slice(0, limit),
+                    nextBeforeSeq:
+                      rows.length > limit ? rows[limit - 1].seq : null,
+                  };
+                }
                 return request.beforeSeq === undefined
                   ? {
                       projectId: options.projectId,
@@ -433,6 +453,9 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                   await new Promise((done) =>
                     setTimeout(done, host.writeDelayMs),
                   );
+                host.operationRows?.unshift({
+                  seq: (host.operationRows[0]?.seq ?? 0) + 1,
+                });
                 host.latest = {
                   id: `record-${host.writes.length}`,
                   state: "finished",
@@ -915,6 +938,7 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                   options.switchShape,
                   options.tableCell,
                   options.batchTable,
+                  options.operationList,
                 )
               : sample,
       ),
@@ -936,8 +960,38 @@ function operationProject(
   switchShape = false,
   tableCell = false,
   batchTable = false,
+  operationList = false,
 ) {
   const project = structuredClone(sample) as any;
+  if (operationList) {
+    project.manifest.schemaVersion = project.manifest.minRuntimeVersion =
+      "0.38.0";
+    project.screens[0].objects.push({
+      id: "0199f6ab-0000-7000-8000-0000000008d1",
+      order: 995,
+      x: 20,
+      y: 540,
+      width: 920,
+      height: 240,
+      rotation: 0,
+      shape: {
+        type: "eventList",
+        source: "operationHistory",
+        columns: [
+          "time",
+          "user",
+          "terminal",
+          "equipment",
+          "operation",
+          "value",
+          "outcome",
+          "reason",
+          "repeat",
+        ],
+        style: { fontSize: 14 },
+      },
+    });
+  }
   if (batchTable)
     project.screens[0].objects.push({
       id: "0199f6ab-0000-7000-8000-0000000008c2",
@@ -4287,6 +4341,199 @@ test.describe("the top bar's tag list (#315 T4a)", () => {
     expect(
       await page.evaluate(() => (window as any).__runtimeHost.writes),
     ).toEqual([]);
+  });
+});
+
+test.describe("the operation history placed on the screen (eventList S4b)", () => {
+  const LIST = '[data-event-list="operationHistory"]';
+  const setHost = (page: Page, patch: Record<string, unknown>) =>
+    page.evaluate(
+      (patch) => Object.assign((window as any).__runtimeHost, patch),
+      patch,
+    );
+  const rows = (page: Page) =>
+    page
+      .locator(LIST)
+      .locator("[data-operation-history-row], [data-operation-history-tag-row]")
+      .evaluateAll((all) =>
+        all.map((row) =>
+          row.hasAttribute("data-operation-history-tag-row")
+            ? `tag-${row.getAttribute("data-operation-history-tag-row")}`
+            : `op-${row.getAttribute("data-operation-history-row")}`,
+        ),
+      );
+  const at = (second: number) => Date.UTC(2026, 10, 20, 0, 0, second);
+  const tagEvent = (seq: number, atMs: number) => ({
+    seq,
+    kind: "placed",
+    tagId: `tag-${seq}`,
+    user: "山田",
+    userSource: "local",
+    phase: "commissioning",
+    terminal: { id: "term-b", name: "B 端末" },
+    atMs,
+    projectId: sample.manifest.projectId,
+    equipmentId: "0199f700-0000-7000-8000-000000000002",
+    equipmentCode: "P-101",
+    reason: "点検中",
+  });
+  const ops = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({ seq: from - i }));
+  async function open(page: Page, host: Record<string, unknown> = {}) {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.clock.install();
+    await mockRuntimeHost(page, { operation: "ready", operationList: true });
+    await page.addInitScript(
+      (patch) => Object.assign((window as any).__runtimeHost, patch),
+      host,
+    );
+    await page.goto("/runtime.html");
+    await expect(page.locator(LIST)).toBeVisible({ timeout: 15_000 });
+  }
+
+  test("shows the operations and tags together, and a write and a tag bring a new read", async ({
+    page,
+  }) => {
+    await open(page, {
+      operationRows: [
+        { seq: 3 },
+        { seq: 1, outcome: "refused", reason: "phase_unavailable" },
+      ],
+      tagHistory: [tagEvent(7, at(2))],
+    });
+    const list = page.locator(LIST);
+    await expect.poll(() => rows(page)).toEqual(["op-3", "tag-7", "op-1"]);
+    await expect(list.locator("[data-event-list-count]")).toHaveText(
+      "最新 3 件",
+    );
+    const tag = list.locator('[data-operation-history-tag-row="7"]');
+    await expect(tag).toContainText("B 端末");
+    await expect(tag).toContainText("札: 掛けました");
+    await expect(tag).toContainText("点検中");
+    // 起動のときに利用者が決まると読み直すので、回数は決めない。
+    const histories = await page.evaluate(
+      () => (window as any).__runtimeHost.histories as unknown[],
+    );
+    expect(histories.length).toBeGreaterThan(0);
+    for (const request of histories) expect(request).toEqual({ limit: 100 });
+
+    // この端末の書込みが終わると、30 秒を待たずに出る。
+    await page
+      .locator('[data-equipment-link="0199f700-0000-7000-8000-000000000002"]')
+      .first()
+      .click();
+    const panel = page.getByRole("region", { name: "機器の操作" });
+    await panel.getByRole("button", { name: "運転", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "操作の確認" })
+      .getByRole("button", { name: "実行" })
+      .click();
+    await expect(
+      panel.locator("[data-operation-slot='running'] [data-operation-result]"),
+    ).toContainText("書込みました");
+    await page.clock.runFor(5_000);
+    await expect
+      .poll(() => rows(page))
+      .toEqual(["op-4", "op-3", "tag-7", "op-1"]);
+
+    // 札の知らせでも読み直す。
+    await page.evaluate(
+      (tag) => {
+        const host = (window as any).__runtimeHost;
+        host.tagHistory = [tag, ...host.tagHistory];
+        host.emit("tagout_changed", null);
+      },
+      tagEvent(8, at(9)),
+    );
+    await page.clock.runFor(5_000);
+    await expect.poll(async () => (await rows(page))[0]).toBe("tag-8");
+  });
+
+  test("opens the window with the same rows", async ({ page }) => {
+    await open(page, {
+      operationRows: ops(3, 3),
+      tagHistory: [tagEvent(7, at(2) + 500)],
+    });
+    await expect
+      .poll(() => rows(page))
+      .toEqual(["op-3", "tag-7", "op-2", "op-1"]);
+    await page
+      .locator(LIST)
+      .getByRole("button", { name: "一覧を開く" })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "操作履歴" });
+    await expect(dialog.locator("tbody tr")).toHaveCount(4);
+    await expect(
+      dialog.locator('[data-operation-history-tag-row="7"]'),
+    ).toBeVisible();
+    await dialog.press("Escape");
+  });
+
+  test("keeps the rows still while scrolled, but renews what they say", async ({
+    page,
+  }) => {
+    await open(page, {
+      operationRows: [
+        { seq: 60, state: "sending", outcome: null, finishedAtMs: null },
+        ...ops(59, 59),
+      ],
+    });
+    const list = page.locator(LIST);
+    await expect.poll(async () => (await rows(page)).length).toBe(60);
+    const top = list.locator('[data-operation-history-row="60"]');
+    await expect(top).toContainText("送信中");
+    await list.getByRole("group").evaluate((node) => (node.scrollTop = 200));
+    await setHost(page, { operationRows: ops(62, 62) });
+    await page.clock.runFor(30_000);
+    const fresh = list.locator("[data-event-list-new]");
+    await expect(fresh).toHaveText("新しい出来事 2 件");
+    expect((await rows(page))[0]).toBe("op-60");
+    await expect(top).not.toContainText("送信中");
+    await expect(top).toContainText("書込みました");
+
+    // 札の履歴だけ読めなくなっても、それを新しい出来事と言わない。
+    await fresh.click();
+    await expect.poll(async () => (await rows(page))[0]).toBe("op-62");
+    await list.getByRole("group").evaluate((node) => (node.scrollTop = 200));
+    await setHost(page, { tagHistoryError: "unreachable" });
+    await page.clock.runFor(30_000);
+    await expect(list.locator("[data-event-list-notice]")).toContainText(
+      "札の履歴を読めません",
+    );
+    await expect(fresh).toHaveCount(0);
+
+    // 間に見ていない行があるときは、件数を言い切らない。
+    await setHost(page, {
+      operationRows: ops(300, 300),
+      tagHistoryError: null,
+    });
+    await page.clock.runFor(30_000);
+    await expect(fresh).toHaveText(
+      "新しい出来事 100 件以上（間に表示していない行があります）",
+    );
+    await fresh.click();
+    await expect.poll(async () => (await rows(page)).length).toBe(100);
+  });
+
+  test("says why it cannot read, keeps the last rows as stale, and recovers", async ({
+    page,
+  }) => {
+    await open(page, { operationHistoryError: "record_failed" });
+    const list = page.locator(LIST);
+    const notice = list.locator("[data-event-list-notice]");
+    await expect(notice).toContainText("操作履歴を読めません");
+    await expect(list).not.toContainText("該当する履歴はありません");
+    await setHost(page, { operationHistoryError: null, operationRows: [] });
+    await page.clock.runFor(30_000);
+    await expect(notice).toHaveCount(0);
+    await expect(list).toContainText("該当する履歴はありません");
+    await setHost(page, { operationRows: ops(2, 2) });
+    await page.clock.runFor(30_000);
+    await expect.poll(() => rows(page)).toEqual(["op-2", "op-1"]);
+    await setHost(page, { operationHistoryError: "record_failed" });
+    await page.clock.runFor(30_000);
+    await expect(notice).toContainText("更新が止まっています");
+    expect(await rows(page)).toEqual(["op-2", "op-1"]);
   });
 });
 
