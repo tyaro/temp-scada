@@ -468,3 +468,40 @@ test("the alarm list window left open drops what the previous account chose and 
   await page.evaluate(() => (window as any).__bantoAlarmMock.releaseHistory());
   await expect.poll(() => seqs(dialog)).toEqual([9, 8]);
 });
+
+test("the operation history is chosen in the Inspector, and the preview says where it shows", async ({
+  page,
+}) => {
+  await open(page, withList({ ack: true, title: undefined }));
+  const list = mainCanvas(page).locator("[data-event-list]");
+  await list.click({ force: true });
+  await page
+    .getByLabel("出すもの", { exact: true })
+    .selectOption({ label: "操作履歴" });
+  await expect(list).toHaveAttribute("data-event-list", "operationHistory");
+  await expect(list.locator("[data-event-list-title]")).toHaveText("操作履歴");
+  await expect(list.getByRole("columnheader")).toHaveText([
+    "受付時刻",
+    "利用者",
+    "機器",
+    "操作",
+    "書こうとした値",
+    "区分",
+    "理由",
+  ]);
+  await expect(list.locator("tbody tr")).toHaveCount(3);
+  const columns = page.getByRole("group", { name: "表の列", exact: true });
+  for (const name of ["受付時刻", "機器", "操作", "区分"])
+    await expect(
+      columns.getByRole("button", { name: `「${name}」の列を外す` }),
+    ).toBeDisabled();
+
+  // Editor は操作の記録を読めない。空の表を「履歴なし」と見せない。
+  await preview(page);
+  await expect(list.locator("[data-event-list-notice]")).toHaveText(
+    "操作履歴は Runtime で表示します",
+  );
+  await expect(list.locator("tbody tr")).toHaveCount(0);
+  await expect(list).not.toContainText("該当する履歴はありません");
+  await expect(list.getByRole("button", { name: "一覧を開く" })).toHaveCount(0);
+});

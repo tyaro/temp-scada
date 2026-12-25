@@ -152,6 +152,27 @@ describe("event list editing", () => {
     ).toEqual(last(titled).shape);
   });
 
+  it("switches to the operation history with its own columns", () => {
+    const next = update(added(), { eventListSource: "operationHistory" });
+    expect(last(next).shape).toMatchObject({
+      source: "operationHistory",
+      columns: [
+        "time",
+        "user",
+        "equipment",
+        "operation",
+        "value",
+        "outcome",
+        "reason",
+      ],
+    });
+    expect(last(next).shape).not.toHaveProperty("ack");
+    expect(parseProject(serializeProject(next))).toEqual(next);
+    expect(() =>
+      update(next, { eventListColumns: ["time", "equipment", "operation"] }),
+    ).toThrow();
+  });
+
   it("offers every column of the source, and the required ones", () => {
     for (const { columns, required } of Object.values(EVENT_LIST_SOURCES))
       expect(columns.map(([column]) => column)).toEqual(

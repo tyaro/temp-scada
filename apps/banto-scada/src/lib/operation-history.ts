@@ -56,6 +56,8 @@ export interface OperationHistoryQuery {
   equipmentId?: string;
   outcomes?: HistoryOutcome[];
   beforeSeq?: number;
+  /** 1〜`OPERATION_HISTORY_PAGE`。無ければ上限まで。 */
+  limit?: number;
 }
 
 export interface OperationHistoryHost {

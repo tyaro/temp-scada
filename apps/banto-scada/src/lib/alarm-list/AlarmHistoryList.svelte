@@ -8,7 +8,8 @@
   } from "../alarm-list";
   import { alarmCurrentListOf } from "../alarm-view-state.svelte";
   import { sampleAlarmHistory } from "../event-list-sample";
-  import { EventReadTimeout, newEvents } from "../event-reader";
+  import { createEventHold } from "../event-hold.svelte";
+  import { EventReadTimeout } from "../event-reader";
   import type { DisplayLocale } from "../localization.svelte";
   import { getDisplayLocale } from "../operator/shape-language";
   import * as m from "../paraglide/messages.js";
@@ -45,61 +46,20 @@
 
   const answer = $derived(source?.state);
   const latest = $derived(answer?.rows ?? null);
-  /** 先頭より下を見ている間は、表を動かさず、見ていた行のままにする。 */
-  let held = $state.raw<{
-    owner: object;
-    rows: readonly AlarmHistoryRead[];
-  } | null>(null);
-  /** 照会先か履歴そのものが替わった行は、持ち続けない。 */
-  const current = (rows: typeof held) =>
-    rows !== null &&
-    latest !== null &&
-    rows.owner === source?.owner &&
-    // 空になったら、作り直された履歴かもしれない（空の応答は履歴の id を持たない）。
-    latest.length > 0 &&
-    latest[0].read.historyId === rows.rows[0]?.read.historyId;
-  // 権限を失って行を消した後に読めるようになっても、前の行を戻さない。
-  $effect.pre(() => {
-    if (held && !current(held)) held = null;
-  });
-  const reads = $derived(held && current(held) ? held.rows : latest);
-  const fresh = $derived(
-    latest && reads && reads !== latest
-      ? newEvents(
-          reads.map(alarmEventIdentity),
-          latest.map(alarmEventIdentity),
-          ALARM_HISTORY_PAGE,
-        )
-      : null,
-  );
-  const freshText = $derived(
-    !fresh || (fresh.kind === "count" && !fresh.count)
-      ? ""
-      : fresh.kind === "count"
-        ? m.event_list_new({ count: fresh.count }, { locale: ui })
-        : fresh.kind === "atLeast"
-          ? m.event_list_new_at_least({ count: fresh.count }, { locale: ui })
-          : m.event_list_new_unknown({}, { locale: ui }),
-  );
   let scroller = $state<HTMLDivElement>();
-  function scrolled() {
-    if (!scroller || !source) return;
-    if (scroller.scrollTop <= 0) held = null;
-    else if (reads && (!held || held.owner !== source.owner))
-      held = { owner: source.owner, rows: reads };
-  }
-  function showLatest(event: MouseEvent) {
-    event.stopPropagation();
-    held = null;
-    if (!scroller) return;
-    scroller.scrollTop = 0;
-    scroller.focus({ preventScroll: true });
-  }
+  const hold = createEventHold<AlarmHistoryRead>({
+    owner: () => source?.owner,
+    latest: () => latest,
+    identity: alarmEventIdentity,
+    page: ALARM_HISTORY_PAGE,
+    scroller: () => scroller,
+    locale: () => ui,
+  });
 
   const rows = $derived(
     sample
       ? sampleAlarmHistory()
-      : (reads ?? []).map(({ read, context, lang }) => ({
+      : (hold.rows ?? []).map(({ read, context, lang }) => ({
           ...alarmHistoryRow(read, context, ui),
           lang,
         })),
@@ -158,11 +118,11 @@
   {#if rows.length && !sample}<span data-event-list-count
       >{m.event_list_latest({ count: rows.length }, { locale: ui })}</span
     >{/if}
-  {#if freshText}<button
+  {#if hold.freshText}<button
       type="button"
       class="fresh"
       data-event-list-new
-      onclick={showLatest}>{freshText}</button
+      onclick={hold.showLatest}>{hold.freshText}</button
     >{/if}
 {/snippet}
 <EventListFrame
@@ -175,7 +135,7 @@
   {brief}
   engineRow={monitoring?.engineRow ?? null}
   {notices}
-  changed={[rows, freshText]}
+  changed={[rows, hold.freshText]}
   tab="history"
   {counts}
   {scroller}
@@ -188,6 +148,6 @@
     locale={ui}
     part
     bind:scroller
-    onscroll={scrolled}
+    onscroll={hold.scrolled}
   />
 </EventListFrame>

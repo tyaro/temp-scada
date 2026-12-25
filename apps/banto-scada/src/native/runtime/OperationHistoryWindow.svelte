@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { Modal } from "@banto/ui";
+  import OperationHistoryTable from "../../lib/alarm-list/OperationHistoryTable.svelte";
   import type { Project } from "../../lib/project";
   import { ipcErrorText } from "../../lib/operation-faceplate";
   import {
@@ -236,65 +237,11 @@
       >
         {tagIssue}
       </p>{/if}
-    <div class="table-wrap">
-      <table aria-label="操作履歴">
-        <thead>
-          <tr>
-            <th scope="col">受付時刻</th>
-            <th scope="col">利用者</th>
-            <th scope="col">端末</th>
-            <th scope="col">機器</th>
-            <th scope="col">操作</th>
-            <th scope="col">書こうとした値</th>
-            <th scope="col">区分</th>
-            <th scope="col">理由</th>
-            <th scope="col">回数</th>
-            <th scope="col">所要時間</th>
-            <th scope="col">監査 id</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each entries as entry (entry.key)}
-            {@const line = entry.line}
-            {#if entry.kind === "tag"}
-              <tr class="tag-row" data-operation-history-tag-row={line.seq}>
-                <td>{line.time}</td>
-                <td>{line.user}</td>
-                <td>{entry.line.terminal}</td>
-                <td>{line.equipment}</td>
-                <td>{line.operation}</td>
-                <td></td>
-                <td data-operation-history-outcome-text>{line.outcome}</td>
-                <td class="reason">{line.reason}</td>
-                <td></td>
-                <td></td>
-                <td></td>
-              </tr>
-            {:else}
-              <tr data-operation-history-row={line.seq}>
-                <td>{line.time}</td>
-                <td>{line.user}</td>
-                <td></td>
-                <td>{line.equipment}</td>
-                <td>{line.operation}</td>
-                <td>{line.value}</td>
-                <td data-operation-history-outcome-text>{line.outcome}</td>
-                <td>{line.reason}</td>
-                <td data-operation-history-repeat>{line.repeat}</td>
-                <td>{line.duration}</td>
-                <td>{line.auditId}</td>
-              </tr>
-            {/if}
-          {:else}
-            {#if loaded && emptyText}
-              <tr data-operation-history-empty
-                ><td colspan="11">{emptyText}</td></tr
-              >
-            {/if}
-          {/each}
-        </tbody>
-      </table>
-    </div>
+    <OperationHistoryTable
+      {entries}
+      empty={loaded ? (emptyText ?? "") : ""}
+      locale="ja"
+    />
     <!-- 上限は「さらに読む」と関わらず初めから出す（#495 オーナー）。 -->
     {#if tagTruncated}
       <p class="note" data-operation-history-tag-truncated>
@@ -351,34 +298,5 @@
   }
   .tag-outcome {
     font-weight: 600;
-  }
-  /* 札の行: 区分の列の「札: …」の文字に加え、左の線で分ける。 */
-  .tag-row td:first-child {
-    border-left: 3px solid var(--banto-warning, #d97706);
-  }
-  .tag-row .reason {
-    white-space: normal;
-    min-width: 12rem;
-  }
-  .table-wrap {
-    max-height: 55vh;
-    overflow: auto;
-  }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.85rem;
-  }
-  th,
-  td {
-    border-bottom: 1px solid var(--banto-border);
-    padding: 0.3rem 0.4rem;
-    text-align: left;
-    white-space: nowrap;
-  }
-  thead th {
-    position: sticky;
-    top: 0;
-    background: var(--banto-surface);
   }
 </style>

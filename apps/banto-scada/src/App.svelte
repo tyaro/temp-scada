@@ -81,6 +81,7 @@
   import { createAlarmFeedController } from "./lib/alarm-list/alarm-feed-controller.svelte";
   import { provideAlarmAckHost } from "./lib/alarm-list/alarm-ack-host";
   import { provideAlarmHistory } from "./lib/alarm-list/alarm-history-source.svelte";
+  import { noteOperationHistoryInRuntime } from "./lib/alarm-list/operation-history-source.svelte";
   import {
     chooseAlarmFeed,
     followAlarmSource,
@@ -1692,6 +1693,7 @@
     viewer: () => viewerKey,
     onrefresh: () => alarms.refresh(),
   });
+  noteOperationHistoryInRuntime();
   // 画面に置く警報の履歴（置いた部品のすべてが同じ行を見る）。
   provideAlarmHistory({
     feed: () => alarmFeed,

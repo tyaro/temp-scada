@@ -5,6 +5,7 @@ import type {
   EventListColumn,
   EventListShape,
   EventListSource,
+  OperationHistoryShape,
   Project,
 } from "./project";
 
@@ -55,6 +56,24 @@ export const EVENT_LIST_SOURCES: Readonly<
     ],
     required: ["time", "kind", "name"],
   },
+  operationHistory: {
+    label: "操作履歴",
+    title: "操作履歴",
+    columns: [
+      ["time", "受付時刻"],
+      ["user", "利用者"],
+      ["terminal", "端末"],
+      ["equipment", "機器"],
+      ["operation", "操作"],
+      ["value", "書こうとした値"],
+      ["outcome", "区分"],
+      ["reason", "理由"],
+      ["repeat", "回数"],
+      ["duration", "所要時間"],
+      ["auditId", "監査 id"],
+    ],
+    required: ["time", "equipment", "operation", "outcome"],
+  },
 };
 
 /** 新しく置くとき・出すものを替えたときの、出すものに固有の項目。 */
@@ -62,14 +81,31 @@ export function eventListContent(
   source: EventListSource,
 ):
   | Pick<AlarmCurrentShape, "source" | "ack" | "columns">
-  | Pick<AlarmHistoryShape, "source" | "columns"> {
-  return source === "alarmCurrent"
-    ? {
+  | Pick<AlarmHistoryShape, "source" | "columns">
+  | Pick<OperationHistoryShape, "source" | "columns"> {
+  switch (source) {
+    case "alarmCurrent":
+      return {
         source,
         ack: true,
         columns: ["state", "severity", "time", "name", "message"],
-      }
-    : { source, columns: ["time", "kind", "name", "message", "note"] };
+      };
+    case "alarmHistory":
+      return { source, columns: ["time", "kind", "name", "message", "note"] };
+    case "operationHistory":
+      return {
+        source,
+        columns: [
+          "time",
+          "user",
+          "equipment",
+          "operation",
+          "value",
+          "outcome",
+          "reason",
+        ],
+      };
+  }
 }
 
 export function newEventListShape(): EventListShape {

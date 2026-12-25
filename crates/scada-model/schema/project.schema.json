@@ -2698,6 +2698,43 @@
       "required": ["type", "source", "columns", "style"],
       "additionalProperties": false
     },
+    "operationHistoryShape": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "eventList" },
+        "source": { "const": "operationHistory" },
+        "title": { "$ref": "#/$defs/eventListTitle" },
+        "columns": {
+          "type": "array",
+          "maxItems": 11,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "time",
+              "user",
+              "terminal",
+              "equipment",
+              "operation",
+              "value",
+              "outcome",
+              "reason",
+              "repeat",
+              "duration",
+              "auditId"
+            ]
+          },
+          "allOf": [
+            { "contains": { "const": "time" } },
+            { "contains": { "const": "equipment" } },
+            { "contains": { "const": "operation" } },
+            { "contains": { "const": "outcome" } }
+          ]
+        },
+        "style": { "$ref": "#/$defs/eventListStyle" }
+      },
+      "required": ["type", "source", "columns", "style"],
+      "additionalProperties": false
+    },
     "eventListInstance": {
       "type": "object",
       "properties": {
@@ -2726,7 +2763,8 @@
         "shape": {
           "oneOf": [
             { "$ref": "#/$defs/alarmCurrentShape" },
-            { "$ref": "#/$defs/alarmHistoryShape" }
+            { "$ref": "#/$defs/alarmHistoryShape" },
+            { "$ref": "#/$defs/operationHistoryShape" }
           ]
         },
         "name": {

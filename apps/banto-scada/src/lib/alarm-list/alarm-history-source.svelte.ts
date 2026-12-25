@@ -42,7 +42,7 @@ export interface AlarmHistorySource {
    * 通信が戻るたびに別のものになる。前の印の行は見せない。
    */
   readonly owner: object;
-  readonly state: EventReaderState<AlarmHistoryRead>;
+  readonly state: EventReaderState<readonly AlarmHistoryRead[]>;
   /** 部品が見えている間、読み続けさせる。返る関数で終える。 */
   watch(): () => void;
 }
@@ -97,14 +97,14 @@ export function provideAlarmHistory(options: {
 
   let answer = $state.raw<{
     owner: object;
-    state: EventReaderState<AlarmHistoryRead>;
+    state: EventReaderState<readonly AlarmHistoryRead[]>;
   } | null>(null);
   let signal: (() => void) | null = null;
   const watching = $derived(watchers > 0);
   $effect(() => {
     const target = owner;
     if (!watching || !target.ready || !target.feed?.history) return;
-    const reader = createEventReader<AlarmHistoryRead>({
+    const reader = createEventReader<readonly AlarmHistoryRead[]>({
       read: async () => {
         const reads = await target.feed!.history!({
           beforeSeq: null,

@@ -100,6 +100,28 @@ export function createOperationHost(
   };
 }
 
+/** 書込みが終わるたび（失敗と、一括の行ごとを含む）に知らせる host。 */
+export function notifyingOperationHost(
+  host: OperationHost,
+  written: () => void,
+): OperationHost {
+  const { batch } = host;
+  return {
+    ...host,
+    write: (request) => host.write(request).finally(written),
+    batch: batch && {
+      ...batch,
+      run: (request, onProgress) =>
+        batch
+          .run(request, (progress) => {
+            written();
+            onProgress(progress);
+          })
+          .finally(written),
+    },
+  };
+}
+
 /**
  * 照会の `blocked` のうち、server が Hub に問うて答えた Hub の理由（PR-R4）。
  * server の書き手の理由があればそちらを先に出す。

@@ -15,8 +15,8 @@ function setup(hides?: (error: unknown) => boolean) {
     resolve: (rows: number[]) => void;
     reject: (error: unknown) => void;
   }[] = [];
-  let state: EventReaderState<number> | null = null;
-  const reader = createEventReader<number>({
+  let state: EventReaderState<readonly number[]> | null = null;
+  const reader = createEventReader<readonly number[]>({
     read: () =>
       new Promise((resolve, reject) => calls.push({ resolve, reject })),
     onchange: (next) => (state = next),
@@ -152,8 +152,8 @@ describe("rereading the newest events", () => {
   });
 
   it("takes a read that throws at once as a failure", async () => {
-    const states: EventReaderState<number>[] = [];
-    const reader = createEventReader<number>({
+    const states: EventReaderState<readonly number[]>[] = [];
+    const reader = createEventReader<readonly number[]>({
       read: () => {
         throw new Error("no host");
       },
