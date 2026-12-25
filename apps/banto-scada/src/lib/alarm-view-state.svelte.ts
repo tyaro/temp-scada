@@ -18,6 +18,8 @@ import { alarmValueColor, type AlarmValueColor } from "./alarm-value-color";
  */
 // 書く関数は読まない（App の $effect が書くので、読み書きが同じ effect に入らないようにする）。
 let snapshot = $state.raw<AlarmSnapshot | null>(null);
+/** snapshot の取得の失敗。直前の snapshot は残るので、一覧はこれを先に見る。 */
+let readError = $state.raw<string | null>(null);
 let projectId = $state.raw<string | null>(null);
 let projectRevision = $state.raw(0);
 let originalLocale = $state.raw<DisplayLocale>("ja");
@@ -32,6 +34,10 @@ export function setAlarmViewOverride(next: AlarmOverride | null): void {
 
 export function setAlarmViewSnapshot(next: AlarmSnapshot | null): void {
   snapshot = next;
+}
+
+export function setAlarmViewReadError(next: string | null): void {
+  readError = next;
 }
 
 export function setAlarmViewProject(project: {
@@ -75,6 +81,7 @@ export function alarmCurrentListOf(
     };
   return alarmListCurrent(snapshot, {
     feed: true,
+    readError,
     projectId: projectId ?? "",
     projectRevision,
     locale,

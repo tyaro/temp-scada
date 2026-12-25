@@ -61,6 +61,9 @@
   } = $props();
   const span = $derived(columns.length + (ack ? 2 : 0));
 
+  // 部品では評価不能の列を選ばなくても、状態の欄に必ず文字で出す。
+  const inlineUnavailable = $derived(part && !columns.includes("unavailable"));
+
   /** 帯と同じ配色。Normal で評価不能なだけの行には色を付けない。 */
   function stateStyle(row: AlarmListRow): string | undefined {
     if (!part || row.state === "normal") return undefined;
@@ -95,6 +98,15 @@
   const nameId = (id: string) => `${uid}-name-${encodeURIComponent(id)}`;
 </script>
 
+{#snippet changed(row: AlarmListRow)}
+  {#if row.changedWhileUnavailable}<span
+      class="changed-mark"
+      title={m.alarm_list_changed_title({}, { locale })}
+      data-changed-while-unavailable
+      >{m.alarm_list_changed_mark({}, { locale })}</span
+    >{/if}
+{/snippet}
+
 {#if ack}
   <!-- 選択欄の読み上げ名は、この操作の語と名前の欄をつなぐ（言語が別々）。 -->
   <span id={selectId} hidden>{m.alarm_list_select_row({}, { locale })}</span>
@@ -118,7 +130,8 @@
     </tr>
   </thead>
   <tbody>
-    {#if current.engineRow}
+    <!-- 部品では、スクロールしても隠れない所（EventListPainting）に出す。 -->
+    {#if current.engineRow && !part}
       <tr class="engine" data-alarm-engine-row>
         {#if ack}<td></td>{/if}
         <td colspan={ack ? span - 1 : span}>{current.engineRow}</td>
@@ -146,7 +159,15 @@
             <td
               class="state"
               class:blink={blink && row.unacked}
-              style={stateStyle(row)}>{row.stateText}</td
+              style={stateStyle(row)}
+              >{#if !part || row.unavailable === null}{row.stateText}{:else}<!-- 正常のまま評価不能なら「正常」とは言わない。 -->{row.state ===
+                "normal"
+                  ? ""
+                  : `${row.stateText} / `}<span data-row-unavailable
+                  >{inlineUnavailable
+                    ? row.unavailableText
+                    : m.alarm_list_unavailable({}, { locale })}</span
+                >{#if inlineUnavailable}{@render changed(row)}{/if}{/if}</td
             >
           {:else if column === "severity"}
             <td>{row.severityText}</td>
@@ -165,14 +186,7 @@
               >{row.message}</td
             >
           {:else}
-            <td
-              >{row.unavailableText}{#if row.changedWhileUnavailable}<span
-                  class="changed-mark"
-                  title={m.alarm_list_changed_title({}, { locale })}
-                  data-changed-while-unavailable
-                  >{m.alarm_list_changed_mark({}, { locale })}</span
-                >{/if}</td
-            >
+            <td>{row.unavailableText}{@render changed(row)}</td>
           {/if}
         {/each}
         {#if ack}<td data-alarm-row-result

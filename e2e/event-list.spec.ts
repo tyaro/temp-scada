@@ -74,7 +74,10 @@ let engineSeq = 0;
 function snapshot(
   unacked: number,
   acked: number,
-  { engineUnavailable = null as string | null } = {},
+  {
+    engineUnavailable = null as string | null,
+    unevaluated = {} as Record<string, "normal" | "active">,
+  } = {},
 ) {
   const ids = Array.from({ length: unacked + acked }, (_, index) => ({
     id: `alarm-${index + 1}`,
@@ -107,12 +110,12 @@ function snapshot(
         ids.map(({ id, seq, acked }) => [
           id,
           {
-            active: true,
-            occurrence: `occ-${seq}`,
+            active: unevaluated[id] !== "normal",
+            occurrence: unevaluated[id] === "normal" ? null : `occ-${seq}`,
             recurrence: 0,
             acked,
             timer: null,
-            unavailable: null,
+            unavailable: unevaluated[id] ? "bad" : null,
             reportedUnavailable: null,
             orderKey: { generation: 1, seq },
             occurredAtMs: Date.UTC(2026, 10, 17, 0, 0, seq),
@@ -242,7 +245,7 @@ test("the preview lists the live alarms, tells what is outside the frame and ope
 
   // 監視できていない間は件数を言わず、理由を行で出す。
   await setSnapshot(page, snapshot(2, 0, { engineUnavailable: "stale" }));
-  await expect(list.locator("[data-alarm-engine-row]")).toContainText(
+  await expect(list.locator("[data-event-list-engine]")).toContainText(
     "監視できていません",
   );
   await expect(list.locator("[data-event-list-count]")).toHaveCount(0);
@@ -279,4 +282,210 @@ test("the operator view shows the title and the headings in its language", async
   ).toHaveAttribute("lang", "ja");
   await list.getByRole("button", { name: "Open list" }).click();
   await expect(page.getByRole("dialog", { name: "Alarm list" })).toBeVisible();
+});
+
+const preview = (page: Page) =>
+  page.getByRole("button", { name: "表示プレビュー", exact: true }).click();
+/** 枠（一覧の部品）の中に、欠けずに入っている。 */
+async function expectInside(page: Page, selector: string) {
+  const inside = await mainCanvas(page)
+    .locator("[data-event-list]")
+    .evaluate((root, selector) => {
+      const frame = root.getBoundingClientRect();
+      const target = root.querySelector(selector);
+      if (!target) return "missing";
+      const range = document.createRange();
+      range.selectNodeContents(target);
+      const box = range.getBoundingClientRect();
+      return (
+        box.width > 0 &&
+        box.left >= frame.left - 1 &&
+        box.right <= frame.right + 1 &&
+        box.top >= frame.top - 1 &&
+        box.bottom <= frame.bottom + 1
+      );
+    }, selector);
+  expect(inside, selector).toBe(true);
+}
+
+test("a failed read hides the stale rows and the count", async ({ page }) => {
+  await mockAlarmEntry(page);
+  await openSample(page, withList());
+  await preview(page);
+  const list = mainCanvas(page).locator("[data-event-list]");
+  const refuse = (reason: string | null) =>
+    page.evaluate(
+      (reason) => (window as any).__bantoAlarmMock.refuseSnapshot(reason),
+      reason,
+    );
+  await setSnapshot(page, snapshot(0, 0));
+  await expect(list).toContainText("出ている警報はありません");
+  await refuse("offline");
+  await expect(list.locator("[data-event-list-notice]")).toContainText(
+    "警報の状態を取得できません",
+  );
+  await expect(list).not.toContainText("出ている警報はありません");
+  await expect(list.locator("[data-event-list-count]")).toHaveCount(0);
+  await refuse(null);
+  await expect(list).toContainText("出ている警報はありません");
+});
+
+test("a condition that cannot be evaluated is told without its column", async ({
+  page,
+}) => {
+  await mockAlarmEntry(page);
+  await openSample(page, withList());
+  await preview(page);
+  const list = mainCanvas(page).locator("[data-event-list]");
+  const state = (id: string) =>
+    list.locator(`[data-alarm-row="${id}"] td`).first();
+  await setSnapshot(
+    page,
+    snapshot(0, 2, {
+      unevaluated: { "alarm-1": "normal", "alarm-2": "active" },
+    }),
+  );
+  await expect(list.locator("[data-event-list-count]")).toHaveText(
+    "警報 1 件（未確認 0 件）",
+  );
+  await expect(list.locator("[data-event-list-unevaluated]")).toHaveText(
+    "評価不能 2 件",
+  );
+  await expect(state("alarm-1").locator("[data-row-unavailable]")).toHaveText(
+    /\S/,
+  );
+  await expect(state("alarm-1")).not.toContainText("正常");
+  await expect(state("alarm-2")).toContainText("発生中 / ");
+  await expect(state("alarm-2").locator("[data-row-unavailable]")).toHaveText(
+    /\S/,
+  );
+});
+
+test("a stopped engine stays in sight while the list is scrolled down", async ({
+  page,
+}) => {
+  await mockAlarmEntry(page);
+  await openSample(page, withList());
+  await preview(page);
+  await setSnapshot(page, snapshot(3, 30));
+  const list = mainCanvas(page).locator("[data-event-list]");
+  const scroller = list.getByRole("group", { name: "現在の警報" });
+  await scroller.evaluate((node) => node.scrollTo(0, node.scrollHeight));
+  await setSnapshot(page, snapshot(3, 30, { engineUnavailable: "stale" }));
+  await expect(list.locator("[data-event-list-engine]")).toContainText(
+    "監視できていません",
+  );
+  await expectInside(page, "[data-event-list-engine]");
+  // 送った位置は変わらない。
+  expect(await scroller.evaluate((node) => node.scrollTop)).toBeGreaterThan(
+    100,
+  );
+  await setSnapshot(page, snapshot(3, 30));
+  await expect(list.locator("[data-event-list-engine]")).toHaveCount(0);
+  await expect(list.locator("[data-event-list-count]")).toHaveCount(1);
+});
+
+for (const [name, width, height, fontSize] of [
+  ["narrow", 250, 200, 14],
+  ["short", 600, 40, 14],
+  ["large text", 300, 120, 48],
+] as const)
+  test(`the counts and warnings are not cut off in a small frame: ${name}`, async ({
+    page,
+  }) => {
+    await mockAlarmEntry(page);
+    const project = withList({ style: { fontSize } });
+    const object = project.screens
+      .find((screen: { id: string }) => screen.id === START)
+      .objects.at(-1);
+    Object.assign(object, { width, height });
+    await openSample(page, project);
+    await preview(page);
+    const list = mainCanvas(page).locator("[data-event-list]");
+    await setSnapshot(
+      page,
+      snapshot(12, 3, { unevaluated: { "alarm-3": "active" } }),
+    );
+    await expect(list.locator("[data-event-list-outside]")).toHaveText(
+      /^枠の外に未確認 \d+ 件$/,
+    );
+    for (const selector of [
+      "[data-event-list-count]",
+      "[data-event-list-unevaluated]",
+      "[data-event-list-outside]",
+      "button",
+    ])
+      await expectInside(page, selector);
+    const cramped = list.locator("[data-event-list-cramped]");
+    // 表が 1 行も入らない枠では、表を出さずにそう言う。
+    if (name === "narrow") await expect(cramped).toBeHidden();
+    else await expect(cramped).toHaveText("枠が小さく、表を出せません");
+    await setSnapshot(page, snapshot(12, 3, { engineUnavailable: "stale" }));
+    await expect(list.locator("[data-event-list-engine]")).toBeVisible();
+    await expectInside(page, "[data-event-list-engine]");
+  });
+
+test("the list in a preview window scrolls with the wheel", async ({
+  page,
+}) => {
+  await mockAlarmEntry(page);
+  await openSample(page, withList());
+  await preview(page);
+  await setSnapshot(page, snapshot(2, 28));
+  await page
+    .getByRole("button", { name: "画面を小窓で表示確認", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "画面を小窓で表示確認" });
+  await dialog.locator(`input[value="${START}"]`).check();
+  await dialog.getByRole("button", { name: "小窓を表示", exact: true }).click();
+  const scroller = page
+    .locator("[data-screen-painting] [data-event-list]")
+    .getByRole("group", { name: "現在の警報" });
+  await scroller.hover();
+  await page.mouse.wheel(0, 200);
+  await expect
+    .poll(() => scroller.evaluate((node) => node.scrollTop))
+    .toBeGreaterThan(50);
+});
+
+test("the list in an embedded screen scrolls with the wheel", async ({
+  page,
+}) => {
+  await mockAlarmEntry(page);
+  // 一覧のある画面を、別の画面に埋め込む。
+  const project = withList();
+  const screen = structuredClone(project.screens[0]);
+  project.screens.push({
+    ...screen,
+    id: "0199f6aa-0000-7000-8000-00000000e100",
+    name: "埋め込み元",
+    objects: [project.screens[0].objects.pop()],
+  });
+  delete project.screens.at(-1).layers;
+  project.screens[0].objects.push({
+    id: "0199f6aa-0000-7000-8000-00000000e101",
+    order: 991,
+    x: 0,
+    y: 0,
+    width: project.screens[0].width,
+    height: project.screens[0].height,
+    rotation: 0,
+    shape: {
+      type: "screenView",
+      screenId: "0199f6aa-0000-7000-8000-00000000e100",
+      fit: "contain",
+    },
+  });
+  await openSample(page, project);
+  await preview(page);
+  await setSnapshot(page, snapshot(2, 28));
+  const list = mainCanvas(page).locator("[data-screen-view] [data-event-list]");
+  const scroller = list.getByRole("group", { name: "現在の警報" });
+  await scroller.hover();
+  await page.mouse.wheel(0, 200);
+  await expect
+    .poll(() => scroller.evaluate((node) => node.scrollTop))
+    .toBeGreaterThan(50);
+  // 埋め込みの中からは画面を移らない。
+  await expect(list.getByRole("button")).toHaveCount(0);
 });

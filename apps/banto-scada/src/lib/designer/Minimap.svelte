@@ -142,7 +142,7 @@
     onpointercancel={() => finish(true)}
     onlostpointercapture={() => finish(true)}
   >
-    <div class="thumbnail" aria-hidden="true">
+    <div class="thumbnail" aria-hidden="true" inert>
       <Renderer
         {screen}
         {symbols}

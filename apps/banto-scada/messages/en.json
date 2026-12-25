@@ -353,5 +353,7 @@
   "alarm_gate_recheck": "Check again",
   "event_list_alarm_current": "Alarm list",
   "event_list_outside": "{count} unacked outside the frame",
-  "event_list_open": "Open list"
+  "event_list_open": "Open list",
+  "event_list_unevaluated": "Not evaluated: {count}",
+  "event_list_cramped": "Too small to show the table"
 }

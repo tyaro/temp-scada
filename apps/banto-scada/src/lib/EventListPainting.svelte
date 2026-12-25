@@ -46,13 +46,23 @@
   );
   const alarms = $derived(current.rows.filter((row) => row.state !== "normal"));
   const unacked = $derived(alarms.filter((row) => row.unacked).length);
+  const unevaluated = $derived(
+    current.rows.filter((row) => row.unavailable !== null).length,
+  );
 
-  // 枠の外にある未確認の数。行・枠・文字の大きさが変わるたびと、スクロールで数え直す。
+  let root = $state<HTMLDivElement>();
+  let head = $state<HTMLDivElement>();
   let scroller = $state<HTMLDivElement>();
   let outside = $state(0);
-  function measure() {
+
+  /** 枠の外にある未確認の数。スクロールのたびに数え直す。 */
+  function countOutside() {
     const table = scroller?.querySelector("table");
-    if (!scroller || !table) return;
+    if (!root || !scroller || !table) return;
+    if (root.hasAttribute("data-cramped")) {
+      outside = unacked;
+      return;
+    }
     outside = outsideUnacked(
       [...table.querySelectorAll<HTMLElement>("[data-alarm-row]")].map(
         (row) => ({
@@ -65,15 +75,44 @@
       scroller.scrollTop + scroller.clientHeight,
     );
   }
+  /**
+   * 理由と件数を出したうえで表の 1 行が入らない枠では、表を出さず、理由と件数を枠に収まる
+   * 大きさで出す。行・枠・文字の大きさが変わるたびに、描く前に決め直す。
+   */
+  function fit() {
+    const table = scroller?.querySelector("table");
+    if (!root || !head || !scroller || !table) return;
+    const scroll = scroller.scrollTop;
+    root.removeAttribute("data-cramped");
+    head.style.fontSize = "";
+    const first = table.tBodies[0]?.rows[0];
+    const row = Math.min(
+      first?.offsetHeight ?? 0,
+      shape.style.fontSize * 3 || 0,
+    );
+    if (
+      head.scrollWidth > root.clientWidth ||
+      head.offsetHeight + (table.tHead?.offsetHeight ?? 0) + row >
+        root.clientHeight
+    ) {
+      root.setAttribute("data-cramped", "");
+      for (
+        let scale = 1;
+        scale > 0.05 &&
+        (head.offsetHeight > root.clientHeight ||
+          head.scrollWidth > root.clientWidth);
+        scale *= 0.85
+      )
+        head.style.fontSize = `${scale}em`;
+    } else scroller.scrollTop = scroll;
+    countOutside();
+  }
   $effect(() => {
     current;
-    const target = scroller;
-    const table = target?.querySelector("table");
-    if (!target || !table) return;
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(target);
-    observer.observe(table);
+    const targets = [root, head, scroller?.querySelector("table")];
+    fit();
+    const observer = new ResizeObserver(fit);
+    for (const target of targets) if (target) observer.observe(target);
     return () => observer.disconnect();
   });
 </script>
@@ -83,43 +122,61 @@
 <foreignObject {width} {height} pointer-events={sample ? "none" : undefined}>
   <div
     class="event-list"
+    class:live={!sample}
+    bind:this={root}
     lang={ui}
     style:font-size={`${shape.style.fontSize}px`}
     style:font-family={TEXT_FONT}
     data-event-list={shape.source}
   >
-    <header>
-      <strong
-        data-event-list-title
-        lang={shape.title?.text
-          ? shape.title.textTranslations?.[ui]
-            ? ui
-            : alarmOriginalLang() || undefined
-          : ui}
-        >{shape.title?.text ||
-          m.event_list_alarm_current({}, { locale: ui })}</strong
-      >
-      {#if sample}<span class="sample" data-event-list-sample>見本</span>{/if}
-      {#if counted}<span data-event-list-count
-          >{m.banner_count(
-            { count: alarms.length, unacked },
-            { locale: ui },
-          )}</span
-        >{/if}
-      {#if outside && !sample}<span class="outside" data-event-list-outside
-          >{m.event_list_outside({ count: outside }, { locale: ui })}</span
-        >{/if}
-      {#if onnavigate}<button
-          type="button"
-          onclick={(event) => {
-            event.stopPropagation();
-            onnavigate({ kind: "alarmList" });
-          }}>{m.event_list_open({}, { locale: ui })}</button
-        >{/if}
-    </header>
-    {#each current.notices as notice (notice)}
-      <p role="status" data-event-list-notice>{notice}</p>
-    {/each}
+    <div class="head" bind:this={head}>
+      <header>
+        <strong
+          data-event-list-title
+          lang={shape.title?.text
+            ? shape.title.textTranslations?.[ui]
+              ? ui
+              : alarmOriginalLang() || undefined
+            : ui}
+          >{shape.title?.text ||
+            m.event_list_alarm_current({}, { locale: ui })}</strong
+        >
+        {#if sample}<span class="sample" data-event-list-sample>見本</span>{/if}
+        {#if counted}<span data-event-list-count
+            >{m.banner_count(
+              { count: alarms.length, unacked },
+              { locale: ui },
+            )}</span
+          >{/if}
+        {#if unevaluated}<span class="outside" data-event-list-unevaluated
+            >{m.event_list_unevaluated(
+              { count: unevaluated },
+              { locale: ui },
+            )}</span
+          >{/if}
+        {#if outside && !sample}<span class="outside" data-event-list-outside
+            >{m.event_list_outside({ count: outside }, { locale: ui })}</span
+          >{/if}
+        {#if onnavigate}<button
+            type="button"
+            onclick={(event) => {
+              event.stopPropagation();
+              onnavigate({ kind: "alarmList" });
+            }}>{m.event_list_open({}, { locale: ui })}</button
+          >{/if}
+      </header>
+      <p class="cramped" data-event-list-cramped>
+        {m.event_list_cramped({}, { locale: ui })}
+      </p>
+      {#if current.engineRow}
+        <p class="engine" role="status" data-event-list-engine>
+          {current.engineRow}
+        </p>
+      {/if}
+      {#each current.notices as notice (notice)}
+        <p role="status" data-event-list-notice>{notice}</p>
+      {/each}
+    </div>
     <div class="body">
       <AlarmCurrentTable
         {current}
@@ -129,7 +186,7 @@
         part
         blink={!sample && alarmViewBlink()}
         bind:scroller
-        onscroll={measure}
+        onscroll={countOutside}
       />
     </div>
   </div>
@@ -150,17 +207,20 @@
   }
   header {
     display: flex;
-    flex: none;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.75em;
+    gap: 0 0.75em;
     padding: 0.25em 0.5em;
     border-bottom: 1px solid var(--banto-border, #94a3b8);
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
-  /* 件数と操作を残し、長い見出しを省く。 */
+  .head {
+    flex: none;
+  }
+  /* 件数と操作は折り返して残し、長い見出しを省く。 */
   strong {
-    flex: 0 1 auto;
-    min-width: 2em;
+    max-width: 100%;
+    white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -183,8 +243,22 @@
     padding: 0.2em 0.5em;
     border-left: 3px solid var(--banto-warning, #d97706);
   }
+  .engine {
+    font-weight: 700;
+  }
   .body {
     flex: 1;
     min-height: 0;
+  }
+  /* 埋め込んだ画面と小窓は押下を受けないが、一覧の中のスクロールだけは受ける。 */
+  .live .body {
+    pointer-events: auto;
+  }
+  .cramped,
+  .event-list:global([data-cramped]) :is(strong, .body) {
+    display: none;
+  }
+  .event-list:global([data-cramped]) .cramped {
+    display: block;
   }
 </style>
