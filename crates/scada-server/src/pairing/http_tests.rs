@@ -688,18 +688,26 @@ async fn a_browser_person_reads_the_alarm_history_and_only_the_own_language() {
     };
     use std::sync::Arc;
     /// Issuer `i`, subject = password: two people may show the same name.
-    struct People;
-    struct Person(String);
+    #[derive(Default)]
+    struct Live {
+        operate: std::sync::atomic::AtomicBool,
+        /// How long the Hub takes to answer about the person.
+        delay_ms: std::sync::atomic::AtomicU64,
+    }
+    struct People(Arc<Live>);
+    struct Person(String, Arc<Live>);
     impl Account for Person {
         fn desktop(&self) -> Check<'_, Identity> {
             Box::pin(async {
+                let delay = self.1.delay_ms.load(std::sync::atomic::Ordering::Relaxed);
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                 Ok(Identity {
                     issuer: "i".into(),
                     sub: self.0.clone(),
                     username: "same".into(),
                     display_name: "same".into(),
                     role: "viewer".into(),
-                    operate: false,
+                    operate: self.1.operate.load(std::sync::atomic::Ordering::Relaxed),
                     alarm_ack: false,
                 })
             })
@@ -713,12 +721,15 @@ async fn a_browser_person_reads_the_alarm_history_and_only_the_own_language() {
             false
         }
         fn login<'a>(&'a self, _: &'a str, sub: &'a str) -> Check<'a, Arc<dyn Account>> {
-            Box::pin(async move { Ok(Arc::new(Person(sub.into())) as Arc<dyn Account>) })
+            Box::pin(
+                async move { Ok(Arc::new(Person(sub.into(), self.0.clone())) as Arc<dyn Account>) },
+            )
         }
     }
     let profile = Profile::new();
     let core = ServerCore::start(ServerConfig::new(&profile.0)).unwrap();
-    core.enable_scada_ack(Arc::new(People), Default::default())
+    let live = Arc::new(Live::default());
+    core.enable_scada_ack(Arc::new(People(live.clone())), Default::default())
         .unwrap();
     let (listener, client, _) = serve_lan(&core).await;
     let base = listener.url();
@@ -823,6 +834,50 @@ async fn a_browser_person_reads_the_alarm_history_and_only_the_own_language() {
     });
     core.clear_alarm_server();
     changed(&moving).await;
+
+    // The operation history: the permission to operate is asked again when the
+    // record was read, and a write that was done keeps its result.
+    assert!(core.install_browser_view(b"{}".to_vec(), Vec::new(), Vec::new(), || Some(json!({}))));
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (person, count) = (live.clone(), asked.clone());
+    assert!(
+        core.install_browser_operations("a".repeat(64), move |_, _, input| {
+            let (person, count) = (person.clone(), count.clone());
+            async move {
+                use std::sync::atomic::Ordering::Relaxed;
+                count.fetch_add(1, Relaxed);
+                match input["then"].as_str() {
+                    Some("revoke") => person.operate.store(false, Relaxed),
+                    Some("hang") => std::future::pending().await,
+                    _ => {}
+                }
+                Some(json!({"rows": ["r1"]}))
+            }
+        })
+    );
+    let run = async |command: &str, then: &str| {
+        let body = json!({"action":"operation","binding":binding,"command":command,
+            "request":{"then":then}});
+        send(body, &cookies).await.status().as_u16()
+    };
+    use std::sync::atomic::Ordering::Relaxed;
+    assert_eq!(run("history", "").await, 403);
+    assert_eq!(asked.load(Relaxed), 0);
+    live.operate.store(true, Relaxed);
+    assert_eq!(run("history", "").await, 200);
+    assert_eq!(run("history", "revoke").await, 403);
+    assert_eq!(asked.load(Relaxed), 2);
+    live.operate.store(true, Relaxed);
+    assert_eq!(run("write", "revoke").await, 200);
+    // A slow Hub: the refusal still arrives before the page gives up (10 s),
+    // and so does a record that does not answer.
+    live.operate.store(true, Relaxed);
+    live.delay_ms.store(5_000, Relaxed);
+    let started = std::time::Instant::now();
+    let answers = tokio::join!(run("history", ""), run("history", "hang"));
+    assert_eq!(answers, (403, 503));
+    assert!(started.elapsed() < std::time::Duration::from_millis(9_500));
+    live.delay_ms.store(0, Relaxed);
 
     // Nobody logged in: no person to keep a language for.
     let anonymous = open().await;

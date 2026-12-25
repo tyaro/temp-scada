@@ -12,7 +12,12 @@
   } from "../../lib/designer/controllers/read-presentation.svelte";
   import type { AssetStore } from "../../lib/image-assets";
   import type { Project } from "../../lib/project";
-  import type { OperationHost } from "../../lib/operation-faceplate";
+  import { provideOperationHistory } from "../../lib/alarm-list/operation-history-source.svelte";
+  import {
+    notifyingOperationHost,
+    type OperationHost,
+  } from "../../lib/operation-faceplate";
+  import type { OperationHistoryHost } from "../../lib/operation-history";
   import type { LiveTrendHost } from "../../lib/history/live-trend-state.svelte";
   import type { TagoutDisplay } from "../../lib/tagout-marks";
 
@@ -39,6 +44,7 @@
     tagout,
     live,
     alarmHistory,
+    operationHistory,
   }: {
     initialScreenId?: string;
     sectionArrays?: Readable<SectionArrays>;
@@ -62,10 +68,21 @@
     live?: LiveTrendHost;
     /** 画面に置く警報の履歴（ブラウザの運転端末。Runtime の窓は外側で渡す）。 */
     alarmHistory?: Parameters<typeof provideAlarmHistory>[0];
+    /** 画面に置く操作履歴（操作権限のあるブラウザの運転端末）。札の履歴は混ぜない。 */
+    operationHistory?: OperationHistoryHost;
   } = $props();
 
   const history = untrack(() => alarmHistory);
   if (history) provideAlarmHistory(history);
+  const written = untrack(() => operationHistory);
+  const operationRows =
+    written &&
+    provideOperationHistory({
+      history: written,
+      project: () => project,
+      // 利用者・権限・端末が変わると、殻が工程図を閉じて開き直す。
+      viewer: () => "",
+    });
 
   let view = $state<{ showEquipmentPicker: (origin: HTMLElement) => void }>();
   /** 運転表示に出す画面があるか（Runtime 上端の「機器一覧」の有効判定に使う）。 */
@@ -85,7 +102,14 @@
   // 確認の小窓は、開いたときの読取りの Hub（server の起動・Hub・世代）を
   // 要求に載せ、確認の間に変われば閉じる（§7.1 の 7）。
   const boundOperations = $derived(
-    operations ? { ...operations, hub: () => readContext.hub } : undefined,
+    operations
+      ? {
+          ...(operationRows
+            ? notifyingOperationHost(operations, operationRows.signal)
+            : operations),
+          hub: () => readContext.hub,
+        }
+      : undefined,
   );
   const images = $derived(
     new Map(

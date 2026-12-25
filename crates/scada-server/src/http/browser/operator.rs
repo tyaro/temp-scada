@@ -408,11 +408,11 @@ pub(super) async fn respond(
         }
     };
     // Never hold the session lock while the Hub verifies a password or a live account.
-    let verified = tokio::time::timeout(
-        Duration::from_secs(8),
-        verify(&shared, &action, previous.clone()),
-    )
-    .await;
+    // `call` of browser.js gives up after 10 s (a write: 60 s), so what must
+    // answer within one deadline ends before that.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    let verified =
+        tokio::time::timeout_at(deadline, verify(&shared, &action, previous.clone())).await;
     let still = {
         let previous = previous.clone();
         let shared = shared.clone();
@@ -475,9 +475,26 @@ pub(super) async fn respond(
             current: Arc::new(current),
             account,
         };
-        let response = (operations.invoke)(operator.clone(), command, request).await;
+        let reads_history = matches!(command, crate::BrowserCommand::History);
+        let run = (operations.invoke)(operator.clone(), command, request);
+        let response = if reads_history {
+            match tokio::time::timeout_at(deadline, run).await {
+                Ok(response) => response,
+                Err(_) => return Ok(StatusCode::SERVICE_UNAVAILABLE.into_response()),
+            }
+        } else {
+            run.await
+        };
         if !operator.current() {
             return Ok(unauthorized());
+        }
+        // The same login may have lost the permission while the record was
+        // read. Only the history: a write that was done keeps its result.
+        if reads_history {
+            let allowed = tokio::time::timeout_at(deadline, operator.authorize()).await;
+            if !matches!(allowed, Ok(Ok(()))) {
+                return Ok(StatusCode::FORBIDDEN.into_response());
+            }
         }
         return Ok(match response {
             Some(v) => Json(v).into_response(),

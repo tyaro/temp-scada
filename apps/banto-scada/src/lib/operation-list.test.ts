@@ -61,8 +61,7 @@ const read = (
     history,
     result: readOperationList({
       history: { history },
-      tags: { history: tags },
-      server,
+      tags: { host: { history: tags }, server },
       project,
     }),
   };
@@ -73,6 +72,24 @@ const keys = (entries: readonly { key: string }[]) =>
 afterEach(() => vi.useRealTimers());
 
 describe("the rows of the operation list", () => {
+  it("shows the operations alone where the tag history is not offered", async () => {
+    const list = await readOperationList({
+      history: {
+        history: async () => ({
+          projectId,
+          rows: [operation(2), operation(1)],
+          nextBeforeSeq: null,
+        }),
+      },
+      project,
+    });
+    expect(list.entries.map(({ kind }) => kind)).toEqual([
+      "operation",
+      "operation",
+    ]);
+    expect(list).toMatchObject({ tagIssue: null, tagsTruncated: false });
+  });
+
   it("reads one page and mixes the tags of this Project by time", async () => {
     const { history, result } = read([operation(5), operation(3)], async () => [
       tag(9, 4000),

@@ -286,16 +286,18 @@
   // 画面に置く操作履歴（置いた部品のすべてが同じ行を見る）。
   const operationRows = provideOperationHistory({
     history: operationHistory,
-    tags: tagoutHost,
-    server: async () => {
-      const { server, terminalId } = await serverHost.status();
-      return server
-        ? JSON.stringify([
-            server.serviceId,
-            server.instanceId,
-            terminalId ?? null,
-          ])
-        : null;
+    tags: {
+      host: tagoutHost,
+      server: async () => {
+        const { server, terminalId } = await serverHost.status();
+        return server
+          ? JSON.stringify([
+              server.serviceId,
+              server.instanceId,
+              terminalId ?? null,
+            ])
+          : null;
+      },
     },
     project: () => project,
     viewer: () => viewerKey(authSession.view),

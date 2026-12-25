@@ -140,7 +140,12 @@
 
 {#snippet counts()}
   {#if entries.length && !sample}<span data-event-list-count
-      >{m.event_list_latest({ count: entries.length }, { locale: ui })}</span
+      >{(source?.withTags
+        ? m.event_list_latest
+        : m.event_list_latest_operations)(
+        { count: entries.length },
+        { locale: ui },
+      )}</span
     >{/if}
   {#if hold.freshText}<button
       type="button"

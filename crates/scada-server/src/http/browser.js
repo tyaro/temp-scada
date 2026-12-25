@@ -71,6 +71,21 @@ function operate(binding, command, request) {
     return reply;
   });
 }
+// A refusal as its code, the way the desktop host gives it; no code is a
+// server that did not answer.
+async function operationHistory(binding, request) {
+  let reply;
+  try {
+    reply = await call("operation", { binding, command: "history", request });
+  } catch (error) {
+    if (typeof error?.code === "string") throw error.code;
+    // The Runtime answers this fixed question unless its record is unreadable.
+    if (error?.status === 400) throw "record_failed";
+    throw new Error();
+  }
+  if (!reply || binding !== activeBinding) throw "unauthorized";
+  return reply;
+}
 // The server binds both calls to this login: another person's is refused.
 function languageOwner(binding) {
   const language = async (action, fields) => {
@@ -116,6 +131,8 @@ async function openDiagram() {
     ? {
         digest: operationDigest,
         invoke: (command, args) => {
+          if (command === "operation_history")
+            return operationHistory(binding, args.request);
           if (command !== "operation_view" && command !== "operation_write")
             throw new Error();
           return operate(
@@ -417,6 +434,7 @@ async function call(action, fields = {}) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, ...fields }),
     redirect: "error",
+    // Longer than the 8 s in which the server answers (operator.rs).
     signal: AbortSignal.timeout(
       action === "operation" && fields.command === "write" ? 60000 : 10000,
     ),
@@ -425,6 +443,7 @@ async function call(action, fields = {}) {
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw Object.assign(new Error(), {
+      status: response.status,
       code:
         body?.error?.code ??
         (response.status === 403 ? "forbidden" : undefined),

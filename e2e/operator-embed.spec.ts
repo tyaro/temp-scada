@@ -350,6 +350,8 @@ interface AlarmTerminal {
   /** The answer of `alarmHistory`: rows, or the status and code of a refusal. */
   history: object[] | { status: number; code?: string };
   historyReads: unknown[];
+  /** Permission to operate, with the answers of `operation`. */
+  operation?: (command: string, request: any) => { status?: number; json: any };
 }
 
 /** A logged-in browser terminal with one unacknowledged alarm. */
@@ -401,6 +403,13 @@ async function alarmTerminal(page: Page): Promise<AlarmTerminal> {
     if (action === "project") {
       state.edit?.(project);
       return route.fulfill({ json: project });
+    }
+    if (action === "operation") {
+      const { status, json } = state.operation!(
+        request.command,
+        request.request,
+      );
+      return route.fulfill({ status: status ?? 200, json });
     }
     if (action === "alarmHistory") {
       state.historyReads.push(request);
@@ -488,7 +497,12 @@ async function alarmTerminal(page: Page): Promise<AlarmTerminal> {
             ],
           },
         },
-        access: { username: "tester", operate: false, ack: true },
+        access: {
+          username: "tester",
+          operate: !!state.operation,
+          ack: true,
+        },
+        operationDigest: state.operation && "digest",
       },
     });
   });
@@ -549,8 +563,12 @@ test("a browser terminal shows the applied alarm translations in its language, t
   await expect(note).toBeHidden();
 });
 
-/** A browser terminal whose first screen has the alarm history part. */
-async function historyTerminal(page: Page) {
+/** A browser terminal whose first screen has the history part of `source`. */
+async function historyTerminal(
+  page: Page,
+  source = "alarmHistory",
+  columns = ["time", "kind", "name", "note"],
+) {
   const terminal = await alarmTerminal(page);
   const { projectId } = JSON.parse(
     readFileSync("examples/process.project.json", "utf8"),
@@ -568,8 +586,8 @@ async function historyTerminal(page: Page) {
       rotation: 0,
       shape: {
         type: "eventList",
-        source: "alarmHistory",
-        columns: ["time", "kind", "name", "note"],
+        source,
+        columns,
         style: { fontSize: 14 },
       },
     });
@@ -585,13 +603,13 @@ async function historyTerminal(page: Page) {
     detail: {},
     ...patch,
   });
-  const part = page.locator('[data-event-list="alarmHistory"]');
+  const part = page.locator(`[data-event-list="${source}"]`);
   const rows = part.locator("[data-event-list-count]");
   const open = async () => {
     await page.goto(terminal.url);
     await page.locator("#view").click();
   };
-  return { terminal, event, part, rows, open };
+  return { terminal, projectId, event, part, rows, open };
 }
 
 test("a browser terminal draws the alarm history of a screen part (event-list S6)", async ({
@@ -635,6 +653,60 @@ test("a browser terminal draws the alarm history of a screen part (event-list S6
   terminal.seq = 5;
   await expect(part).not.toContainText("tester", { timeout: 15_000 });
   await expect(part).toContainText("forbidden");
+});
+
+test("a browser terminal draws the operation history of a screen part (event-list S6b)", async ({
+  page,
+}) => {
+  const { terminal, projectId, part, rows, open } = await historyTerminal(
+    page,
+    "operationHistory",
+    ["time", "user", "equipment", "operation", "value", "outcome"],
+  );
+  const row = (seq: number) => ({
+    seq,
+    id: "r" + seq,
+    state: "finished",
+    outcome: "ok",
+    reason: null,
+    requestedAtMs: 1_000 * seq,
+    finishedAtMs: 1_000 * seq + 1,
+    tag: "T",
+    value: true,
+    auditId: seq,
+    user: "tester（[Web] panel）",
+    equipmentId: "e",
+    equipmentCode: "P-01",
+    slot: "running",
+    input: null,
+    repeatCount: 1,
+  });
+  // Without permission to operate nothing is asked.
+  await open();
+  await expect(part).toContainText("操作権限のある人のログインが必要です");
+
+  const asked: unknown[] = [];
+  let answer: { status?: number; json: any } = {
+    json: { projectId, rows: [row(2), row(1)], nextBeforeSeq: null },
+  };
+  terminal.operation = (command, request) => {
+    asked.push([command, request]);
+    return answer;
+  };
+  await expect(part).toHaveCount(0, { timeout: 15_000 });
+  terminal.edit = undefined;
+  await page.locator("#view").click();
+  await expect(rows).toHaveText("最新 2 件（札の記録を除く）");
+  await expect(part).toContainText("tester（[Web] panel）");
+  expect(asked[0]).toEqual(["history", { limit: 100 }]);
+
+  // A lost permission takes the rows away.
+  answer = { status: 403, json: {} };
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(part).toContainText("操作履歴を読めません", { timeout: 15_000 });
+  await expect(rows).toHaveCount(0);
 });
 
 test("the alarm history of another alarm server connection is not drawn (#699 review)", async ({
