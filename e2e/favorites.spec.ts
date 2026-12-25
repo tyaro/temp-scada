@@ -290,6 +290,12 @@ test("the star and the menu button of an icon card do not cover the drawing", as
   const card = palette
     .locator(".context-anchor")
     .filter({ has: button(page, "時計を追加") });
+  // 7 列がちょうど最小の幅（40）になる幅にする。
+  await palette
+    .locator(".cards")
+    .filter({ has: button(page, "時計を追加") })
+    .evaluate((node) => (node.style.width = `${7 * 40 + 6 * 4}px`));
+  expect((await card.boundingBox())!.width).toBe(40);
   await card.hover();
   const drawing = (await card.locator("svg").first().boundingBox())!;
   const frame = (await card.boundingBox())!;
@@ -301,4 +307,11 @@ test("the star and the menu button of an icon card do not cover the drawing", as
   }
   // 2 つも互いに重ならない。
   expect(star.x + star.width).toBeLessThanOrEqual(menu.x);
+  // 互いに近い側の端を押しても、それぞれが働く。
+  await page.mouse.click(star.x + star.width - 1, star.y + star.height / 2);
+  await expect(button(page, "時計 をお気に入りから外す")).toBeVisible();
+  await page.mouse.click(menu.x + 1, menu.y + menu.height / 2);
+  await expect(
+    page.getByRole("menuitem", { name: "部品情報", exact: true }),
+  ).toBeVisible();
 });

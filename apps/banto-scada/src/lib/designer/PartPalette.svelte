@@ -970,7 +970,8 @@
   :not(.names) > .category .cards :global(.more) {
     top: auto;
     bottom: 1px;
-    width: 20px;
+    /* 最小の幅（40）のカードでも、2 つが重ならない。 */
+    width: min(20px, calc(50% - 1px));
     min-height: 0;
     height: 20px;
     border: 0;
