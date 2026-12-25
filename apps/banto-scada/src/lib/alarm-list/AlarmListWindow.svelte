@@ -64,6 +64,7 @@
     gate,
     sharedProvisional = false,
     snapshotCurrent,
+    viewer,
     allowScadaAck = false,
     ackGeneration,
     locale = null,
@@ -75,6 +76,8 @@
     readError?: string | null;
     /** `snapshot` が今の `feed` から取ったもの。違う間は ACK を送らない。 */
     snapshotCurrent: boolean;
+    /** 見ている利用者とログインの印。替わったら、履歴の行・選択・ACK の結果を捨てる。 */
+    viewer: string;
     /** この端末の取りこぼしの間（#480 P6b-2c）。消すか履歴を開くまで出す。 */
     missed?: { readonly fromMs: number; readonly toMs: number } | null;
     ondismissmissed?: () => void;
@@ -184,6 +187,7 @@
   const currentOwner = $derived({
     window: historyWindow,
     feed,
+    viewer,
     projectId: historyProject,
     hubId: historyHub,
     connectionId: historyConnection,
@@ -240,6 +244,7 @@
     allowScadaAck: () => allowScadaAck,
     ackGeneration: () => ackGeneration,
     onrefresh: () => onrefresh(),
+    scope: () => viewer,
   });
 
   async function loadHistory(

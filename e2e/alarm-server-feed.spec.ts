@@ -511,6 +511,18 @@ test("a list on the screen rereading the history does not hide its recreation fr
   await expect(history).toHaveCount(60);
   await expect(history.first()).toHaveAttribute("data-alarm-event", "230");
   await expect(dialog(page).locator("[data-history-replaced]")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // 作り直された履歴が空でも、前の行を残さない。
+  await part.getByRole("group").evaluate((node) => (node.scrollTop = 200));
+  await setHistory([], "h3");
+  await page.clock.runFor(30_000);
+  await expect(part.locator("[data-alarm-event]")).toHaveCount(0);
+  await expect(part).toContainText("該当する警報イベントはありません");
+  await setHistory(events(1, 1), "h3");
+  await page.clock.runFor(30_000);
+  await expect(part.locator("[data-alarm-event]")).toHaveCount(1);
+  await expect(part.locator("[data-event-list-new]")).toHaveCount(0);
 });
 
 test("a Hub switch during history recovery discards the delayed first page", async ({

@@ -55,8 +55,9 @@
     rows !== null &&
     latest !== null &&
     rows.owner === source?.owner &&
-    (!latest.length ||
-      latest[0].read.historyId === rows.rows[0]?.read.historyId);
+    // 空になったら、作り直された履歴かもしれない（空の応答は履歴の id を持たない）。
+    latest.length > 0 &&
+    latest[0].read.historyId === rows.rows[0]?.read.historyId;
   // 権限を失って行を消した後に読めるようになっても、前の行を戻さない。
   $effect.pre(() => {
     if (held && !current(held)) held = null;

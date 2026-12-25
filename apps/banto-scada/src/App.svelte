@@ -4429,6 +4429,7 @@
     snapshot={alarmSnapshot}
     feed={alarmFeed}
     snapshotCurrent={alarms.snapshotCurrent}
+    viewer={viewerKey}
     readError={alarms.readError}
     missed={alarms.missed}
     ondismissmissed={alarms.dismissMissed}

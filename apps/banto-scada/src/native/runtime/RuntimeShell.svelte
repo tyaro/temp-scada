@@ -932,6 +932,7 @@
       snapshot={alarms.snapshot}
       feed={alarmFeed}
       snapshotCurrent={alarms.snapshotCurrent}
+      viewer={viewerKey(authSession.view)}
       readError={alarms.readError}
       missed={alarms.missed}
       ondismissmissed={alarms.dismissMissed}

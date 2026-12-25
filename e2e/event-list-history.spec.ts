@@ -419,3 +419,52 @@ test("another account does not see the held rows or a late answer", async ({
   await page.evaluate(() => (window as any).__bantoAlarmMock.releaseHistory());
   await expect.poll(() => seqs(list)).toEqual([71, 70]);
 });
+
+test("the alarm list window left open drops what the previous account chose and read", async ({
+  page,
+}) => {
+  await open(page, withList(HISTORY), {
+    setup: `const { writable, fromStore } = await import("/@id/svelte/store");
+      const viewer = writable("a");
+      const viewing = fromStore(viewer);
+      window.__viewer = () => viewing.current;
+      window.__login = (name) => viewer.set(name);
+      const ack = feed.ack;
+      feed.ack = async (items) => {
+        await new Promise((done) => (window.__releaseAck = done));
+        return ack(items);
+      };`,
+  });
+  await preview(page);
+  await setSnapshot(page, snapshot(2, 0));
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "アラーム一覧" });
+  const pick = (name: string) =>
+    dialog.getByRole("checkbox", { name: `${name} を選ぶ`, exact: true });
+  const login = (name: string) =>
+    page.evaluate((name) => (window as any).__login(name), name);
+  await pick("警報 1").check();
+  await dialog.getByRole("button", { name: /^選んだ.*を ACK$/ }).click();
+  await expect
+    .poll(() => page.evaluate(() => !!(window as any).__releaseAck))
+    .toBe(true);
+  await login("b");
+  await expect(pick("警報 1")).not.toBeChecked();
+  await page.evaluate(() => (window as any).__releaseAck());
+  await expect(dialog.locator('[data-alarm-row="alarm-1"]')).toHaveAttribute(
+    "data-alarm-state",
+    "activeAcked",
+  );
+  await expect(dialog).not.toContainText("受理");
+
+  // 履歴も、前の人の行と遅れた応答を出さない。
+  await dialog.getByRole("tab", { name: "履歴" }).click();
+  await expect.poll(() => seqs(dialog)).toEqual([3, 2, 1]);
+  await page.evaluate(() => (window as any).__bantoAlarmMock.holdHistory());
+  await dialog.getByRole("button", { name: "照会", exact: true }).click();
+  await login("c");
+  await expect.poll(() => seqs(dialog)).toEqual([]);
+  await setHistory(page, events(8, 9));
+  await page.evaluate(() => (window as any).__bantoAlarmMock.releaseHistory());
+  await expect.poll(() => seqs(dialog)).toEqual([9, 8]);
+});
