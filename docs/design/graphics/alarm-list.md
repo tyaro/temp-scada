@@ -53,6 +53,7 @@ Project には何も保存しない（配置ではなく窓）。Engine の状�
 ## 実装
 
 - 行・並び・ACK の対象・結果の文字・履歴の行・照会の条件: 純関数 `apps/banto-scada/src/lib/alarm-list.ts`（状態の導出は `alarm-view.ts` の `conditionDisplay`、新しい順・severity・理由のラベル・時刻の書式は `alarm-banner.ts` のものを使う）。
+- 選択・ACK の送信・結果・ログインの小窓の開閉: `alarm-list/alarm-ack.svelte.ts` の `createAlarmAck`。表: `AlarmCurrentTable.svelte`・`AlarmHistoryTable.svelte`（枠は `EventTable.svelte`）。画面に置く一覧と共用するために窓から分けた。
 - 窓: `apps/banto-scada/src/lib/alarm-list/AlarmListWindow.svelte`。`App.svelte` の `openAlarmList`・`alarmListOpen` と `overlays` の snippet（トレンド履歴の窓と並べる）。
 - IPC: `project-file-service.ts` の `AlarmFeed.ack`・`history`・`silenceBuzzer`、デスクトップ版は `native/project-file.ts` で `alarm_ack { items }`・`alarm_history { beforeSeq, fromMs, toMs, kind, limit }`・`alarm_buzzer_silence` を呼ぶ（`src-tauri/src/alarm.rs`）。ブザーの文字は `alarm-list.ts` の `alarmBuzzerText`。
 - e2e のモック: `mock-alarm-feed.ts` の `ack`（host と同じ順の照合）・`history`（期間・種類・カーソル）・`silenceBuzzer`（鳴っているときだけ停止中にする）と、操作の `setSnapshot(…, { notify: false })`・`setHistory`・`refuseAck`・`ackRequests`・`historyQueries`・`silenceRequests`。

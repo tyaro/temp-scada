@@ -7,6 +7,9 @@
   import { GATE_TEXTS } from "../provisional-gate";
   import { silenceNoteText, type SilenceNote } from "./silence";
   import * as m from "../paraglide/messages.js";
+  import { alarmReasonOf, createAlarmAck } from "./alarm-ack.svelte";
+  import AlarmCurrentTable from "./AlarmCurrentTable.svelte";
+  import AlarmHistoryTable from "./AlarmHistoryTable.svelte";
   import { trackAlarmSession } from "./alarm-session-view.svelte";
   import type { AlarmSnapshot } from "../alarm-mirror";
   import type { DisplayLocale } from "../localization.svelte";
@@ -15,7 +18,6 @@
     ALARM_HISTORY_PAGE,
     alarmAckRefusalText,
     alarmAckResultText,
-    alarmAckTargets,
     alarmBuzzerText,
     alarmHistoryQuery,
     alarmHistoryReplacedText,
@@ -27,24 +29,14 @@
     type AlarmHistoryContext,
     type AlarmHistoryIssue,
     type AlarmHistoryReplaced,
-    alarmRowSelected,
-    type AlarmAckSelection,
     type AlarmListFilter,
-    type AlarmListRow,
   } from "../alarm-list";
   import {
     alarmSettingsEntryReason,
     alarmSoundFallbackNotice,
   } from "../alarm-settings";
+  import type { AlarmEventRead, AlarmFeed } from "../project-file-service";
   import {
-    ProjectFileError,
-    type AlarmAckResult,
-    type AlarmEventRead,
-    type AlarmFeed,
-  } from "../project-file-service";
-  import {
-    alarmAckStep,
-    alarmErrorCode,
     alarmServerAckRefusalText,
     alarmSessionText,
   } from "../alarm-server-session";
@@ -116,8 +108,6 @@
     id === projectId ? originalLocale : ("" as const);
   /** 「現在」の原文の言語。文は適用中の定義のもの。 */
   const currentLang = $derived(originalLangOf(snapshot?.applied?.projectId));
-  /** 名前の欄の id（選択欄の読み上げ名から引く。空白を含めない）。 */
-  const nameId = (id: string) => `alarm-list-name-${encodeURIComponent(id)}`;
   /** 固定の文の言語。 */
   const ui = $derived<DisplayLocale>(locale ?? "ja");
   const settingsReason = $derived(alarmSettingsEntryReason(feed, ui));
@@ -127,23 +117,6 @@
 
   let tab = $state<"current" | "history">("current");
   let filter = $state<AlarmListFilter>("all");
-  /** 選んだ行の回。表示中の回と違えば選んでいない扱い（§6 見ている回を指す）。 */
-  let selected = $state.raw<AlarmAckSelection>(new Map());
-  let acking = $state(false);
-  /** 最後の ACK の結果（condition id ごと。送った時の名前を持つ）。 */
-  let results = $state.raw<
-    ReadonlyMap<
-      string,
-      {
-        name: string;
-        nameLang: DisplayLocale | "";
-        result: AlarmAckResult["result"];
-      }
-    >
-  >(new Map());
-  /** 要求ごと断られた ACK の理由。`server` は警報サーバーの code。 */
-  let ackIssue = $state.raw<{ server: boolean; reason: string } | null>(null);
-
   // 警報サーバーへのログイン（#480 P6b-3、§6）。server の写しの feed にだけある。
   const sessionPort = $derived(feed?.alarmSession);
   // 見せている間は host に数えてもらい、遅れた応答を捨てる（共通の部品）。
@@ -152,45 +125,7 @@
     () => open,
   );
   const session = $derived(sessionView.session);
-  let loginOpen = $state(false);
-  /**
-   * ログインの小窓を開いたときの写しの接続。パスワードはこの接続の警報サーバーにだけ
-   * 送る（接続が変われば小窓を閉じる。#548 Codex）。
-   */
-  let loginConnection = $state<string | null>(null);
   const scadaAck = $derived(snapshot?.server?.scadaAck === true);
-  const ackStep = $derived(
-    scadaAck && (!allowScadaAck || (ackGeneration !== undefined && !!session))
-      ? "denied"
-      : scadaAck && !session
-        ? "send"
-        : alarmAckStep(sessionPort, session),
-  );
-  $effect(() => {
-    if (ackStep === "denied" || (scadaAck && ackGeneration !== undefined)) {
-      loginOpen = false;
-      loginConnection = null;
-      selected = new Map();
-    }
-  });
-
-  function openLogin() {
-    if (!shownConnection) {
-      // どの警報サーバーへ送るか分からないときは、パスワードを聞かない。
-      ackIssue = { server: true, reason: "alarm_not_configured" };
-      return;
-    }
-    loginConnection = shownConnection;
-    loginOpen = true;
-  }
-
-  /** 小窓を閉じる。ログインしてもしなくても写しを取り直し、ACK は送らない。 */
-  function closeLogin() {
-    loginOpen = false;
-    loginConnection = null;
-    onrefresh();
-  }
-
   let buzzerIssue = $state<SilenceNote | null>(null);
 
   let historyFrom = $state(""),
@@ -283,145 +218,18 @@
       filter,
     ),
   );
-  const canAck = $derived(
-    current.canAck && !!feed?.ack && !acking && ackStep !== "denied",
-  );
-  const selectedTargets = $derived(alarmAckTargets(current.rows, selected));
-  const allTargets = $derived(alarmAckTargets(current.rows));
-
-  // 開くたびに前の選択・結果を捨てる。
-  $effect(() => {
-    if (!open) return;
-    selected = new Map();
-    results = new Map();
-    ackIssue = null;
+  // 選択・送信・結果・ログインの小窓（画面の部品と共用）。
+  const ack = createAlarmAck({
+    open: () => open,
+    feed: () => feed,
+    snapshot: () => snapshot,
+    current: () => current,
+    currentLang: () => currentLang,
+    sessionView,
+    allowScadaAck: () => allowScadaAck,
+    ackGeneration: () => ackGeneration,
+    onrefresh: () => onrefresh(),
   });
-
-  /** 表示中の snapshot の警報サーバーの接続の id（#548 オーナー）。 */
-  const shownConnection = $derived(snapshot?.server?.connectionId ?? null);
-  let selectedConnection: string | null = null;
-  // 新しい接続の写しが見えたら、古い表示で選んだ回・結果を捨てる（新しい接続へ送らない）。
-  // 開いているログインの小窓も閉じ、入れたパスワードを捨てる（#548 Codex）。
-  $effect(() => {
-    const id = shownConnection;
-    if (id === selectedConnection) return;
-    selectedConnection = id;
-    selected = new Map();
-    results = new Map();
-    // 古い接続への ACK の誤りも、新しい接続の画面に残さない（#548 オーナー）。
-    ackIssue = null;
-    untrack(() => {
-      if (!loginOpen || loginConnection === id) return;
-      loginOpen = false;
-      loginConnection = null;
-    });
-  });
-
-  // 通信断の前に選んだ回は、同じ接続で復旧しても選び直す。
-  $effect(() => {
-    if (snapshot?.server?.current === false) selected = new Map();
-  });
-
-  function toggle(row: AlarmListRow, checked: boolean) {
-    const next = new Map(selected);
-    if (checked && row.occurrence !== null)
-      next.set(row.conditionId, {
-        occurrence: row.occurrence,
-        recurrence: row.recurrence,
-      });
-    else next.delete(row.conditionId);
-    selected = next;
-  }
-
-  function reasonOf(error: unknown): string {
-    if (error instanceof ProjectFileError) return error.reason;
-    if (error instanceof Error) return error.message;
-    return String(error);
-  }
-
-  async function ack(all: boolean) {
-    const items = all ? allTargets : selectedTargets;
-    if (!feed?.ack || !items.length || !canAck) return;
-    if (ackStep === "login") {
-      // ログインの後も ACK は送らない。閉じたら取り直し、もう一度押してもらう。
-      ackIssue = null;
-      openLogin();
-      return;
-    }
-    const shown = new Map(
-      current.rows.map((row) => [row.conditionId, row] as const),
-    );
-    acking = true;
-    const sessionAtAck = sessionView.ticket();
-    // 送ったときの表示中の接続。応答を待つ間に替わったら、結果も誤りも出さない
-    // （条件 ID だけの結果を、別の警報サーバーの行の横に出さない。#548 Codex）。
-    const connectionAtAck = shownConnection;
-    const stillShown = () => shownConnection === connectionAtAck;
-    ackIssue = null;
-    try {
-      // 行を出した snapshot の接続と、画面が見ていたログインで送る（#548 オーナー）。
-      const answer = await feed.ack(
-        items,
-        sessionPort
-          ? {
-              connectionId: connectionAtAck,
-              sessionGeneration: session?.generation ?? null,
-              ...(scadaAck && !session
-                ? {
-                    desktopActor:
-                      ackGeneration === undefined
-                        ? ("viewer" as const)
-                        : { account: ackGeneration },
-                  }
-                : {}),
-            }
-          : undefined,
-      );
-      if (!stillShown()) return;
-      results = new Map(
-        answer
-          .map(
-            (row) =>
-              [
-                row.conditionId,
-                {
-                  name: shown.get(row.conditionId)?.name ?? row.conditionId,
-                  nameLang: shown.get(row.conditionId)?.nameLang ?? currentLang,
-                  result: row.result,
-                },
-              ] as const,
-          )
-          // 警報サーバーの受理は文を出さず、写しの変化で示す（§6.2）。
-          .filter(([, { result }]) => alarmAckResultText(result) !== ""),
-      );
-      selected = new Map();
-    } catch (error) {
-      if (!stillShown()) return;
-      if (sessionPort) {
-        const code = alarmErrorCode(error);
-        // 切れた・接続が変わったログインは host が捨てた。送れなかった ACK も捨てる。
-        if (
-          code === "alarm_session_expired" ||
-          code === "alarm_connection_changed"
-        ) {
-          // 待つ間に新しいログインが知らされていれば、それを残す。
-          sessionView.clearAt(sessionAtAck);
-        }
-        if (code === "alarm_session_changed") {
-          // 画面の知らないログインに替わっていた。選択を捨て、今のログインを読み直す。
-          selected = new Map();
-          await sessionView.read();
-          // 読み直しを待つ間に接続が替わったら、古い接続の誤りを出さない。
-          if (!stillShown()) return;
-        }
-        ackIssue = { server: true, reason: code };
-      } else ackIssue = { server: false, reason: reasonOf(error) };
-    } finally {
-      acking = false;
-      // 受理で消えた行・「別の回」の行を最新の snapshot で出し直す。
-      onrefresh();
-    }
-  }
 
   async function loadHistory(
     more: boolean,
@@ -486,7 +294,7 @@
           restart = filters;
           historyReplaced = "reading";
         } else {
-          historyIssue = { failed: reasonOf(error) };
+          historyIssue = { failed: alarmReasonOf(error) };
         }
       }
     } finally {
@@ -596,8 +404,8 @@
           {#if !snapshot?.server?.embedded}
             <button
               type="button"
-              onclick={openLogin}
-              disabled={acking || !shownConnection}
+              onclick={ack.openLogin}
+              disabled={ack.acking || !ack.shownConnection}
               >{m.alarm_session_personal({}, { locale: ui })}</button
             >
           {/if}
@@ -688,17 +496,17 @@
                 ></select
               ></label
             >
-            {#if ackStep !== "denied"}
+            {#if ack.step !== "denied"}
               <button
                 type="button"
-                disabled={!canAck || !selectedTargets.length}
-                onclick={() => ack(false)}
+                disabled={!ack.canAck || !ack.selectedTargets.length}
+                onclick={() => ack.send(false)}
                 >{m.alarm_list_ack_selected({}, { locale: ui })}</button
               >
               <button
                 type="button"
-                disabled={!canAck || !allTargets.length}
-                onclick={() => ack(true)}
+                disabled={!ack.canAck || !ack.allTargets.length}
+                onclick={() => ack.send(true)}
                 >{m.alarm_list_ack_all({}, { locale: ui })}</button
               >
             {:else}
@@ -707,18 +515,18 @@
               >
             {/if}
           </div>
-          {#if ackIssue}<p class="notice" role="alert">
-              {ackIssue.server
-                ? alarmServerAckRefusalText(ackIssue.reason, ui)
-                : alarmAckRefusalText(ackIssue.reason, ui)}
+          {#if ack.issue}<p class="notice" role="alert">
+              {ack.issue.server
+                ? alarmServerAckRefusalText(ack.issue.reason, ui)
+                : alarmAckRefusalText(ack.issue.reason, ui)}
             </p>{/if}
-          {#if results.size}
+          {#if ack.results.size}
             <ul
               class="results"
               aria-label={m.alarm_list_ack_results({}, { locale: ui })}
               data-alarm-ack-results
             >
-              {#each [...results] as [id, { name, nameLang, result }] (id)}
+              {#each [...ack.results] as [id, { name, nameLang, result }] (id)}
                 <li data-ack-result={result.kind}>
                   <span lang={nameLang}>{name}</span>: {alarmAckResultText(
                     result,
@@ -728,104 +536,15 @@
               {/each}
             </ul>
           {/if}
-          <!-- 選択欄の読み上げ名は、この操作の語と名前の欄をつなぐ（言語が別々）。 -->
-          <span id="alarm-list-select-row" hidden
-            >{m.alarm_list_select_row({}, { locale: ui })}</span
-          >
-          <div class="table-wrap">
-            <table aria-label={m.alarm_list_current_table({}, { locale: ui })}>
-              <thead>
-                <tr>
-                  <th scope="col"
-                    ><span class="sr-only"
-                      >{m.alarm_list_select({}, { locale: ui })}</span
-                    ></th
-                  >
-                  <th scope="col">{m.alarm_list_state({}, { locale: ui })}</th>
-                  <th scope="col"
-                    >{m.alarm_list_severity({}, { locale: ui })}</th
-                  >
-                  <th scope="col"
-                    >{m.alarm_list_occurred({}, { locale: ui })}</th
-                  >
-                  <th scope="col">{m.alarm_list_name({}, { locale: ui })}</th>
-                  <th scope="col">{m.alarm_list_limit({}, { locale: ui })}</th>
-                  <th scope="col">{m.alarm_list_message({}, { locale: ui })}</th
-                  >
-                  <th scope="col"
-                    >{m.alarm_list_unavailable({}, { locale: ui })}</th
-                  >
-                  <th scope="col"
-                    >{m.alarm_list_ack_results({}, { locale: ui })}</th
-                  >
-                </tr>
-              </thead>
-              <tbody>
-                {#if current.engineRow}
-                  <tr class="engine" data-alarm-engine-row>
-                    <td></td>
-                    <td colspan="8">{current.engineRow}</td>
-                  </tr>
-                {/if}
-                {#each current.rows as row (row.conditionId)}
-                  <tr
-                    data-alarm-row={row.conditionId}
-                    data-alarm-state={row.state}
-                    class:unacked={row.unacked}
-                  >
-                    <td
-                      ><input
-                        type="checkbox"
-                        aria-labelledby={ui === "en"
-                          ? `alarm-list-select-row ${nameId(row.conditionId)}`
-                          : `${nameId(row.conditionId)} alarm-list-select-row`}
-                        disabled={!row.unacked || !canAck}
-                        checked={alarmRowSelected(row, selected)}
-                        onchange={(event) =>
-                          toggle(row, event.currentTarget.checked)}
-                      /></td
-                    >
-                    <td class="state">{row.stateText}</td>
-                    <td>{row.severityText}</td>
-                    <td>{row.time}</td>
-                    <td
-                      class="text"
-                      id={nameId(row.conditionId)}
-                      lang={row.nameLang ?? currentLang}>{row.name}</td
-                    >
-                    <td>{row.limitLabel ?? ""}</td>
-                    <td class="text" lang={row.messageLang ?? currentLang}
-                      >{row.message}</td
-                    >
-                    <td
-                      >{row.unavailableText}{#if row.changedWhileUnavailable}<span
-                          class="changed-mark"
-                          title={m.alarm_list_changed_title({}, { locale: ui })}
-                          data-changed-while-unavailable
-                          >{m.alarm_list_changed_mark({}, { locale: ui })}</span
-                        >{/if}</td
-                    >
-                    <td data-alarm-row-result
-                      >{results.has(row.conditionId)
-                        ? alarmAckResultText(
-                            results.get(row.conditionId)!.result,
-                            ui,
-                          )
-                        : ""}</td
-                    >
-                  </tr>
-                {:else}
-                  {#if !current.engineRow && !current.notices.length}
-                    <tr
-                      ><td colspan="9"
-                        >{m.alarm_list_empty({}, { locale: ui })}</td
-                      ></tr
-                    >
-                  {/if}
-                {/each}
-              </tbody>
-            </table>
-          </div>
+          <AlarmCurrentTable
+            {current}
+            selected={ack.selected}
+            results={ack.results}
+            canAck={ack.canAck}
+            {currentLang}
+            locale={ui}
+            ontoggle={ack.toggle}
+          />
         {/if}
       </div>
 
@@ -896,62 +615,11 @@
           {#if historyIssue}<p class="notice" role="alert">
               {alarmHistoryIssueText(historyIssue, ui)}
             </p>{/if}
-          <div class="table-wrap">
-            <table aria-label={m.alarm_history_table({}, { locale: ui })}>
-              <thead>
-                <tr>
-                  <th scope="col">{m.alarm_history_time({}, { locale: ui })}</th
-                  >
-                  <th scope="col">{m.alarm_history_kind({}, { locale: ui })}</th
-                  >
-                  <th scope="col">{m.alarm_history_id({}, { locale: ui })}</th>
-                  <th scope="col">{m.alarm_list_name({}, { locale: ui })}</th>
-                  <th scope="col">{m.alarm_list_limit({}, { locale: ui })}</th>
-                  <th scope="col"
-                    >{m.alarm_history_judged_limit({}, { locale: ui })}</th
-                  >
-                  <th scope="col"
-                    >{m.alarm_history_value({}, { locale: ui })}</th
-                  >
-                  <th scope="col"
-                    >{m.alarm_history_source_time({}, { locale: ui })}</th
-                  >
-                  <th scope="col">{m.alarm_list_message({}, { locale: ui })}</th
-                  >
-                  <th scope="col">{m.alarm_history_note({}, { locale: ui })}</th
-                  >
-                </tr>
-              </thead>
-              <tbody>
-                {#each historyRows as row (row.seq)}
-                  <tr data-alarm-event={row.seq}>
-                    <td>{row.time}</td>
-                    <td>{row.kindText}</td>
-                    <td>{row.alarmId}</td>
-                    <td lang={row.lang}>{row.name}</td>
-                    <td>{row.limitLabel}</td>
-                    <td>{row.limit}</td>
-                    <td>{row.value}</td>
-                    <td>{row.sourceTime}</td>
-                    <td lang={row.lang}>{row.message}</td>
-                    <td
-                      >{#each row.noteParts as part}{#if part.recorded}<span
-                            lang="">{part.text}</span
-                          >{:else}{part.text}{/if}{/each}</td
-                    >
-                  </tr>
-                {:else}
-                  {#if historyLoaded}
-                    <tr
-                      ><td colspan="10"
-                        >{m.alarm_history_empty({}, { locale: ui })}</td
-                      ></tr
-                    >
-                  {/if}
-                {/each}
-              </tbody>
-            </table>
-          </div>
+          <AlarmHistoryTable
+            rows={historyRows}
+            loaded={historyLoaded}
+            locale={ui}
+          />
           {#if historyMore}
             <button
               type="button"
@@ -967,13 +635,13 @@
 </div>
 
 <AlarmServerLogin
-  open={loginOpen}
+  open={ack.loginOpen}
   port={sessionPort}
-  connectionId={loginConnection}
+  connectionId={ack.loginConnection}
   need={snapshot?.server?.scadaAck ? "scada" : "ack"}
   user={session?.viewer ? "" : (session?.username ?? "")}
   onlogin={() => sessionView.read()}
-  onclose={closeLogin}
+  onclose={ack.closeLogin}
   locale={ui}
 >
   {#if snapshot?.server?.scadaAck}
@@ -1049,59 +717,8 @@
   .missed span {
     flex: 1 1 24rem;
   }
-  .changed-mark {
-    margin-left: 0.4em;
-    padding: 0 0.3em;
-    border: 1px solid var(--banto-warning, #d97706);
-    border-radius: 3px;
-    font-size: 0.85em;
-    white-space: nowrap;
-  }
   .results {
     margin: 0;
     padding-left: 1.2rem;
-  }
-  .table-wrap {
-    max-height: 55vh;
-    overflow: auto;
-  }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.85rem;
-  }
-  th,
-  td {
-    border-bottom: 1px solid var(--banto-border);
-    padding: 0.3rem 0.4rem;
-    text-align: left;
-    white-space: nowrap;
-  }
-  /* 長い名前とメッセージは折り返して全文を出す。 */
-  td.text {
-    min-width: 8em;
-    white-space: normal;
-    overflow-wrap: break-word;
-  }
-  thead th {
-    position: sticky;
-    top: 0;
-    background: var(--banto-surface);
-  }
-  tr.unacked .state {
-    font-weight: 700;
-    outline: 2px solid currentColor;
-    outline-offset: -3px;
-  }
-  tr.engine td {
-    font-weight: 700;
-  }
-  .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
   }
 </style>
