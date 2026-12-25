@@ -161,6 +161,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         tagoutChangeHold: null as Promise<void> | null,
         /** The rows `tagout_history` answers, newest first (#315 T4c). */
         tagHistory: [] as Record<string, unknown>[],
+        /** Overrides what `server_status` answers when set. */
+        server: null as null | Record<string, unknown>,
         /** When set, `operation_history` answers these rows (newest first); a write adds one. */
         operationRows: null as null | Record<string, any>[],
         /** When set, `operation_history` rejects with this. */
@@ -791,7 +793,7 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                 return removed;
               }
               case "server_status":
-                return options.server;
+                return host.server ?? options.server;
               case "server_alarm_source":
                 if (!options.alarmSource)
                   throw Error(`Unexpected native command: ${command}`);
@@ -4490,6 +4492,14 @@ test.describe("the operation history placed on the screen (eventList S4b)", () =
     expect((await rows(page))[0]).toBe("op-60");
     await expect(top).not.toContainText("送信中");
     await expect(top).toContainText("書込みました");
+    // 最新の 100 件から外れても、見た結果を「送信中」へ戻さない。
+    await setHost(page, { operationRows: ops(300, 300) });
+    await page.clock.runFor(30_000);
+    await expect(fresh).toContainText("100 件以上");
+    await expect(top).toContainText("書込みました");
+    await setHost(page, { operationRows: ops(62, 62) });
+    await page.clock.runFor(30_000);
+    await expect(fresh).toHaveText("新しい出来事 2 件");
 
     // 札の履歴だけ読めなくなっても、それを新しい出来事と言わない。
     await fresh.click();
@@ -4513,6 +4523,69 @@ test.describe("the operation history placed on the screen (eventList S4b)", () =
     );
     await fresh.click();
     await expect.poll(async () => (await rows(page)).length).toBe(100);
+  });
+
+  test("drops the held tags when they cannot be read, and everything held of another server or record", async ({
+    page,
+  }) => {
+    const mixed = {
+      operationRows: ops(59, 59),
+      tagHistory: [tagEvent(7, at(58) + 500), tagEvent(6, at(50) + 500)],
+    };
+    await open(page, mixed);
+    const list = page.locator(LIST);
+    const scroll = () =>
+      list.getByRole("group").evaluate((node) => (node.scrollTop = 200));
+    const tags = list.locator("[data-operation-history-tag-row]");
+    const fresh = list.locator("[data-event-list-new]");
+    await expect(tags).toHaveCount(2);
+    await scroll();
+    await setHost(page, { tagHistoryError: "unreachable" });
+    await page.clock.runFor(30_000);
+    await expect(tags).toHaveCount(0);
+    await expect(list.locator("[data-event-list-notice]")).toContainText(
+      "札の履歴を読めません",
+    );
+    // 読めるようになっても、見ている表へは前の札を戻さない。
+    await setHost(page, { tagHistoryError: null });
+    await page.clock.runFor(30_000);
+    await expect(list.locator("[data-event-list-notice]")).toHaveCount(0);
+    await expect(tags).toHaveCount(0);
+    await fresh.click();
+    await expect(tags).toHaveCount(2);
+
+    // 別の server（起動し直しを含む）の履歴。同じ通番が別の札を指す。
+    await scroll();
+    await page.evaluate(
+      ({ tag, server }) => {
+        const host = (window as any).__runtimeHost;
+        host.server = server;
+        host.tagHistory = [tag];
+        host.emit("server_status_changed", null);
+      },
+      {
+        tag: { ...tagEvent(7, at(20) + 500), reason: "別の札" },
+        server: {
+          ...SERVER_EMBEDDED,
+          server: { ...SERVER_EMBEDDED.server, instanceId: "another" },
+        },
+      },
+    );
+    await page.clock.runFor(5_000);
+    await expect(tags).toHaveCount(1);
+    await expect(tags).toContainText("別の札");
+    await expect(fresh).toHaveCount(0);
+
+    // 操作の記録が作り直された。
+    await scroll();
+    await setHost(page, {
+      operationRows: [{ seq: 59, id: "recreated", outcome: "failed" }],
+    });
+    await page.clock.runFor(30_000);
+    await expect
+      .poll(() => list.locator("[data-operation-history-row]").count())
+      .toBe(1);
+    await expect(fresh).toHaveCount(0);
   });
 
   test("says why it cannot read, keeps the last rows as stale, and recovers", async ({

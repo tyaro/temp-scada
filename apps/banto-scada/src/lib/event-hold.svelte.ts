@@ -12,6 +12,12 @@ export function createEventHold<Row>(options: {
   owner: () => object | undefined;
   latest: () => readonly Row[] | null;
   identity: (row: Row) => EventIdentity;
+  /**
+   * 新しく読めるたびに、持っている行を直す（送信中 → 結果など）。直した行を持ち続けるので、
+   * 最新の頁から外れた後も前の中身へ戻らない。null なら持つのをやめる。変わらなければ
+   * 同じ配列を返す。
+   */
+  renew?: (held: readonly Row[]) => readonly Row[] | null;
   /** 1 回に読む件数。 */
   page: number;
   /** 新しい出来事の数え方。省けば `newEvents`。 */
@@ -34,6 +40,12 @@ export function createEventHold<Row>(options: {
   // 権限を失って行を消した後に読めるようになっても、前の行を戻さない。
   $effect.pre(() => {
     if (held && !current(held)) held = null;
+  });
+  $effect.pre(() => {
+    if (!held || !latest || !options.renew) return;
+    const renewed = options.renew(held.rows);
+    if (renewed !== held.rows)
+      held = renewed?.length ? { owner: held.owner, rows: renewed } : null;
   });
   const rows = $derived(held && current(held) ? held.rows : latest);
   const fresh = $derived<NewEvents | null>(

@@ -16,7 +16,7 @@ import type { TagoutHost } from "../tagout";
  * 仕様: docs/design/graphics/event-list-part.md の「行を共有する範囲」
  */
 export interface OperationHistorySource {
-  /** 照会先の印。Project か利用者が替わるたびに別のものになる。前の印の行は見せない。 */
+  /** 照会先の印。Project・利用者・札の server が替わるたびに別のものになる。前の印の行は見せない。 */
   readonly owner: object;
   readonly state: EventReaderState<OperationListRead>;
   /** 部品が見えている間、読み続けさせる。返る関数で終える。 */
@@ -27,6 +27,8 @@ export interface OperationHistorySource {
 export function provideOperationHistory(options: {
   history: OperationHistoryHost;
   tags: TagHistoryHost & Pick<TagoutHost, "onChange">;
+  /** 札の照会先の server（起動ごと）とこの端末の印。分からなければ null。 */
+  server: () => Promise<string | null>;
   project: () => Project | undefined;
   /** 見ている利用者とログインの印。 */
   viewer: () => string;
@@ -34,7 +36,21 @@ export function provideOperationHistory(options: {
   let watchers = $state(0);
   const project = $derived(options.project());
   const viewer = $derived(options.viewer());
-  const owner = $derived({ project, viewer });
+  /** 札の server が替わるたびに進める（A → B → A と戻っても、前の行と応答を使わない）。 */
+  let link = $state(0);
+  let known: string | null = null;
+  let asked = 0;
+  /** つながらない間（null）は替わったと見ない。戻ったときに同じ印なら続きとして扱う。 */
+  async function server() {
+    const mine = ++asked;
+    const next = await options.server();
+    if (mine === asked && next !== null && next !== known) {
+      if (known !== null) link += 1;
+      known = next;
+    }
+    return next;
+  }
+  const owner = $derived({ project, viewer, link });
   let answer = $state.raw<{
     owner: object;
     state: EventReaderState<OperationListRead>;
@@ -51,6 +67,7 @@ export function provideOperationHistory(options: {
         readOperationList({
           history: options.history,
           tags: options.tags,
+          server,
           project: shown,
         }),
       hides: (error) => error === "runtimeOnly" || error === "project_changed",
@@ -63,12 +80,16 @@ export function provideOperationHistory(options: {
       answer = null;
     };
   });
-  // 札が変わった知らせ。受けられなくても、定期の読み直しで追い付く。
+  // 札か server のつながりが変わった知らせ。受けられなくても、定期の読み直しで追い付く。
   $effect(() => {
     if (!watching) return;
     let stopped = false;
     let stop: (() => void) | undefined;
-    options.tags.onChange(signal).then(
+    const changed = () => {
+      server().catch(() => {});
+      signal();
+    };
+    options.tags.onChange(changed).then(
       (unlisten) => {
         if (stopped) unlisten();
         else stop = unlisten;

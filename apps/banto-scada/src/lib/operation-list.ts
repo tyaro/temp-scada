@@ -23,9 +23,14 @@ export const OPERATION_LIST_PAGE = 100;
 /** 札の履歴を待つ時間。返らなければ、操作の行だけを出す。 */
 export const TAG_READ_TIMEOUT_MS = 10_000;
 
+/** `record` は行がどの記録のものか（操作は記録の id、札は照会先の server）。 */
+export type OperationListEntry = HistoryEntry & { readonly record: string };
+
 export interface OperationListRead {
   /** 新しい順。 */
-  readonly entries: readonly HistoryEntry[];
+  readonly entries: readonly OperationListEntry[];
+  /** 操作の記録の最も新しい通番。無ければ null。 */
+  readonly newestOperation: number | null;
   /** 札の履歴を読めなかった誤り。読めたら null。 */
   readonly tagIssue: { readonly error: unknown } | null;
   /** 出している期間の中に、上限のため読んでいない古い札の行があり得る。 */
@@ -36,13 +41,22 @@ export interface OperationListRead {
 export async function readOperationList(options: {
   history: OperationHistoryHost;
   tags: TagHistoryHost;
+  /** 札の照会先の server の印。分からなければ null。 */
+  server: () => Promise<string | null>;
   project: Project;
 }): Promise<OperationListRead> {
   const { project } = options;
   const { projectId } = project.manifest;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const tagRead = Promise.race([
-    options.tags.history(TAG_HISTORY_LIMIT),
+    (async () => {
+      const server = await options.server();
+      const events = await options.tags.history(TAG_HISTORY_LIMIT);
+      // 読む間に照会先が替わったら、どちらの履歴か分からない。
+      if ((await options.server()) !== server)
+        throw new Error("the server changed");
+      return { events, server };
+    })(),
     new Promise<never>((_, reject) => {
       timer = setTimeout(
         () => reject(new Error("no response")),
@@ -50,8 +64,8 @@ export async function readOperationList(options: {
       );
     }),
   ]).then(
-    (events) => ({ events, tagIssue: null }),
-    (error: unknown) => ({ events: [], tagIssue: { error } }),
+    (read) => ({ ...read, tagIssue: null }),
+    (error: unknown) => ({ events: [], server: null, tagIssue: { error } }),
   );
   try {
     const history = await options.history.history({
@@ -59,7 +73,8 @@ export async function readOperationList(options: {
     });
     // host が別の Project を適用している。その行をこの画面の操作として出さない。
     if (history.projectId !== projectId) throw "project_changed";
-    const { events, tagIssue } = await tagRead;
+    const { events, server, tagIssue } = await tagRead;
+    const records = new Map(history.rows.map((row) => [row.seq, row.id]));
     const entries = mergeHistory(
       history.rows.map((row) => ({
         atMs: row.requestedAtMs,
@@ -70,10 +85,17 @@ export async function readOperationList(options: {
         atMs: event.atMs,
         line: tagHistoryLine(event, project),
       })),
-    ).slice(0, OPERATION_LIST_PAGE);
+    )
+      .slice(0, OPERATION_LIST_PAGE)
+      .map((entry) => ({
+        ...entry,
+        record:
+          (entry.kind === "tag" ? server : records.get(entry.line.seq)) ?? "",
+      }));
     const oldestTag = Math.min(...events.map((event) => event.atMs));
     return {
       entries,
+      newestOperation: history.rows[0]?.seq ?? null,
       tagIssue,
       tagsTruncated:
         tagHistoryTruncated(events) &&
@@ -83,6 +105,39 @@ export async function readOperationList(options: {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * 見始めたときの行（`held`）を、新しく読めたもので直す。中身（送信中 → 結果、まとめた回数）を
+ * 新しくし、札の履歴を読めなくなったら札の行を外す（読めるようになっても戻さない）。
+ * 記録が作り直された・照会先が替わったと分かれば null（同じ通番の別の行で上書きしない）。
+ */
+export function renewOperations(
+  held: readonly OperationListEntry[],
+  read: OperationListRead,
+): readonly OperationListEntry[] | null {
+  const now = new Map(read.entries.map((entry) => [entry.key, entry]));
+  const tagRecord = read.entries.find(({ kind }) => kind === "tag")?.record;
+  let changed = false;
+  const renewed: OperationListEntry[] = [];
+  for (const entry of held) {
+    if (entry.kind === "tag") {
+      if (read.tagIssue) {
+        changed = true;
+        continue;
+      }
+      if (tagRecord !== undefined && tagRecord !== entry.record) return null;
+    } else if (
+      read.newestOperation === null ||
+      read.newestOperation < entry.line.seq
+    )
+      return null;
+    const next = now.get(entry.key) ?? entry;
+    if (next.record !== entry.record) return null;
+    if (next !== entry) changed = true;
+    renewed.push(next);
+  }
+  return changed ? renewed : held;
 }
 
 export const operationIdentity = (entry: HistoryEntry): EventIdentity => ({

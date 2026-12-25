@@ -287,6 +287,16 @@
   const operationRows = provideOperationHistory({
     history: operationHistory,
     tags: tagoutHost,
+    server: async () => {
+      const { server, terminalId } = await serverHost.status();
+      return server
+        ? JSON.stringify([
+            server.serviceId,
+            server.instanceId,
+            terminalId ?? null,
+          ])
+        : null;
+    },
     project: () => project,
     viewer: () => viewerKey(authSession.view),
   });

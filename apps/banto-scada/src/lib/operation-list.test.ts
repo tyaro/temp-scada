@@ -7,6 +7,7 @@ import {
   newOperationEvents,
   OPERATION_LIST_PAGE,
   readOperationList,
+  renewOperations,
   TAG_READ_TIMEOUT_MS,
 } from "./operation-list";
 import type { Project } from "./project";
@@ -48,6 +49,7 @@ const read = (
   rows: OperationHistoryRow[],
   tags: () => Promise<TagEvent[]>,
   answer: { projectId?: string | null; nextBeforeSeq?: number | null } = {},
+  server: () => Promise<string | null> = async () => "s",
 ) => {
   const history = vi.fn(async () => ({
     projectId,
@@ -60,6 +62,7 @@ const read = (
     result: readOperationList({
       history: { history },
       tags: { history: tags },
+      server,
       project,
     }),
   };
@@ -134,6 +137,72 @@ describe("the rows of the operation list", () => {
     expect(await truncated(5000)).toBe(false);
     expect(await truncated(5950)).toBe(true);
     expect(await truncated(5000, rows.slice(0, 3))).toBe(true);
+  });
+});
+
+describe("the rows held while scrolled", () => {
+  const list = async (
+    ops: OperationHistoryRow[],
+    tags: TagEvent[] | null,
+    server = "s",
+  ) =>
+    read(
+      ops,
+      async () => {
+        if (!tags) throw { code: "unreachable" };
+        return tags;
+      },
+      {},
+      async () => server,
+    ).result;
+  const sending = { ...operation(5), state: "sending", outcome: null } as any;
+
+  it("renews what a row says, and keeps it once it left the page", async () => {
+    const { entries: held } = await list([sending, operation(4)], []);
+    const renewed = renewOperations(
+      held,
+      await list([operation(5), operation(4)], []),
+    )!;
+    expect(renewed[0].line.outcome).not.toBe(held[0].line.outcome);
+    const later = await list([operation(9)], []);
+    expect(renewOperations(renewed, later)).toBe(renewed);
+  });
+
+  it("takes the tags off when they cannot be read, and does not bring them back", async () => {
+    const both = await list([operation(5)], [tag(7, 4000)]);
+    const held = renewOperations(
+      both.entries,
+      await list([operation(5)], null),
+    )!;
+    expect(keys(held)).toEqual(["op-5"]);
+    expect(keys(renewOperations(held, both)!)).toEqual(["op-5"]);
+  });
+
+  it("lets go when the record is another one, never overwriting by the number", async () => {
+    const { entries: held } = await list([operation(5)], [tag(7, 4000)]);
+    // 同じ通番の別の操作、通番が戻った記録、空になった記録。
+    for (const ops of [[{ ...operation(5), id: "other" }], [operation(2)], []])
+      expect(renewOperations(held, await list(ops, [tag(7, 4000)]))).toBeNull();
+    // 札の server が替わった（同じ通番・違う通番）。
+    for (const seq of [7, 8])
+      expect(
+        renewOperations(
+          held,
+          await list([operation(5)], [tag(seq, 4000)], "t"),
+        ),
+      ).toBeNull();
+  });
+
+  it("does not trust tags read while the server changed", async () => {
+    let turn = 0;
+    const { result } = read(
+      [operation(5)],
+      async () => [tag(7, 4000)],
+      {},
+      async () => `s${turn++}`,
+    );
+    expect(keys((await result).entries)).toEqual(["op-5"]);
+    expect((await result).tagIssue).not.toBeNull();
   });
 });
 

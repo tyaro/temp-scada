@@ -10,11 +10,13 @@
     newOperationEvents,
     OPERATION_LIST_PAGE,
     operationIdentity,
+    renewOperations,
+    type OperationListEntry,
   } from "../operation-list";
   import { getDisplayLocale } from "../operator/shape-language";
   import * as m from "../paraglide/messages.js";
   import type { NavTarget, OperationHistoryShape } from "../project";
-  import { TAG_HISTORY_LIMIT, type HistoryEntry } from "../tag-history";
+  import { TAG_HISTORY_LIMIT } from "../tag-history";
   import { asTagoutError, tagoutErrorText } from "../tagout";
   import EventListFrame from "./EventListFrame.svelte";
   import { getOperationHistory } from "./operation-history-source.svelte";
@@ -44,30 +46,19 @@
   const latest = $derived(answer?.rows?.entries ?? null);
   const tagIssue = $derived(answer?.rows?.tagIssue ?? null);
   let scroller = $state<HTMLDivElement>();
-  const hold = createEventHold<HistoryEntry>({
+  const hold = createEventHold<OperationListEntry>({
     owner: () => source?.owner,
     latest: () => latest,
     identity: operationIdentity,
+    renew: (held) => (answer?.rows ? renewOperations(held, answer.rows) : held),
     page: OPERATION_LIST_PAGE,
-    // 札の履歴を読めない間は、操作の行だけで数える（消えた札の行を変化と見ない）。
-    count: (shown, next, page) =>
-      tagIssue
-        ? newOperationEvents(
-            shown.filter(({ key }) => key === "operation"),
-            next,
-            page,
-          )
-        : newOperationEvents(shown, next, page),
+    count: newOperationEvents,
     scroller: () => scroller,
     locale: () => ui,
   });
-  // 見ている行は動かさずに、中身（送信中 → 結果、まとめた回数）だけを新しくする。
-  const entries = $derived.by(() => {
-    if (sample) return sampleOperationHistory();
-    if (!hold.rows || hold.rows === latest) return latest ?? [];
-    const now = new Map(latest?.map((entry) => [entry.key, entry]));
-    return hold.rows.map((entry) => now.get(entry.key) ?? entry);
-  });
+  const entries = $derived(
+    sample ? sampleOperationHistory() : (hold.rows ?? []),
+  );
 
   /** 理由の文は日本語だけなので、英語ではコードを出す。 */
   const codeOf = (error: unknown) =>
