@@ -413,7 +413,7 @@ export const alarmEventKindText = (
   locale: DisplayLocale = "ja",
 ) => labelOf(locale === "en" ? EVENT_KIND_TEXT_EN : EVENT_KIND_TEXT, kind);
 
-const END_REASON_TEXT: Readonly<Record<string, string>> = {
+export const END_REASON_TEXT: Readonly<Record<string, string>> = {
   definitionChanged: "定義の変更",
   definitionDeleted: "定義の削除",
   connectionChanged: "接続先の変更",
@@ -560,16 +560,18 @@ export function alarmHistoryRow(
   if (by) notes.push([{ text: m.alarm_history_user({}, { locale }) }, ...by]);
   if (reason)
     add(
-      event.kind === "ended"
-        ? labelOf(
-            locale === "en" ? END_REASON_TEXT_EN : END_REASON_TEXT,
-            reason,
-          )
-        : event.kind.startsWith("engineUnavailable")
-          ? engineUnavailableText(null, reason, locale)
-          : event.kind.startsWith("unavailable")
-            ? alarmUnavailableText(reason, locale)
-            : alarmStatusText(reason, locale),
+      reason === "unknown"
+        ? m.alarm_history_unknown_reason({}, { locale })
+        : event.kind === "ended"
+          ? labelOf(
+              locale === "en" ? END_REASON_TEXT_EN : END_REASON_TEXT,
+              reason,
+            )
+          : event.kind.startsWith("engineUnavailable")
+            ? engineUnavailableText(null, reason, locale)
+            : event.kind.startsWith("unavailable")
+              ? alarmUnavailableText(reason, locale)
+              : alarmStatusText(reason, locale),
     );
   if (detail.unacked === true)
     add(m.alarm_history_still_unacked({}, { locale }));

@@ -2,7 +2,8 @@
   import { readable, type Readable } from "svelte/store";
   import type { SectionArrays } from "../../lib/operator/conveyor";
   import type { OperatorEvent } from "../../lib/operator/operator-event";
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
+  import { provideAlarmHistory } from "../../lib/alarm-list/alarm-history-source.svelte";
   import OperatorView from "../../lib/operator/OperatorView.svelte";
   import { operatorStartScreen } from "../../lib/operator/operator-layout";
   import {
@@ -37,6 +38,7 @@
     operations,
     tagout,
     live,
+    alarmHistory,
   }: {
     initialScreenId?: string;
     sectionArrays?: Readable<SectionArrays>;
@@ -58,7 +60,12 @@
     tagout?: TagoutDisplay;
     /** トレンドの常時表示（#359 L4c、主画面の配置だけ）。 */
     live?: LiveTrendHost;
+    /** 画面に置く警報の履歴（ブラウザの運転端末。Runtime の窓は外側で渡す）。 */
+    alarmHistory?: Parameters<typeof provideAlarmHistory>[0];
   } = $props();
+
+  const history = untrack(() => alarmHistory);
+  if (history) provideAlarmHistory(history);
 
   let view = $state<{ showEquipmentPicker: (origin: HTMLElement) => void }>();
   /** 運転表示に出す画面があるか（Runtime 上端の「機器一覧」の有効判定に使う）。 */

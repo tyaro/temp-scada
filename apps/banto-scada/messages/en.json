@@ -256,6 +256,7 @@
   "alarm_history_note_separator": ", ",
   "alarm_history_bad_period": "Enter a valid date and time for the period.",
   "alarm_history_period_order": "The start must be before the end.",
+  "alarm_history_unknown_reason": "reason not known",
   "alarm_history_failed": "The history cannot be read ({reason})",
   "alarm_history_replaced": "The history of the alarm server was created again (by a restore, for example).",
   "alarm_history_reread": "The history of the alarm server was created again (by a restore, for example). It was read again from the top.",

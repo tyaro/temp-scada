@@ -12,6 +12,9 @@ import type { AlarmEventRead, AlarmFeed } from "../project-file-service";
 import { alarmReasonOf } from "./alarm-ack.svelte";
 import type { AlarmFeedController } from "./alarm-feed-controller.svelte";
 
+/** 画面の写しと照会先の接続が違う。前の行を捨て、次の写しを待つ。 */
+export const ALARM_CONNECTION_CHANGED = "alarm_connection_changed";
+
 /** 読んだ行と、読んだときの適用（行の名前は、このときの表示の情報で引く）。 */
 export interface AlarmHistoryRead {
   readonly read: AlarmEventRead;
@@ -49,7 +52,7 @@ export interface AlarmHistorySource {
 
 /** 部品の初期化中に呼ぶ（`$effect` を持つ）。 */
 export function provideAlarmHistory(options: {
-  feed: () => AlarmFeed | undefined;
+  feed: () => Pick<AlarmFeed, "history"> | undefined;
   alarms: Pick<
     AlarmFeedController,
     "snapshot" | "snapshotCurrent" | "received" | "synced"
@@ -128,9 +131,12 @@ export function provideAlarmHistory(options: {
         }));
       },
       hides: (error) =>
-        ["unauthorized", "forbidden", "alarm_permission_denied"].includes(
-          alarmReasonOf(error),
-        ),
+        [
+          "unauthorized",
+          "forbidden",
+          "alarm_permission_denied",
+          ALARM_CONNECTION_CHANGED,
+        ].includes(alarmReasonOf(error)),
       onchange: (state) => (answer = { owner: target, state }),
     });
     signal = reader.signal;
@@ -171,7 +177,7 @@ export function provideAlarmHistory(options: {
 }
 const key = Symbol("alarm history");
 
-/** 無ければ、この端末では警報の履歴を読めない（ブラウザの運転端末）。 */
+/** 無ければ、この端末では警報の履歴を読めない。 */
 export function getAlarmHistory(): AlarmHistorySource | undefined {
   return getContext<AlarmHistorySource | undefined>(key);
 }

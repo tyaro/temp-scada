@@ -158,6 +158,18 @@ async function openDiagram() {
     access,
     embedding,
     languageOwner(binding),
+    async (connection) => {
+      try {
+        const page = await call("alarmHistory", { binding, connection });
+        if (page) return page;
+      } catch (error) {
+        // A timeout has a numeric `code` of its own.
+        throw new Error(
+          typeof error?.code === "string" ? error.code : "unreachable",
+        );
+      }
+      throw new Error("unauthorized");
+    },
   );
   own.use = module.listLanguage;
   if (generation !== diagramGeneration) {
@@ -410,7 +422,14 @@ async function call(action, fields = {}) {
     ),
   });
   if (response.status === 401) return null;
-  if (!response.ok) throw new Error();
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw Object.assign(new Error(), {
+      code:
+        body?.error?.code ??
+        (response.status === 403 ? "forbidden" : undefined),
+    });
+  }
   return action === "project" ? response.blob() : response.json();
 }
 function openEmbeddedDiagram() {

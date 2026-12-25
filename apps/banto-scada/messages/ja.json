@@ -256,6 +256,7 @@
   "alarm_history_note_separator": "・",
   "alarm_history_bad_period": "期間の日時を正しく入れてください。",
   "alarm_history_period_order": "開始は終了より前にしてください。",
+  "alarm_history_unknown_reason": "理由不明",
   "alarm_history_failed": "履歴を取得できません（{reason}）",
   "alarm_history_replaced": "警報サーバーの履歴が作り直されました（復元など）。",
   "alarm_history_reread": "警報サーバーの履歴が作り直されました（復元など）。先頭から読み直しました。",

@@ -338,6 +338,18 @@ interface AlarmTerminal {
   acks: unknown[];
   language?: Promise<void>;
   ack?: Promise<void>;
+  /** Changes the Project before the terminal reads it. */
+  edit?: (project: any) => void;
+  /** The position of the delivered mirror. */
+  seq: number;
+  /** The connection of the delivered mirror, and of the history. */
+  connection: string;
+  historyConnection?: string;
+  /** Holds the next answer of `alarmHistory`. */
+  historyHeld?: Promise<void>;
+  /** The answer of `alarmHistory`: rows, or the status and code of a refusal. */
+  history: object[] | { status: number; code?: string };
+  historyReads: unknown[];
 }
 
 /** A logged-in browser terminal with one unacknowledged alarm. */
@@ -371,6 +383,10 @@ async function alarmTerminal(page: Page): Promise<AlarmTerminal> {
     personal: null,
     hasProject: true,
     acks: [],
+    seq: 1,
+    connection: "c",
+    history: [],
+    historyReads: [],
   };
   await page.route(origin + "/**", async (route) => {
     const file = files[new URL(route.request().url()).pathname];
@@ -382,7 +398,30 @@ async function alarmTerminal(page: Page): Promise<AlarmTerminal> {
     const request = route.request().postDataJSON();
     const { action } = request;
     if (action === "subscribe") return route.fulfill({ status: 503 });
-    if (action === "project") return route.fulfill({ json: project });
+    if (action === "project") {
+      state.edit?.(project);
+      return route.fulfill({ json: project });
+    }
+    if (action === "alarmHistory") {
+      state.historyReads.push(request);
+      const { history, historyHeld } = state;
+      const connectionId = state.historyConnection ?? request.connection;
+      state.historyHeld = undefined;
+      await historyHeld;
+      if (!Array.isArray(history))
+        return route.fulfill({
+          status: history.status,
+          json: history.code ? { error: { code: history.code } } : {},
+        });
+      return route.fulfill({
+        json: {
+          connectionId,
+          historyId: "h",
+          nextBefore: null,
+          events: history,
+        },
+      });
+    }
     if (action === "language") {
       await state.language;
       return route.fulfill({ json: { locale: state.personal } });
@@ -417,12 +456,13 @@ async function alarmTerminal(page: Page): Promise<AlarmTerminal> {
         },
         alarmDisplay: {
           source: "alarmServer",
+          connectionId: state.connection,
           state: "live",
           lastReceivedMs: 1,
           provisionalGate: null,
           mirror: {
             session: { id: "s", generation: 1 },
-            seq: 1,
+            seq: state.seq,
             hubId: "hub",
             engine: { state: "running" },
             applied: {
@@ -507,6 +547,134 @@ test("a browser terminal shows the applied alarm translations in its language, t
     timeout: 10_000,
   });
   await expect(note).toBeHidden();
+});
+
+/** A browser terminal whose first screen has the alarm history part. */
+async function historyTerminal(page: Page) {
+  const terminal = await alarmTerminal(page);
+  const { projectId } = JSON.parse(
+    readFileSync("examples/process.project.json", "utf8"),
+  ).manifest;
+  terminal.edit = (project) => {
+    project.manifest.schemaVersion = "0.38.0";
+    project.manifest.minRuntimeVersion = "0.38.0";
+    project.screens[0].objects.push({
+      id: "0199f6aa-0000-7000-8000-00000000c0a1",
+      order: 9000,
+      x: 20,
+      y: 20,
+      width: 700,
+      height: 240,
+      rotation: 0,
+      shape: {
+        type: "eventList",
+        source: "alarmHistory",
+        columns: ["time", "kind", "name", "note"],
+        style: { fontSize: 14 },
+      },
+    });
+  };
+  const event = (seq: number, kind: string, patch: object = {}) => ({
+    seq,
+    event_id: "e" + seq,
+    wall_time_ms: 1_000 * seq,
+    kind,
+    alarm_id: "a",
+    project_id: projectId,
+    project_revision: 1,
+    detail: {},
+    ...patch,
+  });
+  const part = page.locator('[data-event-list="alarmHistory"]');
+  const rows = part.locator("[data-event-list-count]");
+  const open = async () => {
+    await page.goto(terminal.url);
+    await page.locator("#view").click();
+  };
+  return { terminal, event, part, rows, open };
+}
+
+test("a browser terminal draws the alarm history of a screen part (event-list S6)", async ({
+  page,
+}) => {
+  const { terminal, event, part, rows, open } = await historyTerminal(page);
+  await open();
+  await expect(part).toContainText("該当する警報イベントはありません");
+  expect(terminal.historyReads[0]).toEqual({
+    action: "alarmHistory",
+    binding: "session",
+    connection: "c",
+  });
+  // The windows of the desktop are not here.
+  await expect(part.getByRole("button", { name: "一覧を開く" })).toHaveCount(0);
+
+  // A moved mirror is the signal to read again.
+  terminal.history = [
+    event(3, "acked", {
+      actor: "tester",
+      actor_source: "scada",
+      actor_scada_id: "7",
+      actor_terminal: "panel",
+    }),
+    event(2, "occurred"),
+  ];
+  terminal.seq = 3;
+  await expect(rows).toHaveText("最新 2 件", { timeout: 15_000 });
+  await expect(part).toContainText("ポンプ 1");
+  await expect(part).toContainText("tester");
+
+  // A read that fails keeps the rows and says since when.
+  terminal.history = { status: 503, code: "alarm_unreachable" };
+  terminal.seq = 4;
+  await expect(part).toContainText("更新が止まっています", { timeout: 15_000 });
+  await expect(part).toContainText("alarm_unreachable");
+  await expect(part).toContainText("tester");
+
+  // A lost permission takes them away.
+  terminal.history = { status: 403 };
+  terminal.seq = 5;
+  await expect(part).not.toContainText("tester", { timeout: 15_000 });
+  await expect(part).toContainText("forbidden");
+});
+
+test("the alarm history of another alarm server connection is not drawn (#699 review)", async ({
+  page,
+}) => {
+  const { terminal, event, part, rows, open } = await historyTerminal(page);
+  terminal.history = [event(3, "acked", { actor: "tester" })];
+  await open();
+  await expect(part).toContainText("tester");
+
+  // The server reads the next alarm server before its mirror comes: its rows
+  // are not drawn under the names of the shown one, and the earlier ones go.
+  terminal.history = [event(9, "returned", { alarm_id: "a" })];
+  terminal.historyConnection = "next";
+  terminal.seq = 2;
+  await expect(part).toContainText("alarm_connection_changed", {
+    timeout: 15_000,
+  });
+  await expect(part).not.toContainText("tester");
+  await expect(rows).toHaveCount(0);
+
+  // An answer of the earlier connection that comes late is not taken either.
+  const late = held();
+  const before = terminal.historyReads.length;
+  terminal.historyConnection = undefined;
+  terminal.historyHeld = late.promise;
+  terminal.seq = 3;
+  await expect
+    .poll(() => terminal.historyReads.length, { timeout: 15_000 })
+    .toBeGreaterThan(before);
+  terminal.history = [event(3, "acked", { actor: "tester" })];
+  terminal.connection = "next";
+  await expect(part).toContainText("tester", { timeout: 15_000 });
+  const answered = page.waitForResponse(
+    (response) => !!response.request().postData()?.includes("alarmHistory"),
+  );
+  late.release();
+  await answered;
+  await expect(rows).toHaveText("最新 1 件");
+  await expect(part).not.toContainText("復帰");
 });
 
 test("a language restored during an ACK does not enable the buttons again (#650)", async ({
