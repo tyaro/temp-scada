@@ -581,6 +581,15 @@ export function eventReadOf(row: ServerEventRow): AlarmEventRead {
   };
 }
 
+const historyIdOf = (page: ServerAlarmHistory) =>
+  `${page.connectionId}/${page.historyId}`;
+
+/** 履歴の 1 頁の行。どの接続のどの履歴の行かを添える。 */
+export function historyReadsOf(page: ServerAlarmHistory): AlarmEventRead[] {
+  const historyId = historyIdOf(page);
+  return page.events.map((row) => ({ ...eventReadOf(row), historyId }));
+}
+
 /** 端末の feed を選ぶ: `alarmServer` なら server の写し、ほかは今の feed。 */
 export function chooseAlarmFeed(
   source: AlarmSourceName | null,
@@ -706,10 +715,9 @@ export function serverAlarmFeed(
       })) as ServerAlarmHistory;
       // 続きは、照会した側が持つ行と同じ履歴のときだけ（窓と画面の部品が同じ feed を
       // 使うので、feed では覚えない）。作り直された履歴はつながない（§5.3）。
-      const historyId = `${page.connectionId}/${page.historyId}`;
-      if (query.beforeSeq !== null && query.historyId !== historyId)
+      if (query.beforeSeq !== null && query.historyId !== historyIdOf(page))
         throw new ServerAlarmHistoryChanged();
-      return page.events.map((row) => ({ ...eventReadOf(row), historyId }));
+      return historyReadsOf(page);
     },
     async ack(items, target) {
       // 表示中の回だけを、その行を出した snapshot の接続と画面が見ていたログインで

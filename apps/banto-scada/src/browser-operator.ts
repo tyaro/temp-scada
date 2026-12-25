@@ -31,6 +31,7 @@ import {
   browserAlarmView,
   type BrowserAlarmDisplay,
 } from "./lib/browser-alarms";
+import { createBrowserAlarmHistory } from "./lib/browser-alarm-history.svelte";
 import type { ReadSource } from "./lib/designer/controllers/read-presentation.svelte";
 
 type Terminal = { id: string; personal?: PersonalLanguage };
@@ -77,6 +78,8 @@ export async function open(
     notify: (event: OperatorEvent | OperatorScreensEvent) => void;
   },
   terminal?: Terminal,
+  /** The newest page of the alarm history; throws an Error of the refusal's code. */
+  readAlarmHistory?: () => Promise<unknown>,
 ) {
   // An embedded diagram follows its host page.
   await restoreLanguage(embed ? undefined : terminal, message);
@@ -94,10 +97,17 @@ export async function open(
     projectRevision: read.project.manifest.projectRevision,
     screens: operatorScreens(read.project, candidate.project),
   });
+  const alarmHistory =
+    readAlarmHistory &&
+    createBrowserAlarmHistory(
+      readAlarmHistory,
+      candidate.project.manifest.projectId,
+    );
   const showAlarms = (display?: BrowserAlarmDisplay) => {
     const { snapshot, override } = browserAlarmView(display);
     setAlarmViewSnapshot(snapshot);
     setAlarmViewOverride(override);
+    alarmHistory?.receive(display);
   };
   setAlarmViewProject(candidate.project);
   showAlarms();
@@ -139,6 +149,7 @@ export async function open(
         onoperatorevent: embed?.notify,
         readSource,
         onmessage: message,
+        alarmHistory: alarmHistory?.options,
         operations: access
           ? {
               ...createOperationHost(

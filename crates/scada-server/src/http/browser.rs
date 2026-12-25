@@ -157,6 +157,10 @@ enum Action {
         binding: String,
     },
     History,
+    /// The newest page of the alarm history a screen part draws (event-list S6).
+    AlarmHistory {
+        binding: String,
+    },
     Operation {
         binding: String,
         command: crate::BrowserCommand,
@@ -235,6 +239,7 @@ async fn command(
         Action::Ack { .. }
             | Action::Operation { .. }
             | Action::History
+            | Action::AlarmHistory { .. }
             | Action::Open
             | Action::Status
             | Action::Monitor
@@ -344,6 +349,7 @@ async fn command(
         | Action::Ack { .. }
         | Action::Operation { .. }
         | Action::History
+        | Action::AlarmHistory { .. }
         | Action::Monitor
         | Action::Subscribe
         | Action::Project

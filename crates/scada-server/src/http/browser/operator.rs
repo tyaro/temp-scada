@@ -201,6 +201,7 @@ fn alarm_display(
     };
     json!({
         "source": status.alarm_source,
+        "connectionId": status.connection_id,
         "state": status.state,
         "lastReceivedMs": status.last_received_ms,
         "provisionalGate": status.provisional_gate,
@@ -257,6 +258,55 @@ fn acked_event(
         "terminal": e.actor_terminal,
         "personalId": e.actor_scada_id
     })
+}
+
+/// The rows a history part reads at once (`ALARM_HISTORY_PAGE` of the screen).
+const ALARM_HISTORY_ROWS: u32 = 100;
+
+/// One row of the alarm history in the alarm server's field names, which the
+/// screen code already reads. Only what the history table draws: the person is
+/// on the ACK rows alone (never who applied the definitions), and a reason
+/// passes as a code, never as the upstream's free text.
+fn history_row(e: crate::AlarmEventRow) -> serde_json::Value {
+    let mut detail = serde_json::Map::new();
+    for key in ["changedWhileUnavailable", "unacked"] {
+        if let Some(value) = e.detail.get(key).filter(|v| v.is_boolean()) {
+            detail.insert(key.into(), value.clone());
+        }
+    }
+    if let Some(judgement) = e.detail.get("judgement").and_then(|j| j.as_object()) {
+        let shown: serde_json::Map<_, _> = ["value", "limit", "sourceTimestampMs"]
+            .into_iter()
+            .filter_map(|key| Some((key.to_owned(), judgement.get(key)?.clone())))
+            .collect();
+        detail.insert("judgement".into(), shown.into());
+    }
+    if let Some(reason) = e.detail.get("reason").and_then(|r| r.as_str()) {
+        let code = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.');
+        if reason.len() <= 64 && reason.bytes().all(code) {
+            detail.insert("reason".into(), json!(reason));
+        }
+    }
+    let mut row = json!({
+        "seq": e.seq,
+        "event_id": e.event_id,
+        "wall_time_ms": e.wall_time_ms,
+        "kind": e.kind,
+        "alarm_id": e.alarm_id,
+        "occurrence": e.occurrence,
+        "recurrence": e.recurrence,
+        "project_id": e.project_id,
+        "project_revision": e.project_revision,
+        "detail": detail
+    });
+    if e.kind == "acked" {
+        row["actor"] = json!(e.actor);
+        row["actor_source"] = json!(e.actor_source);
+        row["actor_account_uid"] = json!(e.actor_account_uid);
+        row["actor_scada_id"] = json!(e.actor_scada_id);
+        row["actor_terminal"] = json!(e.actor_terminal);
+    }
+    row
 }
 
 pub(super) async fn respond(
@@ -437,25 +487,46 @@ pub(super) async fn respond(
             .await?;
         return Ok(Json(json!({"result":result.results[0].result})).into_response());
     }
-    if matches!(action, Action::History) {
+    if matches!(action, Action::History | Action::AlarmHistory { .. }) {
         if !matches!(&verified, Ok(Ok(Some(_))))
             && !(mode == BrowserMode::FullOperationWithoutLogin
                 && matches!(&verified, Ok(Ok(None))))
         {
             return Ok(StatusCode::FORBIDDEN.into_response());
         }
+        let part = match &action {
+            Action::AlarmHistory { binding: shown } if *shown != binding => {
+                return Ok(StatusCode::FORBIDDEN.into_response());
+            }
+            Action::AlarmHistory { .. } => true,
+            _ => false,
+        };
         current()?;
-        let page = crate::alarm_server::relay::history(
-            &shared,
-            &crate::AlarmHistoryQuery {
+        let query = if part {
+            crate::AlarmHistoryQuery {
+                limit: Some(ALARM_HISTORY_ROWS),
+                ..Default::default()
+            }
+        } else {
+            crate::AlarmHistoryQuery {
                 kind: Some("acked".into()),
                 limit: Some(30),
                 ..Default::default()
-            },
-        )
-        .await?;
+            }
+        };
+        let page = crate::alarm_server::relay::history(&shared, &query).await?;
         current()?;
         shared.alarm_connection_of(page.connection_id)?;
+        if part {
+            let events: Vec<_> = page.events.into_iter().map(history_row).collect();
+            return Ok(Json(json!({
+                "connectionId": page.connection_id,
+                "historyId": page.history_id,
+                "events": events,
+                "nextBefore": page.next_before
+            }))
+            .into_response());
+        }
         let live = shared
             .browser_alarms()?
             .filter(|s| s.connection_id == page.connection_id);
@@ -785,6 +856,52 @@ mod tests {
         ] {
             assert_eq!(acked_event(row(patch), None)["actor"], "閲覧者");
         }
+    }
+
+    #[test]
+    fn the_history_part_gets_no_account_or_free_text_but_the_ack_attribution() {
+        let row = |kind: &str, detail: serde_json::Value| {
+            history_row(
+                serde_json::from_value(json!({"seq": 4, "event_id": "e", "wall_time_ms": 9,
+                    "kind": kind, "alarm_id": "a1", "project_id": "p1", "actor": "someone",
+                    "actor_source": "session", "actor_account_uid": "uid",
+                    "actor_terminal": "panel", "actor_api_key_id": 7,
+                    "actor_api_key_label": "key label", "detail": detail}))
+                .unwrap(),
+            )
+        };
+        let applied = row(
+            "definitionsApplied",
+            json!({"user": "someone", "note": "free", "reason": "disk text: C:/data"}),
+        );
+        assert_eq!(applied["detail"], json!({}));
+        assert!(["someone", "uid", "panel", "key label"]
+            .iter()
+            .all(|s| !applied.to_string().contains(s)));
+
+        let ended = row(
+            "ended",
+            json!({"reason": "definitionChanged", "unacked": true,
+                "judgement": {"value": 3.5, "limit": 3}}),
+        );
+        assert_eq!(ended["detail"]["reason"], "definitionChanged");
+        assert_eq!(ended["detail"]["unacked"], true);
+        assert_eq!(ended["detail"]["judgement"]["value"], 3.5);
+        assert_eq!(
+            (&ended["seq"], &ended["alarm_id"]),
+            (&json!(4), &json!("a1"))
+        );
+
+        let acked = row("acked", json!({}));
+        assert_eq!(
+            [
+                &acked["actor"],
+                &acked["actor_source"],
+                &acked["actor_terminal"]
+            ],
+            [&json!("someone"), &json!("session"), &json!("panel")]
+        );
+        assert!(!acked.to_string().contains("key label"));
     }
 
     #[test]

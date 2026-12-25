@@ -17,6 +17,8 @@ import {
  */
 export interface BrowserAlarmDisplay {
   readonly source: AlarmSourceName;
+  /** 警報サーバーの設定の id。履歴の照会先が替わったことを見分ける。 */
+  readonly connectionId?: string | null;
   readonly state: string;
   readonly lastReceivedMs: number | null;
   readonly provisionalGate: ProvisionalGateStatus | null;

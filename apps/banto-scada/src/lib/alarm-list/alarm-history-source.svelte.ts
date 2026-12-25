@@ -49,7 +49,7 @@ export interface AlarmHistorySource {
 
 /** 部品の初期化中に呼ぶ（`$effect` を持つ）。 */
 export function provideAlarmHistory(options: {
-  feed: () => AlarmFeed | undefined;
+  feed: () => Pick<AlarmFeed, "history"> | undefined;
   alarms: Pick<
     AlarmFeedController,
     "snapshot" | "snapshotCurrent" | "received" | "synced"
@@ -171,7 +171,7 @@ export function provideAlarmHistory(options: {
 }
 const key = Symbol("alarm history");
 
-/** 無ければ、この端末では警報の履歴を読めない（ブラウザの運転端末）。 */
+/** 無ければ、この端末では警報の履歴を読めない。 */
 export function getAlarmHistory(): AlarmHistorySource | undefined {
   return getContext<AlarmHistorySource | undefined>(key);
 }
