@@ -166,7 +166,7 @@ test("shared references update together, Inspector can make one independent and 
   await page.getByRole("menuitem", { name: "切り取り", exact: true }).click();
   await expect(card(page)).toHaveCount(1);
   await canvasFocus(page);
-  await page.keyboard.press("Control+v");
+  await page.keyboard.press("ControlOrMeta+v");
   await expect(card(page)).toHaveCount(2);
   const pasted = await saved(page);
   expect(pasted.trends).toEqual(unique.trends);
@@ -283,11 +283,11 @@ test("a trend pastes within its Project, and another Project without the definit
   await page
     .locator(`button[data-layer-id="${sample.screens[0].objects[3].id}"]`)
     .click();
-  await page.keyboard.press("Control+c");
+  await page.keyboard.press("ControlOrMeta+c");
   await expect(page.getByTestId("project-status")).toContainText(
     "コピーしました",
   );
-  await page.keyboard.press("Control+v");
+  await page.keyboard.press("ControlOrMeta+v");
   await expect(card(page)).toHaveCount(2);
 
   const other: any = structuredClone(sample);
@@ -299,7 +299,7 @@ test("a trend pastes within its Project, and another Project without the definit
   await load("other.json", other);
   await expect(card(page)).toHaveCount(0);
   await canvasFocus(page);
-  await page.keyboard.press("Control+v");
+  await page.keyboard.press("ControlOrMeta+v");
   await expect(page.getByTestId("project-status")).toContainText(
     `トレンドの定義「${sample.trends[0].name}」がありません`,
   );
