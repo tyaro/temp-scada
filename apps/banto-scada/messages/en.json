@@ -350,5 +350,8 @@
   "alarm_login_password": "Password",
   "alarm_login_submit": "Sign in",
   "alarm_login_cancel": "Cancel",
-  "alarm_gate_recheck": "Check again"
+  "alarm_gate_recheck": "Check again",
+  "event_list_alarm_current": "Alarm list",
+  "event_list_outside": "{count} unacked outside the frame",
+  "event_list_open": "Open list"
 }

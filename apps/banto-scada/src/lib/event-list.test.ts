@@ -1,0 +1,204 @@
+import { describe, expect, it } from "vitest";
+import sample from "../../../../examples/process.project.json";
+import cases from "../../../../examples/event-list-cases.json";
+import { copyObjects, parseClipboard } from "./clipboard";
+import { objectFormCommand } from "./designer/forms/object-form";
+import { objectFormValues } from "./designer/numeric-properties";
+import { applyCommand } from "./editor";
+import type { ObjectPatch } from "./editor/commands";
+import { newEventListShape, outsideUnacked } from "./event-list";
+import { canFlip } from "./flip";
+import { displayProject } from "./project-display";
+import { parseProject, serializeProject, type Project } from "./project";
+import { shapeSlotNames, shapeTagBindings } from "./shape-bindings";
+
+// 画面に置く警報の一覧。仕様: docs/design/graphics/event-list-part.md
+it.each(cases)("event list contract: $name", (item) => {
+  const { target, valid, object, count, error, localization } =
+    item as typeof item & {
+      count?: number;
+      error?: string;
+      localization?: unknown;
+    };
+  const value = structuredClone(sample) as any;
+  if ("alarms" in item) delete value.alarms;
+  if (localization) {
+    value.localization = localization;
+    value.manifest.schemaVersion = value.manifest.minRuntimeVersion = "0.38.0";
+  }
+  const objects = target
+    .split("/")
+    .slice(1)
+    .reduce((node: any, key: string) => node[key], value);
+  for (let index = 0; index < (count ?? 1); index += 1)
+    objects.push(
+      index
+        ? {
+            ...object,
+            id: `0199f6aa-0000-7000-8000-00000000d${String(index).padStart(3, "0")}`,
+            order: 980 + index,
+          }
+        : object,
+    );
+  const parse = () => parseProject(JSON.stringify(value));
+  if (valid) expect(parse()).toEqual(value);
+  else if (error) expect(parse).toThrow(error);
+  else expect(parse).toThrow();
+});
+
+describe("event list editing", () => {
+  const screenId = sample.screens[0].id;
+  const added = (base: Project = parseProject(JSON.stringify(sample))) =>
+    applyCommand(base, { type: "add", screenId, kind: "eventList" }, "edit");
+  const last = (project: Project) => project.screens[0].objects.at(-1)!;
+  const update = (project: Project, patch: ObjectPatch) =>
+    applyCommand(
+      project,
+      { type: "update", screenId, objectId: last(project).id, patch },
+      "edit",
+    );
+
+  it("adds a list without a fill that cannot flip and reads no tag", () => {
+    const next = added();
+    const object = last(next);
+    expect(object).toMatchObject({ width: 640, height: 240 });
+    expect("fill" in object).toBe(false);
+    expect(object.shape).toEqual(newEventListShape());
+    expect(parseProject(serializeProject(next))).toEqual(next);
+    expect(canFlip(object)).toBe(false);
+    expect(shapeTagBindings(object.shape)).toEqual([]);
+    expect(shapeSlotNames(object.shape)).toEqual([]);
+  });
+
+  it("refuses a ninth list on the screen and a Symbol definition", () => {
+    let next = added();
+    for (let index = 1; index < 8; index += 1) next = added(next);
+    expect(() => added(next)).toThrow("警報の一覧は1つの画面に8個まで置けます");
+    expect(() =>
+      applyCommand(
+        next,
+        {
+          type: "add",
+          screenId,
+          definitionId: next.symbols[0].id,
+          kind: "eventList",
+        },
+        "edit",
+      ),
+    ).toThrow("Symbol定義には警報の一覧を置けません");
+  });
+
+  it("changes the columns, keeping the state and the name", () => {
+    const next = update(added(), {
+      eventListColumns: ["name", "state", "limit"],
+    });
+    expect(last(next).shape).toMatchObject({
+      columns: ["name", "state", "limit"],
+      style: { fontSize: 14 },
+    });
+    expect(() => update(next, { eventListColumns: ["name"] })).toThrow();
+  });
+
+  it("applies the Inspector form to the title, its translation and the size", () => {
+    const next = added();
+    const run = (project: Project, values: Record<string, string>) => {
+      const object = last(project);
+      const data = new Map(Object.entries(objectFormValues(object, false)));
+      expect(data.has("fill")).toBe(false);
+      data.delete("colorAlpha");
+      for (const [key, value] of Object.entries(values)) data.set(key, value);
+      return applyCommand(
+        project,
+        objectFormCommand(
+          { get: (key) => data.get(key) ?? null, has: (key) => data.has(key) },
+          { screenId, definition: false, selected: object },
+        ),
+        "edit",
+      );
+    };
+    const titled = run(next, {
+      eventListTitle: " 炉の警報 ",
+      eventListTranslatedTitle: "Furnace alarms",
+      eventListFontSize: "18",
+    });
+    expect(last(titled).shape).toEqual({
+      ...newEventListShape(),
+      title: { text: "炉の警報", textTranslations: { en: "Furnace alarms" } },
+      style: { fontSize: 18 },
+    });
+    const object = last(titled);
+    expect(objectFormValues(object, false)).toMatchObject({
+      eventListTitle: "炉の警報",
+      eventListTranslatedTitle: "Furnace alarms",
+      eventListFontSize: "18",
+    });
+    const shown = displayProject(titled, "en").screens[0].objects.at(-1)!;
+    expect(shown.shape).toMatchObject({ title: { text: "Furnace alarms" } });
+    // 見出しを消すと、既定の見出しへ戻る。
+    expect(
+      last(run(titled, { eventListTitle: "", eventListTranslatedTitle: "" }))
+        .shape,
+    ).not.toHaveProperty("title");
+    expect(() => run(titled, { eventListTitle: "" })).toThrow(
+      "見出しも入力してください",
+    );
+    expect(() => run(titled, { eventListFontSize: "0" })).toThrow("文字サイズ");
+  });
+
+  it("can be copied with its title, but not pasted into a Symbol", () => {
+    const next = update(added(), {
+      eventList: {
+        title: "炉の警報",
+        translatedTitle: "Furnace alarms",
+        fontSize: 14,
+      },
+    });
+    const object = last(next);
+    const text = copyObjects(next, screenId, [object.id], "a");
+    expect(parseClipboard(text).project.screens[0].objects[0].shape).toEqual(
+      object.shape,
+    );
+    const paste = (project: Project, definitionId?: string) =>
+      applyCommand(
+        project,
+        {
+          type: "paste",
+          screenId,
+          definitionId,
+          text,
+          origin: "b",
+          center: { x: 400, y: 200 },
+        },
+        "edit",
+      );
+    expect(last(paste(next)).shape).toEqual(object.shape);
+    // 原文の言語が違う Project では、原文と訳が入れ替わる。
+    const english = parseProject(JSON.stringify(sample));
+    english.manifest.schemaVersion = english.manifest.minRuntimeVersion =
+      "0.38.0";
+    english.localization = { defaultLocale: "en", locales: ["en", "ja"] };
+    expect(last(paste(english)).shape).toMatchObject({
+      title: { text: "Furnace alarms", textTranslations: { ja: "炉の警報" } },
+    });
+    expect(() => paste(next, next.symbols[0].id)).toThrow("警報の一覧");
+  });
+});
+
+describe("unacknowledged alarms outside the frame", () => {
+  const rows = [0, 1, 2, 3, 4].map((index) => ({
+    top: 20 + index * 20,
+    height: 20,
+    unacked: index !== 2,
+  }));
+  it("counts the rows above and below that are less than half visible", () => {
+    expect(outsideUnacked(rows, 20, 120)).toBe(0);
+    // 上の 1 行と下の 2 行が隠れる。
+    expect(outsideUnacked(rows, 41, 81)).toBe(3);
+    // 半分以上見えている行は数えない。
+    expect(outsideUnacked(rows, 20, 111)).toBe(0);
+    expect(outsideUnacked(rows, 20, 109)).toBe(1);
+  });
+  it("does not count the acknowledged ones", () => {
+    expect(outsideUnacked([rows[2]], 200, 300)).toBe(0);
+  });
+});

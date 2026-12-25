@@ -172,6 +172,8 @@ export function applySingleObjectCommand(
       pageListScreens,
       alarmBadge,
       alarmBanner,
+      eventList,
+      eventListColumns,
       stateColor,
       tagColor,
       label,
@@ -228,6 +230,7 @@ export function applySingleObjectCommand(
         object.shape.type === "pageList" ||
         object.shape.type === "alarmBadge" ||
         object.shape.type === "alarmBanner" ||
+        object.shape.type === "eventList" ||
         object.shape.type === "trend" ||
         isAreaShape(object.shape)) &&
       (geometry.fill !== undefined || colorAlpha !== undefined)
@@ -480,6 +483,26 @@ export function applySingleObjectCommand(
           fontWeight: alarmBanner.style.fontWeight,
         },
       };
+    }
+    if (eventList !== undefined || eventListColumns !== undefined) {
+      if (definitionId || object.shape.type !== "eventList")
+        throw new Error("見出し・列は警報の一覧にだけ設定できます");
+      const shape = object.shape;
+      if (eventListColumns) shape.columns = [...eventListColumns];
+      if (eventList) {
+        shape.style = { fontSize: eventList.fontSize };
+        const map = projectTranslation(next, eventList.translatedTitle);
+        if (map && !eventList.title)
+          throw new Error(
+            "見出しの訳を付けるときは、見出しも入力してください。",
+          );
+        if (eventList.title)
+          shape.title = {
+            text: eventList.title,
+            ...(map ? { textTranslations: map } : {}),
+          };
+        else delete shape.title;
+      }
     }
     if (navButton !== undefined) {
       if (definitionId || object.shape.type !== "navButton")

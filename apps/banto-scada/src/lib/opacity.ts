@@ -9,6 +9,7 @@ export function compositedOpacity(object: ScreenObject): number | undefined {
     shape.type === "pageList" ||
     shape.type === "alarmBadge" ||
     shape.type === "alarmBanner" ||
+    shape.type === "eventList" ||
     shape.type === "switch" ||
     isAreaShape(shape) ||
     shape.type === "level" ||

@@ -105,6 +105,7 @@
     currentScreenId,
     navHistory,
     buzzerAvailable = false,
+    alarmListAvailable = true,
     live,
     liveRegion = "main",
     embeddedTrendLinks = false,
@@ -170,6 +171,8 @@
     navHistory?: NavHistoryState;
     /** ブザー停止を送れる（警報の host がある）。無ければブザー停止のボタンは押せない。 */
     buzzerAvailable?: boolean;
+    /** アラーム一覧の窓を開ける端末（画面に置く一覧の「一覧を開く」）。 */
+    alarmListAvailable?: boolean;
     /** トレンドの常時表示（#359 L4c・L5）。運転表示の主画面・枠に渡す（画面の配置と埋め込みの中の配置が受ける）。 */
     live?: LiveTrendHost;
     /** 常時表示の配置の path の領域（主画面・ヘッダー・フッター）。 */
@@ -1017,7 +1020,8 @@
       object.visible !== false &&
       (!!equipmentLink(object) ||
         !!navLink(object) ||
-        (!editable && !!onnavigate && object.shape.type === "pageList")),
+        (!editable && !!onnavigate && object.shape.type === "pageList") ||
+        (!editable && object.shape.type === "eventList")),
   )
     ? "group"
     : "img"}
@@ -1172,6 +1176,7 @@
               ("background" in screen ? screen.id : undefined)}
             {navHistory}
             {buzzerAvailable}
+            {alarmListAvailable}
             preview={!editable}
             {screens}
             editing={editable}

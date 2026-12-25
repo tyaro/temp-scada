@@ -58,7 +58,8 @@ export function objectFormValues(
     object.shape.type === "navButton" ||
     object.shape.type === "pageList" ||
     object.shape.type === "alarmBadge" ||
-    object.shape.type === "alarmBanner"
+    object.shape.type === "alarmBanner" ||
+    object.shape.type === "eventList"
       ? {}
       : { fill: placementColor(object) }),
   };
@@ -145,6 +146,13 @@ export function objectFormValues(
   if (object.shape.type === "alarmBanner") {
     values.alarmBannerFontSize = String(object.shape.style.fontSize);
     values.alarmBannerFontWeight = object.shape.style.fontWeight;
+  }
+  if (object.shape.type === "eventList") {
+    const { title, style } = object.shape;
+    values.eventListTitle = title?.text ?? "";
+    values.eventListTranslatedTitle =
+      Object.values(title?.textTranslations ?? {})[0] ?? "";
+    values.eventListFontSize = String(style.fontSize);
   }
   if (object.shape.type === "navButton") {
     const { target } = object.shape;

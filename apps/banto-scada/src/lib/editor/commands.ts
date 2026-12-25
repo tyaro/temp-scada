@@ -35,6 +35,7 @@ import type {
   SwitchShape,
   AlarmBadgeShape,
   AlarmBannerShape,
+  EventListColumn,
   NavButtonShape,
   PageListShape,
   TagBinding,
@@ -66,7 +67,8 @@ export type AddKind =
   | "navButton"
   | "pageList"
   | "alarmBadge"
-  | "alarmBanner";
+  | "alarmBanner"
+  | "eventList";
 export interface ObjectPatch {
   translatedLabel?: string;
   translatedText?: string;
@@ -116,6 +118,10 @@ export interface ObjectPatch {
   alarmBadge?: Omit<AlarmBadgeShape, "type">;
   /** Text style of an alarm banner. */
   alarmBanner?: Omit<AlarmBannerShape, "type">;
+  /** 警報の一覧の見出し（空は既定）・その訳・文字サイズ。 */
+  eventList?: { title: string; translatedTitle: string; fontSize: number };
+  /** 警報の一覧の列（並び順）。見た目とは別に、押すたびに確定する。 */
+  eventListColumns?: EventListColumn[];
   /** Whole content of a nav button; a missing target or current color clears it. */
   navButton?: Omit<NavButtonShape, "type">;
   /** Layout and colors of a page list; a missing current color clears it. */

@@ -270,11 +270,7 @@ export function alarmBannerView(
     label: m.banner_label({ main }, say),
   });
   // 切替の保留・警報サーバーの判定・共有の端末（#480 P6b-5b、§5.1）は Engine の状態の代わりに出す。
-  if (override)
-    return fixed(
-      "unmonitored",
-      m.banner_held({ status: alarmOverrideText(override, words) }, say),
-    );
+  if (override) return fixed("unmonitored", alarmHeldText(override, words));
   if (!snapshot) return fixed("stopped", m.banner_no_snapshot({}, say));
   // scada-server の写しが届かない・取り直し中: 止まったのではなく見えていない（§5.1）。
   if (serverUnmonitored(snapshot))
@@ -414,6 +410,24 @@ export function alarmBannerView(
 }
 
 /** 新しい帯の形（文字サイズ 14・標準）。 */
+/** 切替の保留などで Engine の状態の代わりに出す文（帯と画面の一覧）。 */
+export function alarmHeldText(
+  override: AlarmOverride,
+  locale: DisplayLocale,
+): string {
+  return m.banner_held(
+    { status: alarmOverrideText(override, locale) },
+    { locale },
+  );
+}
+
+/** severity の配色（発生中の地と文字、復帰・未確認の文字と枠）。小札と同じ。 */
+export const ALARM_SEVERITY_COLORS = {
+  high: { fill: "#dc2626", text: "#ffffff", strong: "#b91c1c" },
+  medium: { fill: "#f97316", text: "#111827", strong: "#c2410c" },
+  low: { fill: "#facc15", text: "#111827", strong: "#a16207" },
+} as const;
+
 export function newAlarmBannerShape(): AlarmBannerShape {
   return { type: "alarmBanner", style: { fontSize: 14, fontWeight: "normal" } };
 }

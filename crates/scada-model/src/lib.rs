@@ -943,6 +943,7 @@ impl Project {
         validate_screen_views(value)?;
         validate_nav_buttons(value)?;
         validate_page_lists(value)?;
+        validate_event_lists(value)?;
         validate_screen_text_displays(value)?;
         validate_operator_frame(value)?;
         alarms::validate(value)?;
@@ -1108,6 +1109,23 @@ fn validate_page_lists(project: &Value) -> Result<(), String> {
             if framed.contains(&id) {
                 return Err("ヘッダー・フッターの画面は画面の一覧に並べられません".into());
             }
+        }
+    }
+    Ok(())
+}
+
+/// 警報・履歴の一覧は 1 画面に 8 個まで。形は schema が検査する。
+/// 仕様: docs/design/graphics/event-list-part.md
+fn validate_event_lists(project: &Value) -> Result<(), String> {
+    for screen in project["screens"].as_array().unwrap() {
+        let count = screen["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|object| object["shape"]["type"] == "eventList")
+            .count();
+        if count > 8 {
+            return Err("警報の一覧は1つの画面に8個まで置けます".into());
         }
     }
     Ok(())
@@ -1479,6 +1497,54 @@ mod tests {
                     "{}",
                     case["name"]
                 );
+            }
+        }
+    }
+    /// 警報の一覧。仕様: docs/design/graphics/event-list-part.md
+    #[test]
+    fn shared_event_list_contract() {
+        let base: Value =
+            serde_json::from_str(include_str!("../../../examples/process.project.json")).unwrap();
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../../../examples/event-list-cases.json")).unwrap();
+        for case in cases {
+            let mut input = base.clone();
+            if case.get("alarms").is_some_and(Value::is_null) {
+                input.as_object_mut().unwrap().remove("alarms");
+            }
+            if let Some(localization) = case.get("localization") {
+                input["localization"] = localization.clone();
+                input["manifest"]["schemaVersion"] = "0.38.0".into();
+                input["manifest"]["minRuntimeVersion"] = "0.38.0".into();
+            }
+            let target = input
+                .pointer_mut(case["target"].as_str().unwrap())
+                .unwrap()
+                .as_array_mut()
+                .unwrap();
+            for index in 0..case["count"].as_u64().unwrap_or(1) {
+                let mut object = case["object"].clone();
+                if index > 0 {
+                    object["id"] = format!("0199f6aa-0000-7000-8000-00000000d{index:03}").into();
+                    object["order"] = (980 + index).into();
+                }
+                target.push(object);
+            }
+            let parsed = Project::from_json(&input.to_string());
+            assert_eq!(
+                parsed.is_ok(),
+                case["valid"].as_bool().unwrap(),
+                "{} {:?}",
+                case["name"],
+                parsed.as_ref().err()
+            );
+            match parsed {
+                Ok(project) => assert_eq!(project.0, input, "{}", case["name"]),
+                Err(error) => {
+                    if let Some(expected) = case["error"].as_str() {
+                        assert!(error.contains(expected), "{} {error}", case["name"]);
+                    }
+                }
             }
         }
     }

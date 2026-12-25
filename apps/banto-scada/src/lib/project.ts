@@ -1,3 +1,4 @@
+import { validateEventLists } from "./event-list";
 import { validatePageLists } from "./page-list";
 import { validateOperatorFrame } from "./operator-frame";
 import {
@@ -388,6 +389,22 @@ export interface AlarmBannerShape {
   type: "alarmBanner";
   style: Pick<TextStyle, "fontSize" | "fontWeight">;
 }
+/** 警報の一覧に出せる列。`state` と `name` は外せない。 */
+export type EventListColumn =
+  "state" | "severity" | "time" | "name" | "limit" | "message" | "unavailable";
+/**
+ * 警報の一覧。画面の直下にだけ置ける（Symbol 定義には置かない）。行はアラーム一覧の窓と
+ * 同じで、色は部品で固定し、Project には持たない。
+ * 仕様: docs/design/graphics/event-list-part.md
+ */
+export interface EventListShape {
+  type: "eventList";
+  source: "alarmCurrent";
+  /** 見出し。無いか空なら、既定の見出しを表示の言語で出す。 */
+  title?: { text: string; textTranslations?: ProjectTranslations };
+  columns: EventListColumn[];
+  style: Pick<TextStyle, "fontSize">;
+}
 /**
  * 矩形の形（Issue #344）。省くと角のある矩形。`rounded` は角の丸み（短い辺に対する割合。
  * 0.5 で端が半円の端子）、`sideLines` は両脇の縦線（枠の左右からの距離、画面の単位）。
@@ -459,7 +476,8 @@ export interface LayoutObject extends BaseObject {
     | NavButtonShape
     | PageListShape
     | AlarmBadgeShape
-    | AlarmBannerShape;
+    | AlarmBannerShape
+    | EventListShape;
 }
 export interface PolylineObject extends BaseObject {
   shape: {
@@ -783,6 +801,7 @@ export function parseProject(json: string): Project {
     }
   validateOperatorFrame(project.operatorFrame, project);
   validatePageLists(project);
+  validateEventLists(project);
   validateAlarms(project.alarms);
   validateAlarmBadges(project);
   validateAlarmColors(project);

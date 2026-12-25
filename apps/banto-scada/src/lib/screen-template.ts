@@ -249,7 +249,10 @@ export function rewriteTemplateTexts(
         // 配置ごとの文言（#345）。
         for (const value of Object.values(shape.textValues ?? {})) text(value);
       else if (shape.type === "navButton") shape.label = rewrite(shape.label);
-      else if (shape.type === "table")
+      else if (shape.type === "eventList") {
+        // 警報の一覧の見出し。空になったら既定の見出しを出す。
+        if (shape.title) text(shape.title);
+      } else if (shape.type === "table")
         for (const row of shape.cells)
           for (const cell of row) {
             if (typeof cell.text === "string") cell.text = rewrite(cell.text);
@@ -274,6 +277,8 @@ function substituteScreen(screen: Screen, title: string, lookup: Lookup): void {
     if (shape.type === "symbol")
       for (const value of Object.values(shape.textValues ?? {}))
         dropBlankTranslations(value);
+    else if (shape.type === "eventList" && shape.title)
+      dropBlankTranslations(shape.title);
 }
 
 /**

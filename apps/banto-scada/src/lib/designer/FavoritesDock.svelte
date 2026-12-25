@@ -182,6 +182,13 @@
                   height="10"
                   rx="2"
                 /><path d="M8 16h13M25 16h7" />
+              {:else if item.part.type === "basic" && item.part.kind === "eventList"}<rect
+                  x="5"
+                  y="5"
+                  width="30"
+                  height="22"
+                  rx="2"
+                /><path d="M5 11h30M9 16h22M9 22h22" />
               {:else if item.part.type === "basic" && item.part.kind === "clock"}<circle
                   cx="20"
                   cy="16"

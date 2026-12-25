@@ -830,6 +830,10 @@ G3の型（エラー／警告なし）・TS676件、新機能の関連ブラウ�
 
 2026-11-17の段階3 3-D2で、画面の直下に置く最新の警報の帯`alarmBanner`（`style`のfontSize・fontWeightだけを持ち、指す定義は無い）を追加した。純関数`alarm-banner.ts`で snapshot から、停止中（status の理由）・監視できていない（Engine単位の評価不能、選んだ1件は出さない）・別Project・警報なしを出し、監視中は未確認を先に→severityの高い順→同じ定義で上位の限界がある下位を落とす→新しい順（orderKey・時刻・id）で1件を選んで「時刻・名前・メッセージ」と件数を出す。condition単位の評価不能があれば件数と主な理由を常に添える。色は小札と同じ配色で部品に固定し、停止中などは小札の「不明」と同じ斜線、主の文字は幅に収まらなければ「…」で省略し、`aria-label`に全文を入れる。`blinkUnacked`のときだけ未確認を点滅し、「動きを減らす」では止める。schemaVersionは0.37.0のまま。[仕様](../design/graphics/alarm-banner.md)。`alarm-banner.test.ts`・`examples/alarm-banner-cases.json`（Rust・TS共通）・`e2e/alarm-banner.spec.ts`で確認。Tauri実機は未確認。
 
+## 画面に置く警報の一覧
+
+2026-12-25に、[画面に置く一覧の部品](../design/graphics/event-list-part.md)のS1・S2として、画面の直下に置く`eventList`を追加した。出すのは今出ている警報（`source: "alarmCurrent"`）だけで、行と並びはアラーム一覧の窓の「現在」と同じ。見出し（訳付き）・列・文字サイズを設定でき、1つの画面に8個まで置ける。枠の外に隠れた未確認の件数を出し、「一覧を開く」で窓を開く。編集画面では見本の行を出す。部品からのACK（S3）、警報の履歴と操作の履歴（S4）、トレンドの置きやすさ（S5）、ブラウザの運転端末の履歴（S6）は未実装。デスクトップ版（WebView2）とブラウザの運転端末の実機では未確認。
+
 ## アラーム一覧の窓とブザー
 
 2026-11-17の段階3 3-E1で、Project に保存しないアラーム一覧の窓を追加した。「現在」タブは Normal でない condition と評価不能の condition を未確認→severity→新しい順に出し、選んだ行の ACK と「すべて ACK」（最新の snapshot に出ている未確認の回だけ）を送る。結果は行ごとに出し、「別の回」は最新の回で取り直す。「履歴」タブは`alarm_history`を期間・種類で照会し、続きを読める。Engine 停止中・履歴に書けない・別 Project・revision の違いは理由を出す。入口はプレビューのツールバー、運転表示、navButton の行き先`{ kind: "alarmList" }`。[仕様](../design/graphics/alarm-list.md)。`alarm-list.test.ts`・`e2e/alarm-list.spec.ts`で確認。
