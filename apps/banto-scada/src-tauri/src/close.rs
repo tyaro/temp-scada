@@ -13,10 +13,12 @@
 //!   [`SHOWN_LIMIT`] is taken as unresponsive and the window goes to the
 //!   tray: the other terminals are never cut off without a question. A LAN
 //!   setting that is enabled but not bound serves nobody and asks nothing;
-//! - changes the Editor holds in no file ([`app_unsaved`]): the close is
-//!   held and the webview is asked (`{"id", "kind": "unsaved"}`). It answers
-//!   `shown`, then `discard` (the steps below follow) or `cancel`. Not shown
-//!   within [`SHOWN_LIMIT`], the window stays; the next close goes on;
+//! - the Editor, whose changes only the webview knows: every close is held
+//!   and the webview is asked (`{"id", "kind": "unsaved"}`). It looks at its
+//!   state then, and answers `saved` when nothing would be lost (the steps
+//!   below follow), otherwise `shown`, then `discard` (the steps below
+//!   follow) or `cancel`. Unanswered within [`SHOWN_LIMIT`], the window
+//!   stays; the next close goes on, unless the webview has spoken again;
 //! - nothing unsettled: the window closes, and the exit (§6) follows;
 //! - a Candidate: the close is held and the webview is asked
 //!   ([`CLOSE_EVENT`], `{"id", "kind": "candidate"}`). It answers with
@@ -78,11 +80,13 @@ struct Guard {
     /// has shown it.
     prompt: Option<Open>,
     exiting: bool,
-    /// The Editor holds changes that are in no file ([`app_unsaved`]).
-    unsaved: bool,
-    /// The last question about them was not shown: the next close does not
-    /// wait for a webview that may never answer.
-    unsaved_unshown: bool,
+    /// The process is the Editor: its webview is asked about unsaved
+    /// changes.
+    editor: bool,
+    /// The last question about them was not answered: the next close does
+    /// not wait for a webview that may never answer. Any reply, however
+    /// late, takes it back.
+    unresponsive: bool,
     /// How many times the tray icon was made (and its handlers registered).
     trays_built: u32,
 }
@@ -100,7 +104,7 @@ struct Open {
 pub enum PromptKind {
     /// The terminal serves others on the LAN: tray, exit or stay.
     LanServing,
-    /// The Editor's unsaved changes: exit without them, or stay.
+    /// The Editor's unsaved changes, if any: exit without them, or stay.
     Unsaved,
     /// An unsettled Candidate: discard and exit, or stay.
     Candidate,
@@ -132,6 +136,8 @@ pub enum Decision {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reply {
     Shown,
+    /// The Editor holds no unsaved changes: nothing is shown.
+    Saved,
     /// The Candidate: discard it and exit. The unsaved changes: go on
     /// without them.
     Discard,
@@ -146,6 +152,7 @@ impl Reply {
     fn parse(reply: &str) -> Option<Self> {
         match reply {
             "shown" => Some(Self::Shown),
+            "saved" => Some(Self::Saved),
             "discard" => Some(Self::Discard),
             "tray" => Some(Self::Tray),
             "exit" => Some(Self::Exit),
@@ -158,6 +165,7 @@ impl Reply {
     fn answers(self, kind: PromptKind) -> bool {
         match self {
             Self::Shown | Self::Cancel => true,
+            Self::Saved => kind == PromptKind::Unsaved,
             Self::Discard => matches!(kind, PromptKind::Candidate | PromptKind::Unsaved),
             Self::Tray | Self::Exit => kind == PromptKind::LanServing,
         }
@@ -176,7 +184,7 @@ pub enum Outcome {
     Tray,
     /// The LAN question was answered `exit`: the steps after it follow.
     Continue,
-    /// Go on without the unsaved changes.
+    /// No unsaved changes, or go on without them.
     PastUnsaved,
 }
 
@@ -207,22 +215,22 @@ impl CloseGuard {
         self.guard().request(check)
     }
 
-    /// The steps after the unsaved changes were given up.
+    /// The steps after the question about unsaved changes.
     fn request_past_unsaved(&self, check: CloseCheck) -> Decision {
         self.guard().request_past_unsaved(check)
     }
 
-    /// Whether the Editor holds changes that are in no file.
-    pub fn set_unsaved(&self, unsaved: bool) {
-        let mut guard = self.guard();
-        guard.unsaved = unsaved;
-        guard.unsaved_unshown = false;
+    /// Whether the process is the Editor.
+    fn set_editor(&self, editor: bool) {
+        self.guard().editor = editor;
     }
 
     /// The webview's `reply` to confirmation `id`. A reply to any other
-    /// confirmation is refused, and so is one that does not answer it.
+    /// confirmation is refused, and so is one that does not answer it; even
+    /// a refused one shows that the webview answers again.
     pub fn reply(&self, id: u64, reply: Reply) -> Result<Outcome, &'static str> {
         let mut guard = self.guard();
+        guard.unresponsive = false;
         let open = match guard.prompt {
             Some(open) if open.id == id && !guard.exiting => open,
             _ => return Err("stale_prompt"),
@@ -231,7 +239,6 @@ impl CloseGuard {
             return Err("invalid_reply");
         }
         if reply == Reply::Shown {
-            guard.unsaved_unshown = false;
             guard.prompt = Some(Open {
                 shown: true,
                 ..open
@@ -240,6 +247,7 @@ impl CloseGuard {
         }
         guard.prompt = None;
         Ok(match reply {
+            Reply::Saved => Outcome::PastUnsaved,
             Reply::Discard if open.kind == PromptKind::Unsaved => Outcome::PastUnsaved,
             Reply::Discard => {
                 guard.exiting = true;
@@ -253,9 +261,9 @@ impl CloseGuard {
 
     /// Past [`SHOWN_LIMIT`]: what follows when confirmation `id` is still
     /// open and was never shown. An unshown Candidate lets the exit
-    /// proceed; an unshown LAN question keeps serving from the tray. Unshown
-    /// unsaved changes keep the window this once: a busy webview loses
-    /// nothing, and a dead one closes at the next request.
+    /// proceed; an unshown LAN question keeps serving from the tray. The
+    /// Editor's window stays this once: a busy webview loses nothing, and a
+    /// dead one closes at the next request.
     pub fn unanswered(&self, id: u64) -> Outcome {
         let mut guard = self.guard();
         let open = match guard.prompt {
@@ -267,7 +275,7 @@ impl CloseGuard {
             return Outcome::Tray;
         }
         if open.kind == PromptKind::Unsaved {
-            guard.unsaved_unshown = true;
+            guard.unresponsive = true;
             return Outcome::Stay;
         }
         guard.exiting = true;
@@ -309,7 +317,7 @@ impl Guard {
     }
 
     fn request(&mut self, check: CloseCheck) -> Decision {
-        if !self.exiting && self.unsaved && !self.unsaved_unshown {
+        if !self.exiting && self.editor && !self.unresponsive {
             return Decision::Ask(self.ask(PromptKind::Unsaved));
         }
         self.request_past_unsaved(check)
@@ -343,6 +351,16 @@ impl Guard {
 fn lan_serving<R: Runtime>(app: &AppHandle<R>) -> bool {
     app.try_state::<ServerHost>()
         .is_some_and(|server| server.lan_serving())
+}
+
+/// The confirmation state, by the mode of this process.
+fn close_guard<R: Runtime>(app: &AppHandle<R>) -> State<'_, CloseGuard> {
+    let guard = app.state::<CloseGuard>();
+    guard.set_editor(matches!(
+        app.try_state::<AppMode>().as_deref(),
+        Some(AppMode::Editor)
+    ));
+    guard
 }
 
 /// What the recording leaves unsettled.
@@ -418,7 +436,7 @@ fn follow_logged<R: Runtime>(app: &AppHandle<R>, label: &str, outcome: Outcome) 
 
 /// The steps after the LAN question.
 fn exit_past_lan<R: Runtime>(app: &AppHandle<R>, label: &str) {
-    let decision = app.state::<CloseGuard>().request(close_check(app));
+    let decision = close_guard(app).request(close_check(app));
     exit_by(app, label, decision);
 }
 
@@ -433,9 +451,7 @@ fn exit_by<R: Runtime>(app: &AppHandle<R>, label: &str, decision: Decision) {
 /// `CloseRequested` of `window`. Called by the window hook of `commands`.
 pub fn requested<R: Runtime>(window: &Window<R>, api: &tauri::CloseRequestApi) {
     let app = window.app_handle();
-    let decision = window
-        .state::<CloseGuard>()
-        .request_window(close_check(app), lan_serving(app));
+    let decision = close_guard(app).request_window(close_check(app), lan_serving(app));
     if !act(app, window.label(), decision) {
         api.prevent_close();
     }
@@ -576,22 +592,10 @@ fn reveal<R: Runtime>(app: &AppHandle<R>, label: &str) -> bool {
     shown
 }
 
-/// The Editor tells whether it holds changes that are in no file. The
-/// webview's `beforeunload` does not hold a native window's close.
-#[tauri::command]
-pub fn app_unsaved(
-    mode: State<'_, AppMode>,
-    guard: State<'_, CloseGuard>,
-    unsaved: bool,
-) -> Result<(), String> {
-    mode.require_editor()?;
-    guard.set_unsaved(unsaved);
-    Ok(())
-}
-
 /// The webview's answer to confirmation `id`: `shown`, then `discard` or
-/// `cancel` to a Candidate or the unsaved changes, `tray`, `exit` or `cancel` to the LAN
-/// question. `discard` starts the exit, which discards the Candidate. A
+/// `cancel` to a Candidate or the unsaved changes, `tray`, `exit` or
+/// `cancel` to the LAN question; `saved` when the Editor has no unsaved
+/// changes to ask about. `discard` starts the exit, which discards the Candidate. A
 /// `tray` that could not hide the window fails with [`TRAY_UNAVAILABLE`]
 /// or [`TRAY_HIDE_FAILED`]: the window stays shown and serving. A sync
 /// command: it runs on the main thread.
@@ -711,7 +715,7 @@ mod tests {
     fn unsaved_changes_are_asked_before_the_window_closes() {
         let unsaved = |decision| asked(decision, PromptKind::Unsaved);
         let guard = CloseGuard::default();
-        guard.set_unsaved(true);
+        guard.set_editor(true);
         let id = unsaved(guard.request_window(CloseCheck::Close, false));
         guard.reply(id, Reply::Shown).unwrap();
         assert_eq!(guard.reply(id, Reply::Exit), Err("invalid_reply"));
@@ -735,24 +739,53 @@ mod tests {
         );
         assert_eq!(guard.reply(id, Reply::Exit), Ok(Outcome::Continue));
         unsaved(guard.request(CloseCheck::Close));
-        // Saved meanwhile.
-        guard.set_unsaved(false);
-        assert_eq!(guard.request(CloseCheck::Close), Decision::Close);
+    }
+
+    /// The host never closes the Editor on what it was told earlier: each
+    /// close asks for the state at that moment.
+    #[test]
+    fn an_editor_with_nothing_unsaved_goes_on_by_its_own_answer() {
+        let guard = CloseGuard::default();
+        guard.set_editor(true);
+        let ask = |check| asked(guard.request_window(check, false), PromptKind::Unsaved);
+        let first = ask(CloseCheck::Close);
+        let id = ask(CloseCheck::Close);
+        // The answer to an earlier close does not let this one go.
+        assert_eq!(guard.reply(first, Reply::Saved), Err("stale_prompt"));
+        assert_eq!(guard.reply(id, Reply::Saved), Ok(Outcome::PastUnsaved));
+        let id = candidate(guard.request_past_unsaved(CloseCheck::Candidate));
+        assert_eq!(guard.reply(id, Reply::Saved), Err("invalid_reply"));
+        assert_eq!(guard.reply(id, Reply::Cancel), Ok(Outcome::Stay));
+        ask(CloseCheck::Close);
+        assert_eq!(Reply::parse("saved"), Some(Reply::Saved));
     }
 
     #[test]
     fn unshown_unsaved_changes_keep_the_window_once() {
         let guard = CloseGuard::default();
-        guard.set_unsaved(true);
+        guard.set_editor(true);
         let ask = || asked(guard.request(CloseCheck::Close), PromptKind::Unsaved);
         assert_eq!(guard.unanswered(ask()), Outcome::Stay);
         assert_eq!(guard.request(CloseCheck::Close), Decision::Close);
-        // A webview that speaks again is asked again.
-        guard.set_unsaved(true);
-        let id = ask();
-        guard.reply(id, Reply::Shown).unwrap();
-        assert_eq!(guard.unanswered(id), Outcome::Stay);
-        ask();
+    }
+
+    /// A webview that answers after the limit is not dead: the next close
+    /// asks it again, and the late answer itself lets nothing go.
+    #[test]
+    fn a_late_answer_about_unsaved_changes_is_asked_again() {
+        for late in [Reply::Shown, Reply::Cancel, Reply::Discard, Reply::Saved] {
+            let guard = CloseGuard::default();
+            guard.set_editor(true);
+            let ask = || asked(guard.request(CloseCheck::Close), PromptKind::Unsaved);
+            let id = ask();
+            assert_eq!(guard.unanswered(id), Outcome::Stay);
+            assert_eq!(guard.reply(id, late), Err("stale_prompt"));
+            let id = ask();
+            guard.reply(id, Reply::Shown).unwrap();
+            assert_eq!(guard.unanswered(id), Outcome::Stay);
+            assert_eq!(guard.reply(id, Reply::Cancel), Ok(Outcome::Stay));
+            ask();
+        }
     }
 
     /// S9b-4b3: a terminal serving on the LAN is asked first, whatever the

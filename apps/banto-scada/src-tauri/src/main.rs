@@ -682,7 +682,6 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             hub_read_stop,
             hub_catalog,
             close::app_close_reply,
-            close::app_unsaved,
             operation::operation_write,
             operation_batch::operation_write_batch,
             operation_batch::operation_write_batch_cancel,

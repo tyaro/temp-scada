@@ -152,8 +152,7 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // `server_automations_apply`, S10b A3).
     // The person's own display language has 2 (`personal_language_get`,
     // `personal_language_set`, #607 L4b).
-    // The Editor's report of unsaved changes (`app_unsaved`).
-    assert_eq!(listed.len(), 144);
+    assert_eq!(listed.len(), 143);
     // 段階 3 A5: the enrollment code's commands are neither listed nor
     // handled; a shared terminal registers by a pairing only.
     for gone in ["server_register", "server_enrollment_code_issue"] {
@@ -442,7 +441,6 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
             json!({"fileId": 1, "confirmed": [], "confirmedSwitchFrom": null}),
         ),
         ("alarm_sound_import", json!({})),
-        ("app_unsaved", json!({"unsaved": true})),
         ("hub_connect", json!({"endpoint": "http://127.0.0.1:1"})),
         ("hub_catalog", json!({"projectJson": project})),
         (

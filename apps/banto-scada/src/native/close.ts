@@ -10,9 +10,9 @@
 // (`exit`, then the questions above) or stay (`cancel`). Unacknowledged,
 // the host keeps serving from the tray.
 //
-// The Editor tells the host whether it holds changes that are in no file
-// (`app_unsaved`); then the exit asks about them ("unsaved"): exit without
-// them (`discard`) or stay (`cancel`).
+// The Editor is asked at every close ("unsaved"): only it knows whether it
+// holds changes that are in no file. With none it answers `saved` and shows
+// nothing; otherwise exit without them (`discard`) or stay (`cancel`).
 //
 // #499: a `tray` the host could not carry out (no tray icon, or the window
 // would not hide) fails with the reason; the window stays, and the reason is
@@ -73,20 +73,12 @@ export interface CloseConfirmation {
   dispose(): void;
 }
 
-/** Tells the host in the order the changes happened, the last one last. */
-export function createUnsavedReport(
-  invoke: Invoke,
-): (unsaved: boolean) => void {
-  let sent: Promise<unknown> = Promise.resolve();
-  return (unsaved) => {
-    sent = sent.then(() => invoke("app_unsaved", { unsaved })).catch(() => {});
-  };
-}
-
 export function createCloseConfirmation(
   invoke: Invoke,
   listen: Listen,
   onchange: (view: CloseView) => void,
+  /** Whether closing now would lose changes. */
+  unsaved: () => boolean = () => false,
 ): CloseConfirmation {
   let view: CloseView;
   let disposed = false;
@@ -102,10 +94,22 @@ export function createCloseConfirmation(
       payload.kind in ANSWERS &&
       typeof payload.id === "number"
     ) {
-      show({ kind: payload.kind, id: payload.id });
-      void invoke("app_close_reply", { id: payload.id, reply: "shown" }).catch(
-        () => {},
-      );
+      const { id, kind } = payload;
+      const asks = kind !== "unsaved" || unsaved();
+      show(asks ? { kind, id } : undefined);
+      void invoke("app_close_reply", {
+        id,
+        reply: asks ? "shown" : "saved",
+      }).catch((error) => {
+        // Too late: the host no longer takes an answer to this question.
+        if (
+          error === "stale_prompt" &&
+          view !== undefined &&
+          "id" in view &&
+          view.id === id
+        )
+          show(undefined);
+      });
     } else if (payload?.kind === "waiting") show({ kind: "waiting" });
   }).then(
     (stop) => {

@@ -5,12 +5,16 @@
   import { Modal } from "@banto/ui";
   import { createCloseConfirmation, type CloseView } from "./close";
 
+  /** Whether closing now would lose the Editor's changes. */
+  let { unsaved }: { unsaved?: () => boolean } = $props();
+
   // The confirmation before the window closes (product-owner design §6.1).
   let view = $state<CloseView>();
   const confirmation = createCloseConfirmation(
     invoke,
     listen,
     (next) => (view = next),
+    () => unsaved?.() ?? false,
   );
   onDestroy(() => confirmation.dispose());
 </script>

@@ -2,13 +2,15 @@ import { expect, it, vi } from "vitest";
 import {
   CLOSE_EVENT,
   createCloseConfirmation,
-  createUnsavedReport,
   type ClosePrompt,
   type CloseView,
   TRAY_FAILURES,
 } from "./close";
 
-function setup(reply: (args: Record<string, unknown>) => Promise<unknown>) {
+function setup(
+  reply: (args: Record<string, unknown>) => Promise<unknown>,
+  unsaved?: () => boolean,
+) {
   let handler: ((event: { payload: ClosePrompt }) => void) | undefined;
   const unlisten = vi.fn();
   const calls: Record<string, unknown>[] = [];
@@ -23,8 +25,11 @@ function setup(reply: (args: Record<string, unknown>) => Promise<unknown>) {
     return unlisten;
   }) as Parameters<typeof createCloseConfirmation>[1];
   const views: CloseView[] = [];
-  const confirmation = createCloseConfirmation(invoke, listen, (view) =>
-    views.push(view),
+  const confirmation = createCloseConfirmation(
+    invoke,
+    listen,
+    (view) => views.push(view),
+    unsaved,
   );
   return {
     confirmation,
@@ -52,7 +57,10 @@ it("acknowledges a question at once and answers it once", async () => {
 });
 
 it("asks about unsaved changes and leaves the exit's next step to the host", async () => {
-  const t = setup(async () => null);
+  const t = setup(
+    async () => null,
+    () => true,
+  );
   await t.emit({ id: 5, kind: "unsaved" });
   expect(t.views).toEqual([{ kind: "unsaved", id: 5 }]);
   await t.confirmation.answer("exit");
@@ -62,25 +70,38 @@ it("asks about unsaved changes and leaves the exit's next step to the host", asy
   expect(t.views.at(-1)).toBeUndefined();
 });
 
-it("reports unsaved changes in order, past a failure", async () => {
-  const sent: unknown[] = [];
-  let fail: (() => void) | undefined;
-  const report = createUnsavedReport((command, args) => {
-    sent.push([command, args]);
-    return sent.length === 1
-      ? new Promise((_, reject) => (fail = () => reject("lost")))
-      : Promise.resolve(null);
-  });
-  report(true);
-  report(false);
-  await vi.waitFor(() => expect(fail).toBeDefined());
-  expect(sent).toHaveLength(1);
-  fail!();
-  await vi.waitFor(() => expect(sent).toHaveLength(2));
-  expect(sent).toEqual([
-    ["app_unsaved", { unsaved: true }],
-    ["app_unsaved", { unsaved: false }],
-  ]);
+it("reads the unsaved state when asked and shows nothing without changes", async () => {
+  let unsaved = false;
+  const t = setup(
+    async () => null,
+    () => unsaved,
+  );
+  await t.emit({ id: 5, kind: "unsaved" });
+  expect(t.views).toEqual([undefined]);
+  expect(t.calls).toEqual([{ id: 5, reply: "saved" }]);
+  // Changed right before the next close.
+  unsaved = true;
+  await t.emit({ id: 6, kind: "unsaved" });
+  expect(t.views.at(-1)).toEqual({ kind: "unsaved", id: 6 });
+  expect(t.calls.at(-1)).toEqual({ id: 6, reply: "shown" });
+});
+
+it("takes back a question the host no longer waits for", async () => {
+  const t = setup(
+    async (args) => {
+      if (args.id === 5) throw "stale_prompt";
+      return null;
+    },
+    () => true,
+  );
+  await t.emit({ id: 5, kind: "unsaved" });
+  await vi.waitFor(() => expect(t.views.at(-1)).toBeUndefined());
+  // The refusal of an older one leaves a newer question.
+  await t.emit({ id: 5, kind: "unsaved" });
+  await t.emit({ id: 6, kind: "unsaved" });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(t.views.at(-1)).toEqual({ kind: "unsaved", id: 6 });
 });
 
 it("closes the question on cancel", async () => {
