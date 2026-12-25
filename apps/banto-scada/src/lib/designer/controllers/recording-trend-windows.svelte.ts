@@ -1,6 +1,6 @@
 import type { EditCommand } from "../../editor";
 import { trendObjectDefinitionId } from "../../history/workspace-model";
-import type { Project } from "../../project";
+import type { Point, Project } from "../../project";
 import { expandProject } from "../../screen-template";
 import type { DesiredRecordingPlan } from "../../recording-plan";
 import type { TrendDefinition } from "../../trend-definitions";
@@ -29,8 +29,13 @@ export interface RecordingTrendWindowsHost {
   withScreen(id: string, action: () => void): void;
   stopPlacement(): void;
   edit(command: EditCommand, onerror: (message: string) => void): boolean;
-  /** トレンドを新しく置くときの枠（表示中の範囲に合わせる）。 */
-  trendFrame(): { x: number; y: number; width: number; height: number };
+  /** トレンドを新しく置くときの枠（`center` が無ければ表示中の範囲に合わせる）。 */
+  trendFrame(center?: Point): {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
 }
 
 export type RecordingEditRequest = {
@@ -46,6 +51,8 @@ type TrendRequest = {
   generation: number;
   screenId: string;
   definitionId?: string;
+  /** 部品として置く途中（定義が無かった）。保存したらここを中心に置く。 */
+  placeAt?: Point;
 };
 
 type HistoryPreset = {
@@ -252,7 +259,7 @@ export function createRecordingTrendWindowsController(
     return opener;
   }
 
-  function openTrendDefinitions(definitionId?: string) {
+  function openTrendDefinitions(definitionId?: string, placeAt?: Point) {
     if (
       host.mode !== "edit" ||
       host.activeDefinition ||
@@ -277,6 +284,7 @@ export function createRecordingTrendWindowsController(
         generation,
         screenId: id,
         definitionId,
+        placeAt,
       };
     });
   }
@@ -298,7 +306,7 @@ export function createRecordingTrendWindowsController(
     const request = currentTrendRequest;
     if (!request) return;
     trendError = "";
-    const frame = host.trendFrame();
+    const frame = host.trendFrame(request.placeAt);
     if (
       host.edit(
         {

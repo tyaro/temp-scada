@@ -817,7 +817,7 @@ nativeの`validate_trend_definitions(&Value)`／`TrendDefinitions::from_value`�
 
 `editor/trend-handler.ts`がsave-trend／remove-trend、`single-object-handler.ts`がmake-trend-uniqueと参照変更を扱う。finish／recordEditが候補検証・no-op・revision・Undoを維持する。`TrendDefinitionsDialog.svelte`はlocal draftと有限pen編集、`designer/controllers/recording-trend-windows.svelte.ts`（R7e2）がProject object／generation／screenを捕捉したowner（`trendRequest`・`currentTrendRequest`）とcallback（`openTrendDefinitions`・`saveTrend`・`removeTrend`）を持ち、Appは`withScreen`・`edit`・配置の枠を host で渡す。Inspectorは参照とdraft baselineを所有する。メニューは既存action生成を共用する。
 
-`TrendPainting.svelte`は値・queryを持たないSVGカード。metadataをApp→CanvasWorkspace／Minimap→Renderer→ObjectPainting／ScreenViewと、PreviewWindow→ScreenPaintingへ渡す。`clipboard.ts`はTrendを含むsystem clipboardを依存screenまで含めて拒否する。通常のduplicate／array／screen duplicateは原本参照を維持する。
+`TrendPainting.svelte`は値・queryを持たないSVGカード。metadataをApp→CanvasWorkspace／Minimap→Renderer→ObjectPainting／ScreenViewと、PreviewWindow→ScreenPaintingへ渡す。`clipboard.ts`は指すTrend定義だけを添え、`paste-handler.ts`は`trend-references.ts`で貼付け先の同じidの定義を確かめる（取り込まない）。部品パネル・右クリックからの追加は`placement-handler.ts`の`trend`、定義が無いときの案内はAppの`placePart`→`openTrendDefinitions`の`placeAt`。通常のduplicate／array／screen duplicateは原本参照を維持する。
 
 `examples/trend.project.json`と`trend-placement-cases.json`18件をTS `__fixtures__/trend-placement-cases.ts`・`project-trends.test.ts`、native `trend_project_tests.rs`で受け入れる。新規TS26／native1が原子性・意味検査・参照・共有／独立化・拒否経路を検証する。`e2e/project-trends.spec.ts`の新規6件は通常Appの保存・再読込・Undo・draft・全投影とsystem clipboard拒否を担当する。H4c3の[検索接続と寿命](../design/runtime/historian-trend-definition.md)は下記の単一workspace側で担当する。
 

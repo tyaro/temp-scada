@@ -797,7 +797,7 @@
       return !!replacement;
     },
     transition,
-    edit,
+    edit: placePart,
     visibleCenter: () => canvasWorkspace?.visibleCenter(),
     setHand: (value) => canvasWorkspace?.setHand(value),
     focusCanvas: () =>
@@ -857,6 +857,7 @@
     symbolUsage,
     type AddKind,
   } from "./lib/editor";
+  import { TREND_SIZE } from "./lib/editor/placement-handler";
   import {
     emptyHistory,
     recordEdit,
@@ -2200,8 +2201,14 @@
     withScreen,
     stopPlacement,
     edit: (command, onerror) => edit(command, undefined, onerror),
-    trendFrame: () =>
-      initialImageFrame({ width: 320, height: 120 }, screen, canvasView.bounds),
+    trendFrame: (center) =>
+      center
+        ? {
+            x: center.x - TREND_SIZE.width / 2,
+            y: center.y - TREND_SIZE.height / 2,
+            ...TREND_SIZE,
+          }
+        : initialImageFrame(TREND_SIZE, screen, canvasView.bounds),
   });
   $effect(() => {
     recordingTrend.dropStaleRecordingRequest();
@@ -2465,7 +2472,26 @@
     ];
   }
   function add(kind: AddKind) {
-    edit({ type: "add", screenId: screen.id, kind });
+    placePart({ type: "add", screenId: screen.id, kind });
+  }
+  /** `edit` と同じ。トレンドの定義が無いときだけ、置く代わりに定義の作成へ案内する。 */
+  function placePart(command: EditCommand): boolean {
+    if (
+      command.type !== "add" ||
+      command.kind !== "trend" ||
+      activeDefinition ||
+      project.trends?.length
+    )
+      return edit(command);
+    recordingTrend.openTrendDefinitions(
+      undefined,
+      command.center ??
+        canvasWorkspace?.visibleCenter() ?? {
+          x: screen.width / 2,
+          y: screen.height / 2,
+        },
+    );
+    return false;
   }
   // R7a: 種類ごとの振分けは lib/designer/form-commands.ts の登録表が持つ。
   // App は呼ぶたびに現在値を渡すだけで、状態はここに残す。
@@ -2961,7 +2987,7 @@
       },
       travel: editView.travel,
       transition,
-      edit,
+      edit: placePart,
       duplicateSelection,
       openArrayCopy: arrayCopy.open,
       removeSelection,
@@ -4350,6 +4376,7 @@
   <TrendDefinitionsDialog
     {project}
     initialId={recordingTrend.currentTrendRequest.definitionId}
+    placing={!!recordingTrend.currentTrendRequest.placeAt}
     error={recordingTrend.trendError}
     onsave={recordingTrend.saveTrend}
     onremove={recordingTrend.removeTrend}

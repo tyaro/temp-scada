@@ -11,6 +11,8 @@ const dialog = (page: Page) =>
 const card = (page: Page) => mainCanvas(page).locator("[data-trend-card]");
 const saved = async (page: Page) =>
   JSON.parse((await downloadBytes(await downloadProject(page))).toString());
+const canvasFocus = (page: Page) =>
+  page.getByLabel("キャンバス操作領域", { exact: true }).focus();
 async function open(page: Page) {
   const bar = page.getByRole("menubar");
   await bar.getByRole("menuitem", { name: "挿入", exact: true }).click();
@@ -121,9 +123,10 @@ test("invalid/dirty definition remains a draft, Escape is blocked and editor sho
   expect(await saved(page)).toEqual(before);
 });
 
-test("shared references update together, Inspector can make one independent and refuses clipboard cut", async ({
+test("shared references update together, Inspector can make one independent and a cut trend pastes back", async ({
   page,
 }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");
   await page.getByRole("button", { name: "編集", exact: true }).click();
   await openProject(page, {
@@ -161,11 +164,14 @@ test("shared references update together, Inspector can make one independent and 
     .getByRole("menuitem", { name: "編集", exact: true })
     .click();
   await page.getByRole("menuitem", { name: "切り取り", exact: true }).click();
-  await expect(page.getByTestId("project-status")).toContainText(
-    "トレンドを含むコピー・切り取りは未対応",
-  );
-  expect((await saved(page)).screens[0].objects).toEqual(
-    unique.screens[0].objects,
+  await expect(card(page)).toHaveCount(1);
+  await canvasFocus(page);
+  await page.keyboard.press("Control+v");
+  await expect(card(page)).toHaveCount(2);
+  const pasted = await saved(page);
+  expect(pasted.trends).toEqual(unique.trends);
+  expect(pasted.screens[0].objects.at(-1).shape).toEqual(
+    unique.screens[0].objects.at(-1).shape,
   );
   await page
     .getByLabel("参照するトレンド", { exact: true })
@@ -184,6 +190,120 @@ test("shared references update together, Inspector can make one independent and 
     .getByRole("button", { name: "未使用定義を削除", exact: true })
     .click();
   expect((await saved(page)).trends).toHaveLength(1);
+});
+
+const palette = (page: Page) =>
+  page.getByRole("region", { name: "部品パレット", exact: true });
+const pick = async (page: Page) => {
+  await selectPanel(page, "部品");
+  await palette(page)
+    .getByRole("searchbox", { name: "部品を検索" })
+    .fill("トレンド");
+  await palette(page)
+    .getByRole("button", { name: "トレンドを追加", exact: true })
+    .click();
+};
+
+test("the palette places a trend, leading to a definition first when there is none", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1100 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  await pick(page);
+  await expect(dialog(page).locator("[data-trend-placing]")).toContainText(
+    "選んだ位置に置きます",
+  );
+  await fill(page);
+  await dialog(page)
+    .getByRole("button", { name: "保存して配置", exact: true })
+    .click();
+  await expect(card(page)).toHaveCount(1);
+  // 定義があれば、窓を開かずに置く。
+  await pick(page);
+  await expect(card(page)).toHaveCount(2);
+  await expect(dialog(page)).toHaveCount(0);
+  const project = await saved(page);
+  expect(project.trends).toHaveLength(1);
+  for (const object of project.screens[0].objects.slice(-2))
+    expect(object.shape).toEqual({
+      type: "trend",
+      trendId: project.trends[0].id,
+    });
+  // 挿入のメニューからは案内を出さない。
+  await open(page);
+  await expect(dialog(page).locator("[data-trend-placing]")).toHaveCount(0);
+});
+
+test("the canvas menu places a trend at the clicked point, also through the definition", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1100 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  const svg = mainCanvas(page);
+  const box = (await svg.boundingBox())!;
+  const at = { x: box.width * 0.6, y: box.height * 0.93 };
+  const insert = async () => {
+    await svg.click({ button: "right", position: at });
+    await page
+      .getByRole("menuitem", { name: "トレンドを挿入", exact: true })
+      .click();
+  };
+  await insert();
+  await fill(page);
+  await dialog(page)
+    .getByRole("button", { name: "保存して配置", exact: true })
+    .click();
+  await expect(card(page)).toHaveCount(1);
+  const first = (await saved(page)).screens[0].objects.at(-1);
+  await page.getByRole("button", { name: "元に戻す", exact: true }).click();
+  await expect(card(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "やり直す", exact: true }).click();
+  await expect(card(page)).toHaveCount(1);
+  const drawn = (await card(page).boundingBox())!;
+  expect(Math.abs(drawn.x + drawn.width / 2 - box.x - at.x)).toBeLessThan(3);
+  expect(Math.abs(drawn.y + drawn.height / 2 - box.y - at.y)).toBeLessThan(3);
+  expect(first.width).toBe(320);
+});
+
+test("a trend pastes within its Project, and another Project without the definition says why", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  const load = (name: string, project: unknown) =>
+    openProject(page, {
+      name,
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(project)),
+    });
+  await load("trend.json", sample);
+  await selectPanel(page, "レイヤー");
+  await page
+    .locator(`button[data-layer-id="${sample.screens[0].objects[3].id}"]`)
+    .click();
+  await page.keyboard.press("Control+c");
+  await expect(page.getByTestId("project-status")).toContainText(
+    "コピーしました",
+  );
+  await page.keyboard.press("Control+v");
+  await expect(card(page)).toHaveCount(2);
+
+  const other: any = structuredClone(sample);
+  other.manifest.projectId = "0199f000-0000-7000-8000-0000000000aa";
+  delete other.trends;
+  other.screens[0].objects.pop();
+  // 保存してから開く（変更があると置換えの確認が出る）。
+  await saved(page);
+  await load("other.json", other);
+  await expect(card(page)).toHaveCount(0);
+  await canvasFocus(page);
+  await page.keyboard.press("Control+v");
+  await expect(page.getByTestId("project-status")).toContainText(
+    `トレンドの定義「${sample.trends[0].name}」がありません`,
+  );
+  await expect(card(page)).toHaveCount(0);
 });
 
 test("static card metadata reaches embedded, minimap and independent Popup without opening History", async ({

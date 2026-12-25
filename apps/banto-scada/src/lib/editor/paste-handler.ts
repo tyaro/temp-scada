@@ -18,6 +18,7 @@ import {
 import { parseClipboard } from "../clipboard";
 import { assertAlarmBadgePasteTarget } from "../alarm-badge";
 import { assertAlarmColorPasteTarget } from "../alarm-references";
+import { assertTrendPasteTarget } from "../trend-references";
 import { canList } from "../page-list";
 import { shapeTagBindings } from "../shape-bindings";
 import type { PasteCommand } from "./commands";
@@ -79,11 +80,12 @@ export function applyPasteCommand(
         o.shape.type === "alarmBadge" ||
         o.shape.type === "alarmBanner" ||
         o.shape.type === "eventList" ||
+        o.shape.type === "trend" ||
         shapeTagBindings(o.shape).length > 0,
     )
   )
     throw new Error(
-      "Symbol定義には埋込画面・画面切替ボタン・画面の一覧・警報の小札・警報の帯・警報の一覧・Symbol配置・タグ付きのText・液位・表を貼り付けできません",
+      "Symbol定義には埋込画面・画面切替ボタン・画面の一覧・警報の小札・警報の帯・警報の一覧・トレンド・Symbol配置・タグ付きのText・液位・表を貼り付けできません",
     );
   if (
     !Number.isFinite(command.center.x) ||
@@ -133,6 +135,14 @@ export function applyPasteCommand(
     ...objects,
     ...importedScreens.flatMap((source) => source.objects),
   ];
+  // トレンドの定義も取り込まない。貼付け先の同じ id の、今の定義を指す。
+  for (const object of importedObjects)
+    if (object.shape.type === "trend")
+      assertTrendPasteTarget(
+        object.shape.trendId,
+        fragment.project.trends ?? [],
+        next.trends ?? [],
+      );
   // 警報の定義は取り込まない。小札は貼付け先の同じ id の定義と限界を、数値の文字
   // （alarmColor）は同じ id の定義を指す。
   for (const object of importedObjects)

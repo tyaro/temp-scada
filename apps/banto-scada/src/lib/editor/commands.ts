@@ -69,7 +69,8 @@ export type AddKind =
   | "pageList"
   | "alarmBadge"
   | "alarmBanner"
-  | "eventList";
+  | "eventList"
+  | "trend";
 export interface ObjectPatch {
   translatedLabel?: string;
   translatedText?: string;

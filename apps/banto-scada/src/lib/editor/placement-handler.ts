@@ -31,6 +31,9 @@ import {
   defaultShapeLabelColor,
 } from "../shape-label";
 
+/** 新しく置くトレンドの大きさ。 */
+export const TREND_SIZE = { width: 320, height: 120 };
+
 export function applyScreenViewPlacement(
   screen: Screen | SymbolDefinition,
   command: ScreenViewPlacementCommand,
@@ -200,6 +203,21 @@ export function applyObjectCreation(
       width: 640,
       height: 240,
       shape: newEventListShape(),
+    });
+  } else if (command.kind === "trend") {
+    if (definitionId) throw new Error("Symbol定義にはトレンドを置けません");
+    // 最初の定義を指して置き、Inspector で選び直す（警報の小札と同じ）。
+    const definition = next.trends?.[0];
+    if (!definition)
+      throw new Error("トレンドを置く前に、トレンドの定義を作成してください");
+    screen.objects.push({
+      id: base.id,
+      order: base.order,
+      rotation: 0,
+      x: base.x,
+      y: base.y,
+      ...TREND_SIZE,
+      shape: { type: "trend", trendId: definition.id },
     });
   } else if (command.kind === "navButton") {
     if (definitionId)

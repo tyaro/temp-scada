@@ -52,7 +52,12 @@ function setup(
       edits.push(command);
       return true;
     },
-    trendFrame: () => ({ x: 0, y: 0, width: 320, height: 120 }),
+    trendFrame: (center) => ({
+      x: center?.x ?? 0,
+      y: center?.y ?? 0,
+      width: 320,
+      height: 120,
+    }),
   };
   const windows = createRecordingTrendWindowsController(host);
   return { windows, state, calls, edits };
@@ -109,6 +114,16 @@ describe("recording / trend windows controller", () => {
     expect(windows.trendRequest).toBeNull();
     // 閉じる遷移のため、閉じた窓の要求は残す。
     expect(windows.recordingView).toBe(recording);
+  });
+
+  it("部品として置く途中で開いた定義は、選んだ位置に置く。次に開いたときは引き継がない", () => {
+    const { windows, edits } = setup();
+    const save = () => windows.saveTrend({ id: "t" } as never, true, true);
+    windows.openTrendDefinitions(undefined, { x: 70, y: 80 });
+    save();
+    windows.openTrendDefinitions();
+    save();
+    expect(edits.map((edit: any) => edit.placement.frame.x)).toEqual([70, 0]);
   });
 
   it("トレンド定義の編集中は履歴を開かず、履歴の表示中は定義を開かない", () => {

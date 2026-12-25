@@ -99,6 +99,9 @@
         height="16"
         rx="1.5"
       /><path d="M2 8.5h20M5 12.5h14M5 16.5h14" />
+    {:else if object.shape.type === "trend"}<path
+        d="M3 4v16h18M6 16l4-5 4 3 6-8"
+      />
     {:else if object.shape.type === "clock"}<circle
         cx="12"
         cy="12"

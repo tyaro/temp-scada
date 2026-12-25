@@ -296,6 +296,13 @@
       description:
         "今出ている警報・警報の履歴・操作履歴のどれかを、窓と同じ表で出します。どれを出すかは、置いた後に Inspector の「出すもの」で選びます。枠に入らない行は中をスクロールして見ます。画面の直下にだけ置け、1つの画面に8個まで置けます。",
     },
+    {
+      kind: "trend",
+      label: "トレンドを追加",
+      keywords: "トレンド グラフ 履歴 記録 ペン 折れ線 trend chart history",
+      description:
+        "記録した値のグラフを配置します。最初のトレンド定義を指して置き、どの定義を出すかは Inspector で選びます。定義が無ければ、作成の窓を開きます。画面の直下にだけ置けます。",
+    },
   ];
   /** 置けない部品の理由。無ければ置ける。 */
   function unavailableReason(kind: AddKind): string | undefined {
@@ -324,7 +331,8 @@
             p.kind !== "pageList" &&
             p.kind !== "alarmBadge" &&
             p.kind !== "alarmBanner" &&
-            p.kind !== "eventList")) &&
+            p.kind !== "eventList" &&
+            p.kind !== "trend")) &&
         matches(p.label + " " + p.keywords),
     ),
   );
@@ -351,7 +359,8 @@
         part.kind !== "pageList" &&
         part.kind !== "alarmBadge" &&
         part.kind !== "alarmBanner" &&
-        part.kind !== "eventList",
+        part.kind !== "eventList" &&
+        part.kind !== "trend",
     ),
   );
   const objectResults = $derived(
@@ -365,7 +374,8 @@
         part.kind === "pageList" ||
         part.kind === "alarmBadge" ||
         part.kind === "alarmBanner" ||
-        part.kind === "eventList",
+        part.kind === "eventList" ||
+        part.kind === "trend",
     ),
   );
   function categoryCount(category: Category): number {
@@ -798,6 +808,9 @@
                           height="28"
                           rx="2"
                         /><path d="M6 14h48M12 21h36M12 28h36" />
+                      {:else if part.kind === "trend"}<path
+                          d="M8 6v28h46M13 27l10-10 9 7 9-14 10 7"
+                        />
                       {:else}<path d="M8 8H30V32H52" stroke-width="5" />{/if}
                     </svg>
                     <span class:sr-only={view === "icons"}>{part.label}</span>
