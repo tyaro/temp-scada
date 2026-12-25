@@ -24,6 +24,12 @@
       ).includes(normalized(query.trim())),
     ),
   );
+  /** 配置ごとの文言。一覧では 3 行で切るので、全文は title と、キーボードで選んだときの行に出す。 */
+  const textLines = (usage: SymbolUsage) =>
+    usage.texts.map(
+      ({ name, text, used }) =>
+        `${name}: ${text || "（文字を出さない）"}${used ? "" : "（定義で未使用）"}`,
+    );
   export function focus() {
     (search ?? panel)?.focus();
   }
@@ -55,7 +61,12 @@
       {#each shown as usage (usage.objectId)}
         <button
           aria-label={`${usage.screenName} の ${usage.name ? `${usage.name}（Symbol ${usage.order}）` : `Symbol ${usage.order}`} を表示`}
-          title={`${usage.name ?? ""}\n画面 ID: ${usage.screenId}\n配置 ID: ${usage.objectId}`}
+          title={[
+            usage.name ?? "",
+            ...textLines(usage),
+            `画面 ID: ${usage.screenId}`,
+            `配置 ID: ${usage.objectId}`,
+          ].join("\n")}
           aria-describedby={usage.texts.length
             ? `symbol-usage-texts-${usage.objectId}`
             : undefined}
@@ -69,12 +80,7 @@
           {#if usage.texts.length}<small
               class="texts"
               id={`symbol-usage-texts-${usage.objectId}`}
-              >{usage.texts
-                .map(
-                  ({ name, text, used }) =>
-                    `${name}: ${text || "（文字を出さない）"}${used ? "" : "（定義で未使用）"}`,
-                )
-                .join(" · ")}</small
+              >{textLines(usage).join(" · ")}</small
             >{/if}
         </button>
       {/each}
@@ -151,6 +157,10 @@
     line-clamp: 3;
     color: var(--banto-text);
     white-space: normal;
+  }
+  .usages button:focus-visible .texts {
+    -webkit-line-clamp: none;
+    line-clamp: none;
   }
   .usages button {
     display: grid;

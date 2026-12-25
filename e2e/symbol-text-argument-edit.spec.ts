@@ -407,3 +407,43 @@ for (const theme of ["light", "dark"] as const)
     await found.click();
     await expect(text).toHaveValue("第8工程へ");
   });
+
+test("使用先の一覧で、3 行に収まらない文言の全文を見る", async ({ page }) => {
+  const project = structuredClone(sample) as any;
+  const { shape } = project.screens[0].objects[1];
+  const long = `${"第1工場 東棟 2階 北側 ".repeat(12)}受入れ口`;
+  shape.textValues[destination.id].text = long;
+  await open(page, project);
+  await selectPanel(page, "プロジェクト");
+  await button(page, "共有定義：行き先の札").click({ button: "right" });
+  await page
+    .getByRole("menuitem", { name: "使用先を確認", exact: true })
+    .click();
+  const usages = page.getByRole("region", {
+    name: "共有定義の使用先",
+    exact: true,
+  });
+  await page
+    .getByLabel("共有定義の使用先を検索", { exact: true })
+    .fill("受入れ口 番号");
+  await expect(usages.getByRole("status")).toContainText("一致する使用先が");
+  await page
+    .getByLabel("共有定義の使用先を検索", { exact: true })
+    .fill("訳のある文言");
+  const row = usages.getByRole("button", { name: /を表示$/ });
+  const hidden = () =>
+    row
+      .locator("small")
+      .last()
+      .evaluate((node) => node.scrollHeight - node.clientHeight);
+  await expect(row).toHaveCount(1);
+  await expect.poll(hidden).toBeGreaterThan(5);
+  await expect(row).toHaveAttribute(
+    "title",
+    new RegExp(`行き先: ${long}\\n番号: No\\. 2\\n`),
+  );
+  // キーボードで選ぶと、行が伸びて全文が出る。
+  await page.keyboard.press("Tab");
+  await expect(row).toBeFocused();
+  await expect.poll(hidden).toBeLessThanOrEqual(1);
+});
