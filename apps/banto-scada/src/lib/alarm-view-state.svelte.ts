@@ -88,9 +88,25 @@ export function alarmCurrentListOf(
   });
 }
 
-/** 行の名前とメッセージの原文の言語。開いている Project の定義でなければ分からない（空）。 */
-export function alarmOriginalLang(): DisplayLocale | "" {
-  return snapshot?.applied?.projectId === projectId ? originalLocale : "";
+/**
+ * 警報の名前とメッセージの原文の言語。`owner`（無ければ適用中の Project）が、開いている
+ * Project でなければ分からない（空）。
+ */
+export function alarmOriginalLang(
+  owner: string | null = snapshot?.applied?.projectId ?? null,
+): DisplayLocale | "" {
+  return owner !== null && owner === projectId ? originalLocale : "";
+}
+
+/** 次にアラーム一覧の窓を開くときの表（押した部品と同じものを見せる）。 */
+let nextTab: "current" | "history" | null = null;
+export function requestAlarmListTab(tab: "current" | "history"): void {
+  nextTab = tab;
+}
+export function takeAlarmListTab(): "current" | "history" | null {
+  const tab = nextTab;
+  nextTab = null;
+  return tab;
 }
 
 export function alarmViewProjectId(): string {

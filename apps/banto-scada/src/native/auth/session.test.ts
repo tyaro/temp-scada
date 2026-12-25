@@ -17,6 +17,7 @@ import {
   needsAdminAccount,
   tagOperatorAuth,
   type AuthView,
+  viewerKey,
 } from "./session.svelte";
 
 interface Account {
@@ -656,4 +657,35 @@ it("only a logged-in account has a personal language, by its key and not its nam
   );
   expect(languagePerson({ ...ready, session: null })).toBe(undefined);
   expect(languagePerson({ status: "loading" })).toBe(undefined);
+});
+
+describe("who is looking", () => {
+  const view = (identity: Record<string, unknown>, role = "admin"): AuthView =>
+    ({
+      status: "ready",
+      phase: {},
+      session: {
+        identity: {
+          id: "1",
+          operatorKey: "a",
+          loginGeneration: 1,
+          ...identity,
+        },
+        role,
+        kind: "account",
+      },
+    }) as unknown as AuthView;
+  it("differs between accounts with the same permissions, and between logins", () => {
+    const keys = [
+      view({}),
+      view({ id: "2", operatorKey: "b" }),
+      view({ loginGeneration: 2 }),
+      view({}, "viewer"),
+      view({ alarmAck: true }, "viewer"),
+      { status: "ready", phase: {}, session: null } as unknown as AuthView,
+      { status: "loading" } as AuthView,
+    ].map(viewerKey);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(viewerKey(view({ name: "renamed" }))).toBe(keys[0]);
+  });
 });

@@ -23,6 +23,7 @@
     canRequestScadaAck,
     languagePerson,
     scadaAckGeneration,
+    viewerKey,
     tagOperatorAuth,
   } from "../auth/session.svelte";
   import {
@@ -51,6 +52,7 @@
   import { createLiveTrendState } from "../../lib/history/live-trend-state.svelte";
   import { createAlarmFeedController } from "../../lib/alarm-list/alarm-feed-controller.svelte";
   import { provideAlarmAckHost } from "../../lib/alarm-list/alarm-ack-host";
+  import { provideAlarmHistory } from "../../lib/alarm-list/alarm-history-source.svelte";
   import {
     deliveredGatePort,
     provisionalGatePort,
@@ -248,7 +250,15 @@
     snapshotCurrent: () => alarms.snapshotCurrent,
     allowScadaAck: () => canRequestScadaAck(authSession.view),
     ackGeneration: () => scadaAckGeneration(authSession.view),
+    viewer: () => viewerKey(authSession.view),
     onrefresh: () => alarms.refresh(),
+  });
+  // 画面に置く警報の履歴（置いた部品のすべてが同じ行を見る）。
+  provideAlarmHistory({
+    feed: () => alarmFeed,
+    alarms,
+    projectId: () => project?.manifest.projectId ?? "",
+    viewer: () => viewerKey(authSession.view),
   });
   let alarmListOpen = $state(false);
   let alarmSettingsOpen = $state(false);
@@ -922,6 +932,7 @@
       snapshot={alarms.snapshot}
       feed={alarmFeed}
       snapshotCurrent={alarms.snapshotCurrent}
+      viewer={viewerKey(authSession.view)}
       readError={alarms.readError}
       missed={alarms.missed}
       ondismissmissed={alarms.dismissMissed}

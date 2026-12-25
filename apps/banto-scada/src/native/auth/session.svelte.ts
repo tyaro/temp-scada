@@ -120,6 +120,29 @@ export function scadaAckGeneration(view: AuthView): number | undefined {
     return identity.ackGeneration;
 }
 /**
+ * Who is looking, by that very login: it changes with the account, a new
+ * login, the role and the permission to acknowledge. What was read or chosen
+ * for one of them is not shown to another.
+ */
+export function viewerKey(view: AuthView): string {
+  if (view.status !== "ready") return view.status;
+  const s = view.session;
+  if (!s) return "signed-out";
+  const identity = s.identity as unknown as Record<string, unknown>;
+  return JSON.stringify([
+    s.kind ?? null,
+    s.role ?? null,
+    ...[
+      "id",
+      "operatorKey",
+      "loginGeneration",
+      "ackGeneration",
+      "alarmAck",
+    ].map((key) => identity[key] ?? null),
+  ]);
+}
+
+/**
  * The logged-in person whose display language applies (project-localization
  * §4) and that very login, or `undefined`: nobody, or the login-free mode,
  * which is no person.

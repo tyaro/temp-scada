@@ -23,6 +23,10 @@ async function applyEntry(page: Page) {
       const { alarmDefinitionsApplyPort } = await import("/src/lib/alarm-definitions-apply.ts");
       const project = ${JSON.stringify(JSON.stringify(savedProject(sample)))};
       const pump = ${JSON.stringify(PUMP)};
+      const { writable, fromStore } = await import("/@id/svelte/store");
+      const viewer = writable("a");
+      const viewing = fromStore(viewer);
+      window.__login = (name) => viewer.set(name);
       const handlers = new Map();
       const state = {
         source: "alarmServer",
@@ -195,7 +199,7 @@ async function applyEntry(page: Page) {
         setSource(source) { state.source = source; fire("server_alarm_source", source); },
         release() { state.releaseApply?.(); },
       };
-      mount(App, {target: document.getElementById("app"), props: { projectFileService }});`;
+      mount(App, {target: document.getElementById("app"), props: { projectFileService, get viewerKey() {return viewing.current;} }});`;
     await route.fulfill({ response, body: original.replace(mount, injected) });
   });
 }
@@ -398,6 +402,21 @@ test("another Project's version is taken over after a confirm that says its occu
   );
   expect(await mock<unknown[]>(page, "state.takeovers")).toHaveLength(1);
   expect(await mock<unknown[]>(page, "state.applies")).toHaveLength(0);
+});
+
+test("switching the account closes the login dialog and drops what was typed", async ({
+  page,
+}) => {
+  await open(page);
+  await applyButton(page).click();
+  await loginDialog(page).getByLabel("利用者名").fill("eng");
+  await loginDialog(page).getByLabel("パスワード").fill("pw");
+  await page.evaluate(() => (window as any).__login("b"));
+  await expect(loginDialog(page)).toHaveCount(0);
+  await applyButton(page).click();
+  await expect(loginDialog(page).getByLabel("利用者名")).toHaveValue("");
+  await expect(loginDialog(page).getByLabel("パスワード")).toHaveValue("");
+  expect(await mock<unknown[]>(page, "state.logins")).toHaveLength(0);
 });
 
 test("a connection change closes the login dialog and discards an apply answer", async ({

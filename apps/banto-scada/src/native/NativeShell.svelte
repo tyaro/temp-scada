@@ -24,6 +24,7 @@
     canChangeSettings,
     canRequestScadaAck,
     scadaAckGeneration,
+    viewerKey,
   } from "./auth/session.svelte";
   import ServerEntry from "./server/ServerEntry.svelte";
   import HubApplySection from "./server/HubApplySection.svelte";
@@ -423,6 +424,7 @@
 <App
   allowScadaAck={canRequestScadaAck(authSession.view)}
   ackGeneration={scadaAckGeneration(authSession.view)}
+  viewerKey={viewerKey(authSession.view)}
   readSource={sources?.readSource}
   catalogSource={sources?.catalogSource}
   {historyService}

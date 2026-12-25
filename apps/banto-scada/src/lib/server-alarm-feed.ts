@@ -672,8 +672,6 @@ export function serverAlarmFeed(
 ): AlarmFeed {
   /** 最後に読んだ写しの適用の Project（履歴を警報の id で絞るとき）。 */
   let appliedProject: string | null = null;
-  /** 履歴の最初の頁の identity（connectionId / historyId）。続きはこれと同じときだけ。 */
-  let historyIdentity: string | null = null;
   const missed = new MissedNotifications();
   return {
     async snapshot() {
@@ -706,15 +704,12 @@ export function serverAlarmFeed(
       const page = (await invoke("server_alarm_history", {
         query: serverHistoryQuery(query, appliedProject),
       })) as ServerAlarmHistory;
-      const identity = `${page.connectionId}/${page.historyId}`;
-      if (query.beforeSeq === null) {
-        historyIdentity = identity;
-      } else if (historyIdentity !== identity) {
-        // 履歴が作り直された（§5.3）。別の履歴の続きとしてつながない。
-        historyIdentity = null;
+      // 続きは、照会した側が持つ行と同じ履歴のときだけ（窓と画面の部品が同じ feed を
+      // 使うので、feed では覚えない）。作り直された履歴はつながない（§5.3）。
+      const historyId = `${page.connectionId}/${page.historyId}`;
+      if (query.beforeSeq !== null && query.historyId !== historyId)
         throw new ServerAlarmHistoryChanged();
-      }
-      return page.events.map(eventReadOf);
+      return page.events.map((row) => ({ ...eventReadOf(row), historyId }));
     },
     async ack(items, target) {
       // 表示中の回だけを、その行を出した snapshot の接続と画面が見ていたログインで

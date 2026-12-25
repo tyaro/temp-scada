@@ -2610,6 +2610,94 @@
       ],
       "additionalProperties": false
     },
+    "eventListTitle": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "maxLength": 200,
+          "not": { "pattern": "[\\n\\r\\u2028\\u2029]" }
+        },
+        "textTranslations": { "$ref": "#/$defs/shapeTextTranslations" }
+      },
+      "required": ["text"],
+      "additionalProperties": false
+    },
+    "eventListStyle": {
+      "type": "object",
+      "properties": {
+        "fontSize": { "type": "number", "exclusiveMinimum": 0, "maximum": 512 }
+      },
+      "required": ["fontSize"],
+      "additionalProperties": false
+    },
+    "alarmCurrentShape": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "eventList" },
+        "source": { "const": "alarmCurrent" },
+        "ack": { "const": true },
+        "title": { "$ref": "#/$defs/eventListTitle" },
+        "columns": {
+          "type": "array",
+          "maxItems": 7,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "state",
+              "severity",
+              "time",
+              "name",
+              "limit",
+              "message",
+              "unavailable"
+            ]
+          },
+          "allOf": [
+            { "contains": { "const": "state" } },
+            { "contains": { "const": "name" } }
+          ]
+        },
+        "style": { "$ref": "#/$defs/eventListStyle" }
+      },
+      "required": ["type", "source", "columns", "style"],
+      "additionalProperties": false
+    },
+    "alarmHistoryShape": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "eventList" },
+        "source": { "const": "alarmHistory" },
+        "title": { "$ref": "#/$defs/eventListTitle" },
+        "columns": {
+          "type": "array",
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "time",
+              "kind",
+              "alarmId",
+              "name",
+              "limit",
+              "judgedLimit",
+              "value",
+              "sourceTime",
+              "message",
+              "note"
+            ]
+          },
+          "allOf": [
+            { "contains": { "const": "time" } },
+            { "contains": { "const": "kind" } },
+            { "contains": { "const": "name" } }
+          ]
+        },
+        "style": { "$ref": "#/$defs/eventListStyle" }
+      },
+      "required": ["type", "source", "columns", "style"],
+      "additionalProperties": false
+    },
     "eventListInstance": {
       "type": "object",
       "properties": {
@@ -2636,61 +2724,10 @@
           "exclusiveMinimum": 0
         },
         "shape": {
-          "type": "object",
-          "properties": {
-            "type": {
-              "const": "eventList"
-            },
-            "source": { "enum": ["alarmCurrent"] },
-            "ack": { "const": true },
-            "title": {
-              "type": "object",
-              "properties": {
-                "text": {
-                  "type": "string",
-                  "maxLength": 200,
-                  "not": { "pattern": "[\\n\\r\\u2028\\u2029]" }
-                },
-                "textTranslations": { "$ref": "#/$defs/shapeTextTranslations" }
-              },
-              "required": ["text"],
-              "additionalProperties": false
-            },
-            "columns": {
-              "type": "array",
-              "maxItems": 7,
-              "uniqueItems": true,
-              "items": {
-                "enum": [
-                  "state",
-                  "severity",
-                  "time",
-                  "name",
-                  "limit",
-                  "message",
-                  "unavailable"
-                ]
-              },
-              "allOf": [
-                { "contains": { "const": "state" } },
-                { "contains": { "const": "name" } }
-              ]
-            },
-            "style": {
-              "type": "object",
-              "properties": {
-                "fontSize": {
-                  "type": "number",
-                  "exclusiveMinimum": 0,
-                  "maximum": 512
-                }
-              },
-              "required": ["fontSize"],
-              "additionalProperties": false
-            }
-          },
-          "required": ["type", "source", "columns", "style"],
-          "additionalProperties": false
+          "oneOf": [
+            { "$ref": "#/$defs/alarmCurrentShape" },
+            { "$ref": "#/$defs/alarmHistoryShape" }
+          ]
         },
         "name": {
           "$ref": "#/$defs/placementName"

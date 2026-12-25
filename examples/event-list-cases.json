@@ -406,5 +406,193 @@
         "ack": false
       }
     }
+  },
+  {
+    "name": "history with the required columns",
+    "target": "/screens/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c201",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmHistory",
+        "columns": ["time", "kind", "name"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "history with every column",
+    "target": "/screens/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c202",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmHistory",
+        "columns": [
+          "time",
+          "kind",
+          "alarmId",
+          "name",
+          "limit",
+          "judgedLimit",
+          "value",
+          "sourceTime",
+          "message",
+          "note"
+        ],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "history without the time",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c203",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmHistory",
+        "columns": ["kind", "name"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "history without the kind",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c204",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmHistory",
+        "columns": ["time", "name"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "history without the name",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c205",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmHistory",
+        "columns": ["time", "kind"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "history with a column of the current alarms",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c206",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmHistory",
+        "columns": ["time", "kind", "name", "state"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "history cannot ACK",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c207",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmHistory",
+        "columns": ["time", "kind", "name"],
+        "style": {
+          "fontSize": 14
+        },
+        "ack": true
+      }
+    }
+  },
+  {
+    "name": "the current alarms with a column of the history",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c001",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": ["state", "name", "kind"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
   }
 ]

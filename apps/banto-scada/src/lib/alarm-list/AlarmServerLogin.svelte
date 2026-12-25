@@ -20,6 +20,7 @@
     port,
     connectionId,
     need,
+    viewer,
     user = "",
     onlogin,
     onclose,
@@ -32,6 +33,8 @@
     /** 小窓を開いたときの接続。null なら送らない。 */
     connectionId: string | null;
     need: AlarmLoginNeed;
+    /** 見ている利用者とログインの印。替われば入れた値を捨て、送信中の応答で画面を変えない。 */
+    viewer: string;
     /** 開いたときに入れておく利用者名。 */
     user?: string;
     /** ログインできた後（応答の値は使わず、今のセッションを読み直す）。 */
@@ -52,12 +55,29 @@
   let loginIssue = $state.raw<{ code: string; need: AlarmLoginNeed } | null>(
     null,
   );
+  /** 小窓を開くか、見ている利用者が替わるたびに増える番号。違えば前の人・前の回の応答。 */
+  let attempt = 0;
+  // svelte-ignore state_referenced_locally
+  let shownViewer = viewer;
+  $effect.pre(() => {
+    if (viewer === shownViewer) return;
+    shownViewer = viewer;
+    attempt += 1;
+    loginUser = "";
+    loginPassword = "";
+    loginIssue = null;
+    loginBusy = false;
+  });
   let wasOpen = false;
   $effect.pre(() => {
     if (open === wasOpen) return;
     wasOpen = open;
     // 開くたびに入れ直し、閉じたら入れたパスワードを捨てる。
-    if (open) loginUser = user || loginUser;
+    if (open) {
+      attempt += 1;
+      loginBusy = false;
+      loginUser = user || loginUser;
+    }
     loginPassword = "";
     loginIssue = null;
   });
@@ -72,19 +92,23 @@
     }
     loginBusy = true;
     loginIssue = null;
+    const mine = attempt;
     try {
       await port.login(loginUser.trim(), loginPassword, connection, need);
       // 応答の値は使わず、今のセッションを読み直す（応答を待つ間に別の窓のログアウト・
       // 別のログインが先に知らされていれば、古い応答で上書きしない。#548 オーナー）。
       await onlogin();
-      onclose();
+      if (mine === attempt) onclose();
     } catch (error) {
+      if (mine !== attempt) return;
       const code = alarmErrorCode(error);
       loginIssue = { code, need };
       onerror?.(code);
     } finally {
-      loginPassword = "";
-      loginBusy = false;
+      if (mine === attempt) {
+        loginPassword = "";
+        loginBusy = false;
+      }
     }
   }
 </script>

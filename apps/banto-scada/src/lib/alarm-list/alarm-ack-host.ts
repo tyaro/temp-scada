@@ -15,6 +15,8 @@ export interface AlarmAckHost {
   snapshotCurrent: () => boolean;
   allowScadaAck: () => boolean;
   ackGeneration: () => number | undefined;
+  /** 見ている利用者とログインの印。 */
+  viewer: () => string;
   onrefresh: () => void;
 }
 const key = Symbol("alarm ack host");
@@ -59,5 +61,6 @@ export function alarmAckScope(host: AlarmAckHost, projectId: string): string {
     snapshot?.engine?.session.generation ?? null,
     host.allowScadaAck(),
     host.ackGeneration() ?? null,
+    host.viewer(),
   ]);
 }

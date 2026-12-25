@@ -7,7 +7,11 @@ import { objectFormCommand } from "./designer/forms/object-form";
 import { objectFormValues } from "./designer/numeric-properties";
 import { applyCommand } from "./editor";
 import type { ObjectPatch } from "./editor/commands";
-import { newEventListShape, outsideUnacked } from "./event-list";
+import {
+  EVENT_LIST_SOURCES,
+  newEventListShape,
+  outsideUnacked,
+} from "./event-list";
 import { canFlip } from "./flip";
 import { displayProject } from "./project-display";
 import { parseProject, serializeProject, type Project } from "./project";
@@ -113,6 +117,48 @@ describe("event list editing", () => {
     );
   });
 
+  it("switches to the history and back with the defaults, keeping the title", () => {
+    const titled = added();
+    (last(titled).shape as any).title = { text: "炉" };
+    const history = update(titled, { eventListSource: "alarmHistory" });
+    expect(last(history).shape).toEqual({
+      type: "eventList",
+      source: "alarmHistory",
+      title: { text: "炉" },
+      columns: ["time", "kind", "name", "message", "note"],
+      style: { fontSize: 14 },
+    });
+    expect(parseProject(serializeProject(history))).toEqual(history);
+    expect(
+      last(update(history, { eventListColumns: ["name", "kind", "time"] }))
+        .shape,
+    ).toMatchObject({ columns: ["name", "kind", "time"] });
+    for (const patch of [
+      { eventListColumns: ["name", "kind", "time", "state"] },
+      { eventListColumns: ["name", "kind"] },
+      { eventListAck: true },
+    ] as ObjectPatch[])
+      expect(() => update(history, patch)).toThrow();
+    // 同じものを選び直しても、列を戻さない。
+    const same = update(
+      update(titled, { eventListColumns: ["name", "state"] }),
+      {
+        eventListSource: "alarmCurrent",
+      },
+    );
+    expect(last(same).shape).toMatchObject({ columns: ["name", "state"] });
+    expect(
+      last(update(history, { eventListSource: "alarmCurrent" })).shape,
+    ).toEqual(last(titled).shape);
+  });
+
+  it("offers every column of the source, and the required ones", () => {
+    for (const { columns, required } of Object.values(EVENT_LIST_SOURCES))
+      expect(columns.map(([column]) => column)).toEqual(
+        expect.arrayContaining([...required]),
+      );
+  });
+
   it("applies the Inspector form to the title, its translation and the size", () => {
     const next = added();
     const run = (project: Project, values: Record<string, string>) => {
@@ -207,7 +253,12 @@ describe("the scope of a selection", () => {
   };
   const scope = (
     change: (value: any) => void = () => {},
-    { allow = true, user = 1 as number | null, project = "p" } = {},
+    {
+      allow = true,
+      user = 1 as number | null,
+      project = "p",
+      viewer = "a",
+    } = {},
   ) => {
     const value = structuredClone(snapshot);
     change(value);
@@ -218,6 +269,7 @@ describe("the scope of a selection", () => {
         snapshotCurrent: () => true,
         allowScadaAck: () => allow,
         ackGeneration: () => user ?? undefined,
+        viewer: () => viewer,
         onrefresh: () => {},
       },
       project,
@@ -234,6 +286,7 @@ describe("the scope of a selection", () => {
     ["Engine", scope((v) => (v.engine.session.id = "t"))],
     ["generation", scope((v) => (v.engine.session.generation = 2))],
     ["user", scope(undefined, { user: 2 })],
+    ["account without an ACK generation", scope(undefined, { viewer: "b" })],
     ["logout", scope(undefined, { user: null })],
     ["permission", scope(undefined, { allow: false })],
   ])("changes with the %s", (_, changed) => {

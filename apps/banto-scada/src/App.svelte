@@ -40,6 +40,7 @@
     alarmFeed: alarmFeedProp,
     allowScadaAck,
     ackGeneration,
+    viewerKey = "",
     startup,
     liveTrend,
   }: {
@@ -64,6 +65,8 @@
     alarmFeed?: AlarmFeed;
     allowScadaAck?: boolean;
     ackGeneration?: number;
+    /** 見ている利用者とログインの印（履歴と ACK の選択を、別の人へ残さない）。 */
+    viewerKey?: string;
     /** 起動時に開く Project と表示（Pages のデモの入口）。起動時に一度だけ読む。
      * 無ければ最小サンプルを表示プレビューで開く。 */
     startup?: { project: Project; view?: "edit" | "preview" | "operator" };
@@ -77,6 +80,7 @@
   import { setAlarmViewProject } from "./lib/alarm-view-state.svelte";
   import { createAlarmFeedController } from "./lib/alarm-list/alarm-feed-controller.svelte";
   import { provideAlarmAckHost } from "./lib/alarm-list/alarm-ack-host";
+  import { provideAlarmHistory } from "./lib/alarm-list/alarm-history-source.svelte";
   import {
     chooseAlarmFeed,
     followAlarmSource,
@@ -1685,7 +1689,15 @@
     snapshotCurrent: () => alarms.snapshotCurrent,
     allowScadaAck: () => !!allowScadaAck,
     ackGeneration: () => ackGeneration,
+    viewer: () => viewerKey,
     onrefresh: () => alarms.refresh(),
+  });
+  // 画面に置く警報の履歴（置いた部品のすべてが同じ行を見る）。
+  provideAlarmHistory({
+    feed: () => alarmFeed,
+    alarms,
+    projectId: () => project.manifest.projectId,
+    viewer: () => viewerKey,
   });
   const refreshAlarm = alarms.refresh;
   const silenceBuzzer = alarms.silenceBuzzer;
@@ -3891,6 +3903,7 @@
                     saves={projectFiles.fileSaves}
                     unsaved={projectChanged || drafts.dirty}
                     {alarmSource}
+                    viewer={viewerKey}
                     onproblems={(rows) => (alarmProblemRows = rows)}
                   />
                 {/if}
@@ -4417,6 +4430,7 @@
     snapshot={alarmSnapshot}
     feed={alarmFeed}
     snapshotCurrent={alarms.snapshotCurrent}
+    viewer={viewerKey}
     readError={alarms.readError}
     missed={alarms.missed}
     ondismissmissed={alarms.dismissMissed}

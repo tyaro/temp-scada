@@ -364,5 +364,15 @@
   "event_list_brief_active": "Active alarms",
   "event_list_brief_none": "No alarms",
   "event_list_ack": "ACK {count} selected",
-  "event_list_ack_in_list": "On this terminal, ACK from Open list"
+  "event_list_ack_in_list": "On this terminal, ACK from Open list",
+  "event_list_latest": "Latest {count}",
+  "event_list_new": "{count} new events",
+  "event_list_new_at_least": "{count} or more new events (some between are not shown)",
+  "event_list_new_unknown": "There are new events (number not known)",
+  "event_list_stale": "Not updating (last read {time})",
+  "event_list_no_answer": "The history does not answer",
+  "event_list_loading": "Loading…",
+  "event_list_history_unavailable": "The alarm history is not available on this terminal",
+  "event_list_brief_stale": "Not updating",
+  "event_list_brief_small": "Frame too small"
 }

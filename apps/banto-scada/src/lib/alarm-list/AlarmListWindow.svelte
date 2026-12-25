@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { takeAlarmListTab } from "../alarm-view-state.svelte";
   import { untrack } from "svelte";
   import { Modal } from "@banto/ui";
   import AlarmServerLogin from "./AlarmServerLogin.svelte";
@@ -63,6 +64,7 @@
     gate,
     sharedProvisional = false,
     snapshotCurrent,
+    viewer,
     allowScadaAck = false,
     ackGeneration,
     locale = null,
@@ -74,6 +76,8 @@
     readError?: string | null;
     /** `snapshot` が今の `feed` から取ったもの。違う間は ACK を送らない。 */
     snapshotCurrent: boolean;
+    /** 見ている利用者とログインの印。替わったら、履歴の行・選択・ACK の結果を捨てる。 */
+    viewer: string;
     /** この端末の取りこぼしの間（#480 P6b-2c）。消すか履歴を開くまで出す。 */
     missed?: { readonly fromMs: number; readonly toMs: number } | null;
     ondismissmissed?: () => void;
@@ -183,6 +187,7 @@
   const currentOwner = $derived({
     window: historyWindow,
     feed,
+    viewer,
     projectId: historyProject,
     hubId: historyHub,
     connectionId: historyConnection,
@@ -203,6 +208,12 @@
   });
   /** 自動で照会した照会先。照会先ごとに 1 回だけ自動で照会する（失敗で繰り返さない）。 */
   let historyAutoOwner: HistoryOwner | null = null;
+  // 画面の部品の「一覧を開く」は、その部品と同じ表を開く。
+  $effect(() => {
+    if (!open) return;
+    const next = takeAlarmListTab();
+    if (next) untrack(() => showTab(next));
+  });
   // 「履歴」タブを開いていて、まだ行の無い照会先なら照会する。前の照会先の照会が
   // 終わるのを待ってから始める（historyBusy が下りると再評価される）。窓を閉じて
   // いる間に照会先が変わった場合も、履歴タブのまま開き直したときに照会する。
@@ -233,6 +244,7 @@
     allowScadaAck: () => allowScadaAck,
     ackGeneration: () => ackGeneration,
     onrefresh: () => onrefresh(),
+    scope: () => viewer,
   });
 
   async function loadHistory(
@@ -240,14 +252,18 @@
     again: { from: string; to: string; kind: string } | null = null,
   ) {
     if (!feed?.history || historyBusy) return;
-    const before = more ? (historyReads.at(-1)?.read.seq ?? null) : null;
+    const last = more ? historyReads.at(-1)?.read : undefined;
     // 続きと取り直しは最後に照会した条件で取る（入力欄を変えただけでは別の照会と混ぜない）。
     const filters =
       again ??
       (more && historySubmitted
         ? historySubmitted
         : { from: historyFrom, to: historyTo, kind: historyKind });
-    const built = alarmHistoryQuery(filters, before);
+    const built = alarmHistoryQuery(
+      filters,
+      last?.seq ?? null,
+      last?.historyId,
+    );
     if ("issue" in built) {
       historyIssue = built.issue;
       return;
@@ -613,7 +629,9 @@
             </p>{/if}
           <AlarmHistoryTable
             rows={historyRows}
-            loaded={historyLoaded}
+            empty={historyLoaded
+              ? m.alarm_history_empty({}, { locale: ui })
+              : ""}
             locale={ui}
           />
           {#if historyMore}
@@ -634,6 +652,7 @@
   open={ack.loginOpen}
   port={sessionPort}
   connectionId={ack.loginConnection}
+  {viewer}
   need={snapshot?.server?.scadaAck ? "scada" : "ack"}
   user={session?.viewer ? "" : (session?.username ?? "")}
   onlogin={() => sessionView.read()}

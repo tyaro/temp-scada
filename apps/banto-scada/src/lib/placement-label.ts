@@ -1,3 +1,4 @@
+import { EVENT_LIST_SOURCES } from "./event-list";
 import type { ScreenObject, SymbolDefinition } from "./project";
 
 /** Display labels never participate in reference resolution or object identity. */
@@ -34,7 +35,7 @@ export function placementLabel(
                         : object.shape.type === "alarmBanner"
                           ? "警報の帯"
                           : object.shape.type === "eventList"
-                            ? "警報の一覧"
+                            ? EVENT_LIST_SOURCES[object.shape.source].title
                             : object.shape.type;
   return `${kind} · ${object.order}`;
 }

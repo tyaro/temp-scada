@@ -27,6 +27,10 @@ async function serverFeedEntry(
     expect(original).toMatch(mount);
     const injected = `
       const { serverAlarmFeed } = await import("/src/lib/server-alarm-feed.ts");
+      const { writable, fromStore } = await import("/@id/svelte/store");
+      const viewer = writable("a");
+      const viewing = fromStore(viewer);
+      window.__login = (name) => viewer.set(name);
       const handlers = new Map();
       const state = {
         snapshot: { source: "alarmServer", status: null, connected: false, current: false,
@@ -88,6 +92,11 @@ async function serverFeedEntry(
           if (args.connectionId !== state.connection)
             throw { code: "alarm_connection_changed", message: "x" };
           state.logins.push({ username: args.username, need: args.need });
+          if (state.holdNextLogin) {
+            // このログインの応答を、試験が放すまで止める。
+            state.holdNextLogin = false;
+            await new Promise((resolve) => { state.releaseLogin = resolve; });
+          }
           if (args.need !== "viewer" && args.password !== "pw") throw { code: "alarm_login_failed", message: "x" };
           const answer = { username: args.username, viewer: args.need === "viewer", canAck: true, canDefine: false,
                            connectionId: state.connection, generation: ++state.generation };
@@ -183,6 +192,8 @@ async function serverFeedEntry(
         holdNextRead() { state.holdNextRead = true; state.releaseRead = null; },
         readHeld: () => !!state.releaseRead,
         holdNextAck(result) { state.holdNextAck = true; state.ackResult = result; },
+        holdNextLogin() { state.holdNextLogin = true; },
+        releaseLogin() { state.releaseLogin(); },
         releaseAck() { state.releaseAck?.(); },
         releaseRead() { state.releaseRead?.(); },
         loginElsewhereDuringLogout() { state.loginElsewhereDuringLogout = true; },
@@ -190,7 +201,7 @@ async function serverFeedEntry(
         viewers: () => state.viewers.size,
         logouts: () => state.logouts,
       };
-      mount(App, {target: document.getElementById("app"), props: {allowScadaAck:${allowScadaAck},ackGeneration:${ackGeneration},alarmFeed: serverAlarmFeed(invoke, listen)}});`;
+      mount(App, {target: document.getElementById("app"), props: {get viewerKey() {return viewing.current;},allowScadaAck:${allowScadaAck},ackGeneration:${ackGeneration},alarmFeed: serverAlarmFeed(invoke, listen)}});`;
     await route.fulfill({ response, body: original.replace(mount, injected) });
   });
 }
@@ -436,14 +447,14 @@ test("a history recreated while paging is read again from the top and says so", 
   expect(queries.at(-1).kind).toEqual(queries[0].kind);
 });
 
-async function openPreview(page: Page) {
+async function openPreview(page: Page, value: unknown = project()) {
   await serverFeedEntry(page);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
   await openProject(page, {
     name: "process.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(project())),
+    buffer: Buffer.from(JSON.stringify(value)),
   });
   await page
     .getByRole("button", { name: "表示プレビュー", exact: true })
@@ -452,6 +463,78 @@ async function openPreview(page: Page) {
 
 const setSnapshot = (page: Page, value: unknown) =>
   page.evaluate((v) => (window as any).__serverAlarm.setSnapshot(v), value);
+
+test("a list on the screen rereading the history does not hide its recreation from the window", async ({
+  page,
+}) => {
+  const value = project() as any;
+  value.manifest.schemaVersion = value.manifest.minRuntimeVersion = "0.38.0";
+  value.screens[0].objects.push({
+    id: "0199f6aa-0000-7000-8000-00000000e003",
+    order: 995,
+    x: 0,
+    y: 0,
+    width: 700,
+    height: 200,
+    rotation: 0,
+    shape: {
+      type: "eventList",
+      source: "alarmHistory",
+      columns: ["time", "kind", "name"],
+      style: { fontSize: 14 },
+    },
+  });
+  await page.clock.install();
+  await openPreview(page, value);
+  await setSnapshot(
+    page,
+    snapshot([condition(PUMP, "active_acked", "pump", 1)]),
+  );
+  const events = (seq: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      seq: seq - i,
+      event_id: String(seq - i),
+      wall_time_ms: Date.UTC(2026, 11, 10),
+      kind: "definitionsApplied",
+      alarm_id: null,
+      project_id: PROJECT,
+      detail: {},
+    }));
+  const setHistory = (rows: unknown, id: string) =>
+    page.evaluate(
+      ([rows, id]) => (window as any).__serverAlarm.setHistory(rows, id),
+      [rows, id] as const,
+    );
+  await setHistory(events(300, 150), "h1");
+  await page.clock.runFor(30_000);
+  const part = page.locator('[data-event-list="alarmHistory"]');
+  await expect(part.locator("[data-alarm-event]")).toHaveCount(100);
+  // 下を見ていても、作り直された履歴と前の行を並べない。
+  await part.getByRole("group").evaluate((node) => (node.scrollTop = 200));
+  await part.getByRole("button", { name: "一覧を開く" }).click();
+  const history = dialog(page).locator("[data-alarm-event]");
+  await expect(history).toHaveCount(100);
+  await setHistory(events(230, 60), "h2");
+  await page.clock.runFor(30_000);
+  await expect(part.locator("[data-alarm-event]")).toHaveCount(60);
+  await expect(history).toHaveCount(100);
+  await dialog(page).getByRole("button", { name: "続きを読む" }).click();
+  await expect(history).toHaveCount(60);
+  await expect(history.first()).toHaveAttribute("data-alarm-event", "230");
+  await expect(dialog(page).locator("[data-history-replaced]")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // 作り直された履歴が空でも、前の行を残さない。
+  await part.getByRole("group").evaluate((node) => (node.scrollTop = 200));
+  await setHistory([], "h3");
+  await page.clock.runFor(30_000);
+  await expect(part.locator("[data-alarm-event]")).toHaveCount(0);
+  await expect(part).toContainText("該当する警報イベントはありません");
+  await setHistory(events(1, 1), "h3");
+  await page.clock.runFor(30_000);
+  await expect(part.locator("[data-alarm-event]")).toHaveCount(1);
+  await expect(part.locator("[data-event-list-new]")).toHaveCount(0);
+});
 
 test("a Hub switch during history recovery discards the delayed first page", async ({
   page,
@@ -713,6 +796,69 @@ test("a row changed while unavailable is marked (P6b-2c)", async ({ page }) => {
 
 const login = (page: Page) =>
   page.getByRole("dialog", { name: "警報サーバーへのログイン" });
+
+test("switching the account closes the login dialog, and the previous one's answer does not touch the next", async ({
+  page,
+}) => {
+  await openPreview(page);
+  await setSnapshot(
+    page,
+    snapshot([condition(PUMP, "active_unacked", "P-01 server", 1)]),
+  );
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  const open = () =>
+    dialog(page)
+      .getByRole("button", { name: "すべて ACK", exact: true })
+      .click();
+  const user = login(page).getByLabel("利用者名");
+  const password = login(page).getByLabel("パスワード");
+  const submit = login(page).getByRole("button", {
+    name: "ログイン",
+    exact: true,
+  });
+  const viewer = (name: string) =>
+    page.evaluate((name) => (window as any).__login(name), name);
+
+  // 送る前: 小窓を閉じ、入れた利用者名とパスワードを残さない。
+  await open();
+  await user.fill("op");
+  await password.fill("pw");
+  await viewer("b");
+  await expect(login(page)).toBeHidden();
+  await open();
+  await expect(user).toHaveValue("");
+  await expect(password).toHaveValue("");
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.logins()),
+  ).toEqual([]);
+
+  // 送信中: 断られた応答も通った応答も、次の人の小窓を変えない。
+  for (const [secret, next] of [
+    ["wrong", "c"],
+    ["pw", "d"],
+  ]) {
+    await user.fill("op");
+    await password.fill(secret);
+    await page.evaluate(() => (window as any).__serverAlarm.holdNextLogin());
+    await submit.click();
+    await expect(submit).toBeDisabled();
+    await viewer(next);
+    await expect(login(page)).toBeHidden();
+    await open();
+    await user.fill("boss");
+    await password.fill("typed");
+    await expect(submit).toBeEnabled();
+    await page.evaluate(async () => {
+      (window as any).__serverAlarm.releaseLogin();
+      await new Promise((done) => setTimeout(done, 100));
+    });
+    await expect(login(page)).toBeVisible();
+    await expect(login(page).getByRole("alert")).toHaveCount(0);
+    await expect(user).toHaveValue("boss");
+    await expect(password).toHaveValue("typed");
+    await expect(submit).toBeEnabled();
+  }
+});
 
 test("an ACK without a login asks for one and sends only on the next press (P6b-3)", async ({
   page,
