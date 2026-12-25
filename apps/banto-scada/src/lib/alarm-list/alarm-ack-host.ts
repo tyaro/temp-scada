@@ -11,6 +11,8 @@ import type { AlarmSessionView } from "./alarm-session-view.svelte";
 export interface AlarmAckHost {
   feed: () => AlarmFeed | undefined;
   snapshot: () => AlarmSnapshot | null;
+  /** `snapshot` が今の `feed` から取ったもの。 */
+  snapshotCurrent: () => boolean;
   allowScadaAck: () => boolean;
   ackGeneration: () => number | undefined;
   onrefresh: () => void;

@@ -72,6 +72,7 @@
     open: () => !!shape.ack && !sample,
     feed: () => host?.feed(),
     snapshot: () => host?.snapshot() ?? null,
+    ready: () => ackable && host?.snapshotCurrent() === true,
     current: () => current,
     currentLang: alarmOriginalLang,
     sessionView: NO_ALARM_SESSION,
@@ -107,8 +108,9 @@
   );
   function sendAck(event: MouseEvent) {
     event.stopPropagation();
-    // 表を出せない枠では、見えない選択を送らない。
-    if (!root?.hasAttribute("data-cramped")) void ack.send(false);
+    // 選択の欄を出していない所と、表を出せない枠では送らない。
+    if (selection !== ack || root?.hasAttribute("data-cramped")) return;
+    void ack.send(false);
   }
 
   /** 理由と件数も入らない枠で、代わりに出す一言（重いものを先に）。 */

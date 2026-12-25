@@ -1682,6 +1682,7 @@
   provideAlarmAckHost({
     feed: () => alarmFeed,
     snapshot: () => alarms.snapshot,
+    snapshotCurrent: () => alarms.snapshotCurrent,
     allowScadaAck: () => !!allowScadaAck,
     ackGeneration: () => ackGeneration,
     onrefresh: () => alarms.refresh(),
@@ -4415,6 +4416,7 @@
     originalLocale={project.localization?.defaultLocale}
     snapshot={alarmSnapshot}
     feed={alarmFeed}
+    snapshotCurrent={alarms.snapshotCurrent}
     readError={alarms.readError}
     missed={alarms.missed}
     ondismissmissed={alarms.dismissMissed}

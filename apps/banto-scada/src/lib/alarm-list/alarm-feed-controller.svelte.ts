@@ -58,6 +58,8 @@ export function createAlarmFeedController(options: {
   const locale = $derived(options.locale?.() ?? "ja");
   let queue: AlarmRefreshQueue<AlarmSnapshot> | null = null;
   let snapshot = $state<AlarmSnapshot | null>(null);
+  /** `snapshot` を取った feed。feed が替わってから取り直すまでは null（前の feed の写しが残る）。 */
+  let snapshotFeed = $state.raw<AlarmFeed | null>(null);
   let readError = $state<string | null>(null);
   let subscribeError = $state<string | null>(null);
   /** 購読が張れていなければ張り直す（feed ごとの effect が入れる）。 */
@@ -119,6 +121,7 @@ export function createAlarmFeedController(options: {
   $effect(() => {
     const feed = options.feed();
     missedNotice = noMissed;
+    snapshotFeed = null;
     if (!feed) return;
     const mirror = new AlarmMirror();
     /**
@@ -131,7 +134,10 @@ export function createAlarmFeedController(options: {
       () => feed.snapshot(),
       (next, seq) => {
         readError = null;
-        if (mirror.acceptSnapshot(next)) snapshot = mirror.current;
+        if (mirror.acceptSnapshot(next)) {
+          snapshot = mirror.current;
+          snapshotFeed = feed;
+        }
         if (seq > syncAfter) resyncing = false;
       },
       (error) => (readError = String(error)),
@@ -223,6 +229,10 @@ export function createAlarmFeedController(options: {
   return {
     get snapshot() {
       return snapshot;
+    },
+    /** `snapshot` が今の feed から取ったもの。違う間は、出ている行を ACK に使わない。 */
+    get snapshotCurrent() {
+      return snapshotFeed !== null && snapshotFeed === options.feed();
     },
     get readError() {
       return readError;

@@ -215,6 +215,7 @@ describe("the scope of a selection", () => {
       {
         feed: () => undefined,
         snapshot: () => value as any,
+        snapshotCurrent: () => true,
         allowScadaAck: () => allow,
         ackGeneration: () => user ?? undefined,
         onrefresh: () => {},

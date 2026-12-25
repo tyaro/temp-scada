@@ -24,7 +24,7 @@ async function mockAlarmEntry(page: Page, setup = "") {
       const { feed, control } = createMockAlarmFeed();
       window.__bantoAlarmMock = control;
       ${setup}
-      mount(App, {target: document.getElementById("app"), props: {alarmFeed: feed}});`;
+      mount(App, {target: document.getElementById("app"), props: {get alarmFeed() {return window.__alarmFeed ? window.__alarmFeed() : feed;}}});`;
     await route.fulfill({ response, body: original.replace(mount, injected) });
   });
 }
@@ -755,3 +755,109 @@ test("a small frame keeps the table and floats the ACK results", async ({
   await results.getByRole("button", { name: "閉じる" }).click();
   await expect(results).toHaveCount(0);
 });
+
+const HOLD_ACK = `
+  const ack = feed.ack;
+  feed.ack = async (items) => {
+    if (window.__holdAck) await new Promise((done, fail) => {
+      window.__releaseAck = done;
+      window.__refuseAck = () => fail(new Error("unauthorized"));
+    });
+    return ack(items);
+  };`;
+
+for (const answer of ["accepted", "refused"] as const)
+  test(`an answer sent before the state went away and came back is not shown: ${answer}`, async ({
+    page,
+  }) => {
+    await mockAlarmEntry(page, HOLD_ACK);
+    await openSample(page, withList({ ack: true }));
+    await preview(page);
+    const list = mainCanvas(page).locator("[data-event-list]");
+    const show = async (session: string) => {
+      const value = snapshot(3, 0);
+      value.engine.session = { id: session, generation: 1 };
+      await setSnapshot(page, value);
+    };
+    await show("a");
+    await pick(list, "警報 1").check();
+    await page.evaluate(() => ((window as any).__holdAck = true));
+    await list.locator("[data-event-list-ack]").click();
+    await expect
+      .poll(() => page.evaluate(() => !!(window as any).__releaseAck))
+      .toBe(true);
+    // 待つ間に A → B → A と戻る。
+    await show("b");
+    await expect(pick(list, "警報 1")).not.toBeChecked();
+    await show("a");
+    await page.evaluate((answer) => {
+      const w = window as any;
+      if (answer === "accepted") w.__releaseAck();
+      else w.__refuseAck();
+    }, answer);
+    await expect(pick(list, "警報 2")).toBeEnabled();
+    await expect(list.locator("[data-event-list-results]")).toHaveCount(0);
+  });
+
+for (const place of ["part", "window"] as const)
+  test(`rows of the previous feed are not acknowledged through the next one: ${place}`, async ({
+    page,
+  }) => {
+    await mockAlarmEntry(
+      page,
+      `const { writable, fromStore } = await import("/@id/svelte/store");
+       const next = createMockAlarmFeed();
+       const read = next.feed.snapshot;
+       next.feed.snapshot = async () => {
+         await new Promise((done) => (window.__releaseRead = done));
+         return read();
+       };
+       const store = writable(feed);
+       const state = fromStore(store);
+       window.__alarmFeed = () => state.current;
+       window.__next = next.control;
+       window.__switch = () => store.set(next.feed);`,
+    );
+    await openSample(page, withList({ ack: true }));
+    await preview(page);
+    await setSnapshot(page, snapshot(3, 0));
+    const part = mainCanvas(page).locator("[data-event-list]");
+    let list: Locator = part;
+    if (place === "window") {
+      await part.getByRole("button", { name: "一覧を開く" }).click();
+      list = page.getByRole("dialog", { name: "アラーム一覧" });
+    }
+    const send = list.getByRole("button", { name: /^選んだ.*を ACK$/ });
+    await pick(list, "警報 1").check();
+    await expect(send).toBeEnabled();
+    await page.evaluate(
+      (value) => {
+        const w = window as any;
+        w.__next.setSnapshot(value);
+        w.__switch();
+      },
+      snapshot(3, 0),
+    );
+    await expect
+      .poll(() => page.evaluate(() => !!(window as any).__releaseRead))
+      .toBe(true);
+    // 前の feed の行は残っていても、選べず、送れない。
+    await expect(list.locator("[data-alarm-row]")).toHaveCount(3);
+    await expect(pick(list, "警報 1")).not.toBeChecked();
+    await expect(pick(list, "警報 1")).toBeDisabled();
+    await expect(send).toBeDisabled();
+    // 新しい feed の写しが届いたら、選び直して送る。
+    await expect(async () => {
+      await page.evaluate(() => (window as any).__releaseRead());
+      await expect(pick(list, "警報 1")).toBeEnabled({ timeout: 200 });
+    }).toPass();
+    await expect(pick(list, "警報 1")).not.toBeChecked();
+    await pick(list, "警報 1").check();
+    await send.click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as any).__next.ackRequests().length),
+      )
+      .toBe(1);
+    expect(await ackRequests(page)).toEqual([]);
+  });

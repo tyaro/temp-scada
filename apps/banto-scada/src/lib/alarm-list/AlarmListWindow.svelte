@@ -62,6 +62,7 @@
     onstopbuzzer,
     gate,
     sharedProvisional = false,
+    snapshotCurrent,
     allowScadaAck = false,
     ackGeneration,
     locale = null,
@@ -71,6 +72,8 @@
     snapshot: AlarmSnapshot | null;
     feed?: AlarmFeed;
     readError?: string | null;
+    /** `snapshot` が今の `feed` から取ったもの。違う間は ACK を送らない。 */
+    snapshotCurrent: boolean;
     /** この端末の取りこぼしの間（#480 P6b-2c）。消すか履歴を開くまで出す。 */
     missed?: { readonly fromMs: number; readonly toMs: number } | null;
     ondismissmissed?: () => void;
@@ -223,6 +226,7 @@
     open: () => open,
     feed: () => feed,
     snapshot: () => snapshot,
+    ready: () => snapshotCurrent,
     current: () => current,
     currentLang: () => currentLang,
     sessionView,
