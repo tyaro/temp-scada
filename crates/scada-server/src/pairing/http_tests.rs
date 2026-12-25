@@ -688,8 +688,8 @@ async fn a_browser_person_reads_the_alarm_history_and_only_the_own_language() {
     };
     use std::sync::Arc;
     /// Issuer `i`, subject = password: two people may show the same name.
-    struct People;
-    struct Person(String);
+    struct People(Arc<std::sync::atomic::AtomicBool>);
+    struct Person(String, Arc<std::sync::atomic::AtomicBool>);
     impl Account for Person {
         fn desktop(&self) -> Check<'_, Identity> {
             Box::pin(async {
@@ -699,7 +699,7 @@ async fn a_browser_person_reads_the_alarm_history_and_only_the_own_language() {
                     username: "same".into(),
                     display_name: "same".into(),
                     role: "viewer".into(),
-                    operate: false,
+                    operate: self.1.load(std::sync::atomic::Ordering::Relaxed),
                     alarm_ack: false,
                 })
             })
@@ -713,12 +713,15 @@ async fn a_browser_person_reads_the_alarm_history_and_only_the_own_language() {
             false
         }
         fn login<'a>(&'a self, _: &'a str, sub: &'a str) -> Check<'a, Arc<dyn Account>> {
-            Box::pin(async move { Ok(Arc::new(Person(sub.into())) as Arc<dyn Account>) })
+            Box::pin(
+                async move { Ok(Arc::new(Person(sub.into(), self.0.clone())) as Arc<dyn Account>) },
+            )
         }
     }
     let profile = Profile::new();
     let core = ServerCore::start(ServerConfig::new(&profile.0)).unwrap();
-    core.enable_scada_ack(Arc::new(People), Default::default())
+    let operate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    core.enable_scada_ack(Arc::new(People(operate.clone())), Default::default())
         .unwrap();
     let (listener, client, _) = serve_lan(&core).await;
     let base = listener.url();
@@ -823,6 +826,39 @@ async fn a_browser_person_reads_the_alarm_history_and_only_the_own_language() {
     });
     core.clear_alarm_server();
     changed(&moving).await;
+
+    // The operation history: the permission to operate is asked again when the
+    // record was read, and a write that was done keeps its result.
+    assert!(core.install_browser_view(b"{}".to_vec(), Vec::new(), Vec::new(), || Some(json!({}))));
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (permission, count) = (operate.clone(), asked.clone());
+    assert!(
+        core.install_browser_operations("a".repeat(64), move |_, _, input| {
+            let (permission, count) = (permission.clone(), count.clone());
+            async move {
+                use std::sync::atomic::Ordering::Relaxed;
+                count.fetch_add(1, Relaxed);
+                if input["revoke"] == true {
+                    permission.store(false, Relaxed);
+                }
+                Some(json!({"rows": ["r1"]}))
+            }
+        })
+    );
+    let run = async |command: &str, revoke: bool| {
+        let body = json!({"action":"operation","binding":binding,"command":command,
+            "request":{"revoke":revoke}});
+        send(body, &cookies).await.status().as_u16()
+    };
+    use std::sync::atomic::Ordering::Relaxed;
+    assert_eq!(run("history", false).await, 403);
+    assert_eq!(asked.load(Relaxed), 0);
+    operate.store(true, Relaxed);
+    assert_eq!(run("history", false).await, 200);
+    assert_eq!(run("history", true).await, 403);
+    assert_eq!(asked.load(Relaxed), 2);
+    operate.store(true, Relaxed);
+    assert_eq!(run("write", true).await, 200);
 
     // Nobody logged in: no person to keep a language for.
     let anonymous = open().await;

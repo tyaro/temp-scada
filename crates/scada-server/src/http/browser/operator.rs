@@ -475,9 +475,18 @@ pub(super) async fn respond(
             current: Arc::new(current),
             account,
         };
+        let reads_history = matches!(command, crate::BrowserCommand::History);
         let response = (operations.invoke)(operator.clone(), command, request).await;
         if !operator.current() {
             return Ok(unauthorized());
+        }
+        // The same login may have lost the permission while the record was
+        // read. Only the history: a write that was done keeps its result.
+        if reads_history {
+            let allowed = tokio::time::timeout(Duration::from_secs(8), operator.authorize()).await;
+            if !matches!(allowed, Ok(Ok(()))) {
+                return Ok(StatusCode::FORBIDDEN.into_response());
+            }
         }
         return Ok(match response {
             Some(v) => Json(v).into_response(),
