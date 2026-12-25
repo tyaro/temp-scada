@@ -122,6 +122,8 @@ export interface ObjectPatch {
   eventList?: { title: string; translatedTitle: string; fontSize: number };
   /** 警報の一覧の列（並び順）。見た目とは別に、押すたびに確定する。 */
   eventListColumns?: EventListColumn[];
+  /** 警報の一覧から ACK できるか。 */
+  eventListAck?: boolean;
   /** Whole content of a nav button; a missing target or current color clears it. */
   navButton?: Omit<NavButtonShape, "type">;
   /** Layout and colors of a page list; a missing current color clears it. */

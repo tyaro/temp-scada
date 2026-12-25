@@ -399,6 +399,8 @@ export type EventListColumn =
  */
 export interface EventListShape {
   type: "eventList";
+  /** 選んだ警報を ACK できる。無ければ見るだけ。 */
+  ack?: true;
   source: "alarmCurrent";
   /** 見出し。無いか空なら、既定の見出しを表示の言語で出す。 */
   title?: { text: string; textTranslations?: ProjectTranslations };

@@ -1,10 +1,22 @@
 <script lang="ts">
   // 画面に置く警報の一覧。仕様: docs/design/graphics/event-list-part.md
   import AlarmCurrentTable from "./alarm-list/AlarmCurrentTable.svelte";
-  import type { AlarmListCurrent } from "./alarm-list";
+  import {
+    alarmAckRefusalText,
+    alarmAckResultText,
+    type AlarmListCurrent,
+  } from "./alarm-list";
+  import { createAlarmAck } from "./alarm-list/alarm-ack.svelte";
+  import {
+    alarmAckScope,
+    getAlarmAckHost,
+    NO_ALARM_SESSION,
+  } from "./alarm-list/alarm-ack-host";
+  import { alarmServerAckRefusalText } from "./alarm-server-session";
   import {
     alarmCurrentListOf,
     alarmOriginalLang,
+    alarmViewProjectId,
     alarmViewBlink,
   } from "./alarm-view-state.svelte";
   import { outsideUnacked } from "./event-list";
@@ -50,6 +62,55 @@
     current.rows.filter((row) => row.unavailable !== null).length,
   );
 
+  // 窓を開ける所（編集中・埋め込み・小窓・ブラウザの運転端末のほか）でだけ ACK できる。
+  const host = getAlarmAckHost();
+  const ackable = $derived(
+    !!shape.ack && !sample && !!onnavigate && !!host?.feed()?.ack,
+  );
+  const ack = createAlarmAck({
+    // 窓やメニューを開いている間は `onnavigate` が外れるが、選択と結果は残す。
+    open: () => !!shape.ack && !sample,
+    feed: () => host?.feed(),
+    snapshot: () => host?.snapshot() ?? null,
+    current: () => current,
+    currentLang: alarmOriginalLang,
+    sessionView: NO_ALARM_SESSION,
+    allowScadaAck: () => host?.allowScadaAck() === true,
+    ackGeneration: () => host?.ackGeneration(),
+    onrefresh: () => host?.onrefresh(),
+    scope: () => (host ? alarmAckScope(host, alarmViewProjectId()) : null),
+  });
+  /** 表に選択の欄を出す。見本では押せない形だけを出す。 */
+  const selection = $derived(
+    sample
+      ? shape.ack
+        ? {
+            selected: new Map(),
+            results: new Map(),
+            canAck: false,
+            toggle: () => {},
+          }
+        : undefined
+      : ackable && ack.step === "send"
+        ? ack
+        : undefined,
+  );
+  /** 別の人のログインが警報サーバーにあるときは、窓で確かめて送る。 */
+  const issueText = $derived(
+    !ack.issue
+      ? ""
+      : ack.issue.reason === "alarm_session_changed"
+        ? m.event_list_ack_in_list({}, { locale: ui })
+        : ack.issue.server
+          ? alarmServerAckRefusalText(ack.issue.reason, ui)
+          : alarmAckRefusalText(ack.issue.reason, ui),
+  );
+  function sendAck(event: MouseEvent) {
+    event.stopPropagation();
+    // 表を出せない枠では、見えない選択を送らない。
+    if (!root?.hasAttribute("data-cramped")) void ack.send(false);
+  }
+
   /** 理由と件数も入らない枠で、代わりに出す一言（重いものを先に）。 */
   const brief = $derived.by(() => {
     if (sample) return "枠が小さすぎます";
@@ -87,7 +148,12 @@
         }),
       ),
       scroller.scrollTop + (table.tHead?.offsetHeight ?? 0),
-      scroller.scrollTop + scroller.clientHeight,
+      scroller.scrollTop +
+        scroller.clientHeight -
+        // 下端に重ねた ACK の結果に隠れる分。
+        (root.hasAttribute("data-float-results")
+          ? (root.querySelector<HTMLElement>(".results")?.offsetHeight ?? 0)
+          : 0),
     );
   }
   /** 枠に収まるまで文字を縮める。下限でも収まらなければ false。 */
@@ -118,17 +184,20 @@
     const scroll = scroller.scrollTop;
     root.removeAttribute("data-cramped");
     root.removeAttribute("data-brief");
+    root.removeAttribute("data-float-results");
     head.style.fontSize = "";
-    const first = table.tBodies[0]?.rows[0];
     const row = Math.min(
-      first?.offsetHeight ?? 0,
-      shape.style.fontSize * 3 || 0,
+      table.tBodies[0]?.rows[0]?.offsetHeight ?? 0,
+      shape.style.fontSize * 3,
     );
-    if (
-      head.scrollWidth > root.clientWidth ||
-      head.offsetHeight + (table.tHead?.offsetHeight ?? 0) + row >
-        root.clientHeight
-    ) {
+    const overflows = (frame: HTMLElement, part: HTMLElement) =>
+      part.scrollWidth > frame.clientWidth ||
+      part.offsetHeight + (table.tHead?.offsetHeight ?? 0) + row >
+        frame.clientHeight;
+    // ACK の結果のせいで表が入らないなら、結果を下端に重ねて表を残す（閉じられる）。
+    if (ack.results.size || ack.issue)
+      root.toggleAttribute("data-float-results", overflows(root, head));
+    if (overflows(root, head)) {
       root.setAttribute("data-cramped", "");
       if (!shrink(root, head)) {
         root.setAttribute("data-brief", "");
@@ -195,6 +264,23 @@
         {#if outside && !sample}<span class="outside" data-event-list-outside
             >{m.event_list_outside({ count: outside }, { locale: ui })}</span
           >{/if}
+        {#if selection}<button
+            type="button"
+            class="ack"
+            disabled={!selection.canAck || !ack.selectedTargets.length}
+            data-event-list-ack
+            onclick={sendAck}
+            >{ack.selectedTargets.length
+              ? m.event_list_ack(
+                  { count: ack.selectedTargets.length },
+                  { locale: ui },
+                )
+              : m.alarm_list_ack_selected({}, { locale: ui })}</button
+          >{:else if ackable}<span data-event-list-ack-reason
+            >{ack.step === "denied"
+              ? m.alarm_list_ack_denied({}, { locale: ui })
+              : m.event_list_ack_in_list({}, { locale: ui })}</span
+          >{/if}
         {#if onnavigate}<button
             type="button"
             onclick={(event) => {
@@ -203,6 +289,30 @@
             }}>{m.event_list_open({}, { locale: ui })}</button
           >{/if}
       </header>
+      {#if ackable && (issueText || ack.results.size)}
+        <div class="results" data-event-list-results>
+          {#if issueText}<span role="alert">{issueText}</span>{/if}
+          {#if ack.results.size}
+            <ul aria-label={m.alarm_list_ack_results({}, { locale: ui })}>
+              {#each [...ack.results] as [id, { name, nameLang, result }] (id)}
+                <li data-ack-result={result.kind}>
+                  <span lang={nameLang || undefined}>{name}</span>: {alarmAckResultText(
+                    result,
+                    ui,
+                  )}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          <button
+            type="button"
+            onclick={(event) => {
+              event.stopPropagation();
+              ack.dismiss();
+            }}>{m.bar_close({}, { locale: ui })}</button
+          >
+        </div>
+      {/if}
       <p class="cramped" data-event-list-cramped>
         {m.event_list_cramped({}, { locale: ui })}
       </p>
@@ -218,6 +328,7 @@
     <div class="body">
       <AlarmCurrentTable
         {current}
+        ack={selection}
         columns={shape.columns}
         currentLang={alarmOriginalLang()}
         locale={ui}
@@ -232,6 +343,7 @@
 
 <style>
   .event-list {
+    position: relative;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
@@ -271,7 +383,6 @@
   }
   button {
     flex: none;
-    margin-left: auto;
     padding: 0.1em 0.6em;
     font: inherit;
   }
@@ -281,6 +392,43 @@
     padding: 0.2em 0.5em;
     border-left: 3px solid var(--banto-warning, #d97706);
   }
+  .ack,
+  [data-event-list-ack-reason] {
+    margin-left: auto;
+  }
+  header > button:only-of-type {
+    margin-left: auto;
+  }
+  /* 結果が多くても表を押し出さない。 */
+  .results {
+    display: flex;
+    align-items: start;
+    gap: 0.5em;
+    max-height: 4.6em;
+    overflow: auto;
+    padding: 0.2em 0.5em;
+    border-left: 3px solid var(--banto-primary, #2563eb);
+    pointer-events: auto;
+  }
+  .event-list:global([data-float-results]) .results {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1;
+    border-top: 1px solid var(--banto-border, #94a3b8);
+    background: var(--banto-surface, #ffffff);
+  }
+  .results button {
+    position: sticky;
+    top: 0;
+    margin-left: auto;
+  }
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
   .engine {
     font-weight: 700;
   }
@@ -288,13 +436,20 @@
     flex: 1;
     min-height: 0;
   }
+  .body :global(input) {
+    width: 1.1em;
+    height: 1.1em;
+    margin: 0;
+    vertical-align: middle;
+  }
   /* 埋め込んだ画面と小窓は押下を受けないが、一覧の中のスクロールだけは受ける。 */
   .live .body {
     pointer-events: auto;
   }
   .cramped,
   .brief,
-  .event-list:global([data-cramped]) :is(strong, .body),
+  .event-list:global([data-cramped])
+    :is(strong, .body, .ack, [data-event-list-ack-reason]),
   .event-list:global([data-brief]) .head {
     display: none;
   }

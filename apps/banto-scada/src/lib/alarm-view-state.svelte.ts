@@ -93,6 +93,10 @@ export function alarmOriginalLang(): DisplayLocale | "" {
   return snapshot?.applied?.projectId === projectId ? originalLocale : "";
 }
 
+export function alarmViewProjectId(): string {
+  return projectId ?? "";
+}
+
 export function alarmViewBlink(): boolean {
   return blinkUnacked;
 }

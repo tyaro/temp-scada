@@ -362,5 +362,7 @@
   "event_list_brief_unevaluated": "Not evaluated",
   "event_list_brief_notice": "Check status",
   "event_list_brief_active": "Active alarms",
-  "event_list_brief_none": "No alarms"
+  "event_list_brief_none": "No alarms",
+  "event_list_ack": "ACK {count} selected",
+  "event_list_ack_in_list": "On this terminal, ACK from Open list"
 }

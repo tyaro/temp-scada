@@ -362,5 +362,7 @@
   "event_list_brief_unevaluated": "評価不能あり",
   "event_list_brief_notice": "注意あり",
   "event_list_brief_active": "警報あり",
-  "event_list_brief_none": "警報なし"
+  "event_list_brief_none": "警報なし",
+  "event_list_ack": "選んだ {count} 件を ACK",
+  "event_list_ack_in_list": "この端末の設定では、ACK は「一覧を開く」から行います"
 }

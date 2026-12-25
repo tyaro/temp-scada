@@ -76,6 +76,7 @@
   } from "./lib/project-file-service";
   import { setAlarmViewProject } from "./lib/alarm-view-state.svelte";
   import { createAlarmFeedController } from "./lib/alarm-list/alarm-feed-controller.svelte";
+  import { provideAlarmAckHost } from "./lib/alarm-list/alarm-ack-host";
   import {
     chooseAlarmFeed,
     followAlarmSource,
@@ -1677,6 +1678,14 @@
     override: () => provisionalGate.view?.kind ?? null,
   });
   const alarmSnapshot = $derived(alarms.snapshot);
+  // 画面に置く警報の一覧からの ACK（窓と同じ送り先）。
+  provideAlarmAckHost({
+    feed: () => alarmFeed,
+    snapshot: () => alarms.snapshot,
+    allowScadaAck: () => !!allowScadaAck,
+    ackGeneration: () => ackGeneration,
+    onrefresh: () => alarms.refresh(),
+  });
   const refreshAlarm = alarms.refresh;
   const silenceBuzzer = alarms.silenceBuzzer;
   // 警報の元（#480 P6b-2b）: server が `alarmServer` なら server の写しの feed。

@@ -174,6 +174,7 @@ export function applySingleObjectCommand(
       alarmBanner,
       eventList,
       eventListColumns,
+      eventListAck,
       stateColor,
       tagColor,
       label,
@@ -484,11 +485,17 @@ export function applySingleObjectCommand(
         },
       };
     }
-    if (eventList !== undefined || eventListColumns !== undefined) {
+    if (
+      eventList !== undefined ||
+      eventListColumns !== undefined ||
+      eventListAck !== undefined
+    ) {
       if (definitionId || object.shape.type !== "eventList")
-        throw new Error("見出し・列は警報の一覧にだけ設定できます");
+        throw new Error("見出し・列・ACK は警報の一覧にだけ設定できます");
       const shape = object.shape;
       if (eventListColumns) shape.columns = [...eventListColumns];
+      if (eventListAck) shape.ack = true;
+      else if (eventListAck === false) delete shape.ack;
       if (eventList) {
         shape.style = { fontSize: eventList.fontSize };
         const map = projectTranslation(next, eventList.translatedTitle);
