@@ -35,7 +35,8 @@ test("icon/name views preserve search, category expansion and drafts and persist
     exact: true,
   });
   const iconBox = (await rectangle.boundingBox())!;
-  expect(iconBox.height).toBe(44);
+  // 図柄 40 と、★・「⋮」の段 22。
+  expect(iconBox.height).toBe(62);
   expect(iconBox.width).toBeLessThan(64);
   await rectangle.focus();
   await expect(rectangle).toHaveAttribute("title", "Rectangle を追加");
