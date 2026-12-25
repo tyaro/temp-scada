@@ -36,6 +36,7 @@
     headerExtension,
     connectionStatus,
     onprojectchange,
+    onunsavedchange,
     projectFileService,
     alarmFeed: alarmFeedProp,
     allowScadaAck,
@@ -57,6 +58,9 @@
     /** Each replacement of the validated Project (the desktop shell keys its
      * History service on it). */
     onprojectchange?: (project: Project) => void;
+    /** 閉じると失われる変更があるか。デスクトップの host が終了の前に確かめる
+     * （窓を閉じるときは `beforeunload` では止まらない）。 */
+    onunsavedchange?: (unsaved: boolean) => void;
     /** The desktop's Project file host (alarm design §5.2); the browser
      * downloads instead. */
     projectFileService?: ProjectFileService;
@@ -1770,7 +1774,7 @@
     );
   }
   function beforeLeave(event: BeforeUnloadEvent) {
-    if (projectChanged || drafts.dirty || bindingTableDirty) {
+    if (unsaved) {
       event.preventDefault();
       event.returnValue = "";
     }
@@ -1988,6 +1992,8 @@
   }
   let bindingTableOpen = $state(false);
   let bindingTableDirty = $state(false);
+  const unsaved = $derived(projectChanged || drafts.dirty || bindingTableDirty);
+  $effect(() => onunsavedchange?.(unsaved));
   function openBindingTable() {
     if (!editBlocked && !activeDefinition) bindingTableOpen = true;
   }

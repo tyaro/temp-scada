@@ -16,6 +16,7 @@
   import { hubReadLost, nativeSources, readPhaseText } from "./sources";
   import { nativeProjectFiles } from "./project-file";
   import AuthControls from "./auth/AuthControls.svelte";
+  import { createUnsavedReport } from "./close";
   import CloseConfirm from "./CloseConfirm.svelte";
   import { StatusBadge } from "@banto/ui";
   import type { NativeAuthClient } from "./auth/client";
@@ -46,6 +47,7 @@
   // svelte-ignore state_referenced_locally
   const authSession = new AuthSession(authClient);
   const projectFileService = nativeProjectFiles(invoke);
+  const reportUnsaved = createUnsavedReport(invoke);
   // host 1 of the scada-server (S9b-2b): Editor changes the connection setting.
   const serverHost = createServerHost(invoke, (event, handler) =>
     listen(event, () => handler()),
@@ -434,6 +436,7 @@
     nativeHistory.update(project);
     currentProject = project;
   }}
+  onunsavedchange={reportUnsaved}
   {projectFileService}
   {liveTrend}
   headerExtension={hubControls}

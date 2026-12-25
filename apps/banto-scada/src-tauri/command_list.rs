@@ -9,6 +9,7 @@
 pub const EDITOR_ONLY: &[&str] = &[
     "project_open",
     "project_save",
+    "app_unsaved",
     "alarm_apply",
     "alarm_sound_import",
     "hub_connect",

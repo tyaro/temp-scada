@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { fileCommand, selectPanel } from "./helpers/designer";
 
 // The confirmation before the desktop window closes, over a mocked Tauri
 // IPC (product-owner design §6.1): the host holds the close and sends
@@ -14,6 +15,7 @@ async function mockNativeHost(page: Page) {
     const host = {
       replies: [] as { id: number; reply: string }[],
       refuse: false,
+      unsaved: [] as boolean[],
       trayFail: "",
       emit(payload: unknown) {
         for (const { event, handler } of listeners.values())
@@ -63,6 +65,9 @@ async function mockNativeHost(page: Page) {
                 current: 1,
                 stale: false,
               };
+            case "app_unsaved":
+              host.unsaved.push(args.unsaved);
+              return null;
             case "app_close_reply":
               host.replies.push({ id: args.id, reply: args.reply });
               if (host.refuse && args.reply !== "shown") throw "stale_prompt";
@@ -232,4 +237,40 @@ test("a window that could not go to the tray stays and says why", async ({
   await expect(failed).toContainText(
     "窓を隠せなかったため、トレイに移しませんでした。server は提供を続けています。",
   );
+});
+
+// The webview's `beforeunload` does not hold a native window's close: the
+// host is told about the Editor's unsaved changes and asks.
+test("the Editor reports unsaved changes and asks before they are lost", async ({
+  page,
+}) => {
+  await ready(page);
+  const reported = () =>
+    page.evaluate(() => (window as any).__closeHost.unsaved.at(-1));
+  await expect.poll(reported, { timeout: 30_000 }).toBe(false);
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  await selectPanel(page, "部品");
+  await page
+    .getByRole("button", { name: "Rectangle を追加", exact: true })
+    .click();
+  await expect.poll(reported).toBe(true);
+
+  const unsaved = page.getByRole("dialog", {
+    name: "未保存の変更",
+    exact: true,
+  });
+  await first(page, { id: 1, kind: "unsaved" }, unsaved);
+  await expect(unsaved).toContainText("このまま終了すると失われます。");
+  await unsaved.getByRole("button", { name: "やめる", exact: true }).click();
+  await expect(unsaved).toBeHidden();
+  expect((await replies(page)).at(-1)).toEqual({ id: 1, reply: "cancel" });
+  await emit(page, { id: 2, kind: "unsaved" });
+  await unsaved
+    .getByRole("button", { name: "保存せずに終了", exact: true })
+    .click();
+  await expect(unsaved).toBeHidden();
+  expect((await replies(page)).at(-1)).toEqual({ id: 2, reply: "discard" });
+
+  await page.getByRole("button", { name: "元に戻す", exact: true }).click();
+  await expect.poll(reported).toBe(false);
 });

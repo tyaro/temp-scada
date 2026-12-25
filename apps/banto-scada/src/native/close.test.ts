@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import {
   CLOSE_EVENT,
   createCloseConfirmation,
+  createUnsavedReport,
   type ClosePrompt,
   type CloseView,
   TRAY_FAILURES,
@@ -48,6 +49,38 @@ it("acknowledges a question at once and answers it once", async () => {
   // Nothing more to answer.
   await t.confirmation.answer("cancel");
   expect(t.calls).toHaveLength(2);
+});
+
+it("asks about unsaved changes and leaves the exit's next step to the host", async () => {
+  const t = setup(async () => null);
+  await t.emit({ id: 5, kind: "unsaved" });
+  expect(t.views).toEqual([{ kind: "unsaved", id: 5 }]);
+  await t.confirmation.answer("exit");
+  expect(t.calls).toEqual([{ id: 5, reply: "shown" }]);
+  await t.confirmation.answer("discard");
+  expect(t.calls.at(-1)).toEqual({ id: 5, reply: "discard" });
+  expect(t.views.at(-1)).toBeUndefined();
+});
+
+it("reports unsaved changes in order, past a failure", async () => {
+  const sent: unknown[] = [];
+  let fail: (() => void) | undefined;
+  const report = createUnsavedReport((command, args) => {
+    sent.push([command, args]);
+    return sent.length === 1
+      ? new Promise((_, reject) => (fail = () => reject("lost")))
+      : Promise.resolve(null);
+  });
+  report(true);
+  report(false);
+  await vi.waitFor(() => expect(fail).toBeDefined());
+  expect(sent).toHaveLength(1);
+  fail!();
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent).toEqual([
+    ["app_unsaved", { unsaved: true }],
+    ["app_unsaved", { unsaved: false }],
+  ]);
 });
 
 it("closes the question on cancel", async () => {

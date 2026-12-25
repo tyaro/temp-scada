@@ -9,6 +9,7 @@
     "core:window:allow-set-title",
     "allow-project-open",
     "allow-project-save",
+    "allow-app-unsaved",
     "allow-alarm-apply",
     "allow-alarm-sound-import",
     "allow-hub-connect",

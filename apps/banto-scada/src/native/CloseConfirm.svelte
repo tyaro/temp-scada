@@ -47,6 +47,31 @@
 </Modal>
 
 <Modal
+  open={view?.kind === "unsaved"}
+  title="未保存の変更"
+  width="420px"
+  onclose={() => void confirmation.answer("cancel")}
+>
+  <div class="close-confirm">
+    <p>
+      保存していない変更、または適用していない入力があります。このまま終了すると失われます。
+    </p>
+    <p class="note">残すには「やめる」を押し、Project を保存してください。</p>
+    <div class="actions">
+      <button
+        type="button"
+        class="danger"
+        onclick={() => void confirmation.answer("discard")}
+        >保存せずに終了</button
+      >
+      <button type="button" onclick={() => void confirmation.answer("cancel")}
+        >やめる</button
+      >
+    </div>
+  </div>
+</Modal>
+
+<Modal
   open={view?.kind === "candidate"}
   title="終了の確認"
   width="420px"
