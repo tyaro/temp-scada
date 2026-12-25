@@ -434,6 +434,7 @@ async function call(action, fields = {}) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, ...fields }),
     redirect: "error",
+    // Longer than the 8 s in which the server answers (operator.rs).
     signal: AbortSignal.timeout(
       action === "operation" && fields.command === "write" ? 60000 : 10000,
     ),
