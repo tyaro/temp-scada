@@ -12,6 +12,7 @@ import { AlarmRefreshQueue } from "../alarm-refresh-queue";
 import { alarmSoundFallbackNotice } from "../alarm-settings";
 import {
   setAlarmViewOverride,
+  setAlarmViewReadError,
   setAlarmViewSnapshot,
 } from "../alarm-view-state.svelte";
 import { nextAlarmMissedNotice, type AlarmMissedNotice } from "../alarm-list";
@@ -106,6 +107,7 @@ export function createAlarmFeedController(options: {
 
   // 小札などの画面側の表示へ配る（編集・プレビュー・運転表示で同じ状態）。
   $effect(() => setAlarmViewSnapshot(snapshot));
+  $effect(() => setAlarmViewReadError(readError));
   $effect(() => setAlarmViewOverride(override));
   $effect(() => {
     const next = nextAlarmMissedNotice(

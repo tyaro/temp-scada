@@ -328,6 +328,7 @@
         currentScreenId={currentId}
         {navHistory}
         buzzerAvailable={!!onsilencebuzzer}
+        alarmListAvailable={!!onopenalarms}
         {live}
         liveRegion={role}
         embeddedTrendLinks

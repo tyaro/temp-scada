@@ -353,6 +353,24 @@ export function objectFormCommand(
       );
     patch.alarmBanner = { style: { fontSize, fontWeight } };
   }
+  if (selected.shape.type === "eventList") {
+    const fontSize = parseNumericProperty(
+      String(data.get("eventListFontSize") ?? ""),
+    );
+    if (!(fontSize > 0 && fontSize <= 512))
+      throw new Error(
+        "警報の一覧の文字サイズは0より大きく512以下にしてください。",
+      );
+    const line = (name: string) =>
+      normalizeTextNewlines(String(data.get(name) ?? ""))
+        .replace(/\n/g, " ")
+        .trim();
+    patch.eventList = {
+      title: line("eventListTitle"),
+      translatedTitle: line("eventListTranslatedTitle"),
+      fontSize,
+    };
+  }
   if (selected.shape.type === "navButton") {
     const targetValue = String(data.get("navTarget") ?? "");
     const target: NavTarget | undefined =

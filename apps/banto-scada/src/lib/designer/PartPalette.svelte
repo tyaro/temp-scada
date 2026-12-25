@@ -288,6 +288,13 @@
       description:
         "監視中の警報から未確認・重要度・新しい順で1件を選び、時刻・名前・メッセージと件数を出す帯を配置します。警報が動いていない・監視できていないときは理由を出します。画面の直下にだけ置けます。",
     },
+    {
+      kind: "eventList",
+      label: "警報の一覧を追加",
+      keywords: "警報 アラーム 一覧 リスト サマリ 表 alarm summary list",
+      description:
+        "今出ている警報を、アラーム一覧の窓と同じ並びの表で出します。枠に入らない行は中をスクロールして見ます。画面の直下にだけ置け、1つの画面に8個まで置けます。",
+    },
   ];
   /** 置けない部品の理由。無ければ置ける。 */
   function unavailableReason(kind: AddKind): string | undefined {
@@ -315,7 +322,8 @@
           (p.kind !== "navButton" &&
             p.kind !== "pageList" &&
             p.kind !== "alarmBadge" &&
-            p.kind !== "alarmBanner")) &&
+            p.kind !== "alarmBanner" &&
+            p.kind !== "eventList")) &&
         matches(p.label + " " + p.keywords),
     ),
   );
@@ -341,7 +349,8 @@
         part.kind !== "navButton" &&
         part.kind !== "pageList" &&
         part.kind !== "alarmBadge" &&
-        part.kind !== "alarmBanner",
+        part.kind !== "alarmBanner" &&
+        part.kind !== "eventList",
     ),
   );
   const objectResults = $derived(
@@ -354,7 +363,8 @@
         part.kind === "navButton" ||
         part.kind === "pageList" ||
         part.kind === "alarmBadge" ||
-        part.kind === "alarmBanner",
+        part.kind === "alarmBanner" ||
+        part.kind === "eventList",
     ),
   );
   function categoryCount(category: Category): number {
@@ -780,6 +790,13 @@
                           height="14"
                           rx="2"
                         /><path d="M11 20h22M40 20h9" />
+                      {:else if part.kind === "eventList"}<rect
+                          x="6"
+                          y="6"
+                          width="48"
+                          height="28"
+                          rx="2"
+                        /><path d="M6 14h48M12 21h36M12 28h36" />
                       {:else}<path d="M8 8H30V32H52" stroke-width="5" />{/if}
                     </svg>
                     <span class:sr-only={view === "icons"}>{part.label}</span>

@@ -722,6 +722,7 @@ export function createDesignerActions(host: DesignerActionsHost) {
                 { kind: "pageList", label: "画面の一覧を挿入" },
                 { kind: "alarmBadge", label: "警報の小札を挿入" },
                 { kind: "alarmBanner", label: "最新の警報の帯を挿入" },
+                { kind: "eventList", label: "警報の一覧を挿入" },
               ] as const
             ).map((part) => ({
               label: part.label,
@@ -731,7 +732,8 @@ export function createDesignerActions(host: DesignerActionsHost) {
                 ((part.kind === "navButton" ||
                   part.kind === "pageList" ||
                   part.kind === "alarmBadge" ||
-                  part.kind === "alarmBanner") &&
+                  part.kind === "alarmBanner" ||
+                  part.kind === "eventList") &&
                   !!host.selection.definition) ||
                 (part.kind === "alarmBadge" &&
                   !host.editing.hasAlarmDefinitions),
@@ -1128,6 +1130,7 @@ export function createDesignerActions(host: DesignerActionsHost) {
               { kind: "pageList", label: "画面の一覧を追加" },
               { kind: "alarmBadge", label: "警報の小札を追加" },
               { kind: "alarmBanner", label: "最新の警報の帯を追加" },
+              { kind: "eventList", label: "警報の一覧を追加" },
             ] as const
           ).map((part) => ({
             label: part.label,
@@ -1137,7 +1140,8 @@ export function createDesignerActions(host: DesignerActionsHost) {
               ((part.kind === "navButton" ||
                 part.kind === "pageList" ||
                 part.kind === "alarmBadge" ||
-                part.kind === "alarmBanner") &&
+                part.kind === "alarmBanner" ||
+                part.kind === "eventList") &&
                 !!host.selection.definition) ||
               (part.kind === "alarmBadge" && !host.editing.hasAlarmDefinitions),
             run: () => host.files.add(part.kind),

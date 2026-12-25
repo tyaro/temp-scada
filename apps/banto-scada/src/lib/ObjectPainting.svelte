@@ -31,6 +31,7 @@
   import PageListPainting from "./PageListPainting.svelte";
   import AlarmBadgePainting from "./AlarmBadgePainting.svelte";
   import AlarmBannerPainting from "./AlarmBannerPainting.svelte";
+  import EventListPainting from "./EventListPainting.svelte";
   import {
     navButtonDisabled,
     navButtonIsCurrent,
@@ -52,6 +53,7 @@
     preview = false,
     navHistory,
     buzzerAvailable = false,
+    alarmListAvailable = true,
     background,
     live,
     livePath,
@@ -83,6 +85,8 @@
     /** 運転表示の履歴。戻る・進むのボタンを、動けるときだけ濃く描く。 */
     navHistory?: NavHistoryState;
     buzzerAvailable?: boolean;
+    /** アラーム一覧の窓を開ける端末。開けなければ「一覧を開く」を出さない。 */
+    alarmListAvailable?: boolean;
     /** この配置を描く画面の背景色（数値の警報の色の組を選ぶ）。 */
     background?: string;
     /** トレンドの常時表示（#359 L4c・L5）。運転表示の画面の配置だけに渡す。 */
@@ -309,6 +313,14 @@
     shape={object.shape}
     width={object.width}
     height={object.height}
+  />
+{:else if "width" in object && object.shape.type === "eventList"}
+  <EventListPainting
+    shape={object.shape}
+    width={object.width}
+    height={object.height}
+    sample={readless || editing}
+    onnavigate={alarmListAvailable ? onnavigate : undefined}
   />
 {:else if "width" in object && object.shape.type === "image"}
   {#if images?.get(object.shape.assetId)}

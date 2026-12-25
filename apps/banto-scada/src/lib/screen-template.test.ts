@@ -50,6 +50,7 @@ it.each(
     contents?: unknown[];
     navTargets?: (string | null)[][];
     pageLists?: string[][][];
+    eventTitles?: unknown[][];
   }[],
 )(
   "screen template contract: $name",
@@ -62,6 +63,7 @@ it.each(
     contents,
     navTargets,
     pageLists,
+    eventTitles,
   }) => {
     const input = structuredClone(sample) as unknown;
     edit(input, edits);
@@ -86,6 +88,14 @@ it.each(
           ),
         ),
       ).toEqual(pageLists);
+    if (eventTitles)
+      expect(
+        runtime.screens.map((screen) =>
+          screen.objects.flatMap(({ shape }) =>
+            shape.type === "eventList" ? [shape.title] : [],
+          ),
+        ),
+      ).toEqual(eventTitles);
     if (navTargets)
       expect(
         runtime.screens.map((screen) =>

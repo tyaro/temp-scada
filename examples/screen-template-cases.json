@@ -7026,5 +7026,126 @@
     ],
     "valid": false,
     "error": "画面の一覧に並べる画面が見つかりません"
+  },
+  {
+    "name": "警報の一覧の見出しの引数",
+    "edits": [
+      {
+        "path": "/screens/1/objects/-",
+        "value": {
+          "id": "0199f6aa-0000-7000-8000-00000000c090",
+          "order": 990,
+          "x": 10,
+          "y": 10,
+          "width": 640,
+          "height": 240,
+          "rotation": 0,
+          "shape": {
+            "type": "eventList",
+            "source": "alarmCurrent",
+            "columns": ["state", "name"],
+            "style": {
+              "fontSize": 14
+            },
+            "title": {
+              "text": "{name} の警報",
+              "textTranslations": {
+                "en": "{name} alarms"
+              }
+            }
+          }
+        }
+      }
+    ],
+    "valid": true,
+    "screens": 4,
+    "eventTitles": [
+      [],
+      [
+        {
+          "text": "1号機 の警報",
+          "textTranslations": {
+            "en": "No. 1 alarms"
+          }
+        }
+      ],
+      [
+        {
+          "text": "2号機 の警報",
+          "textTranslations": {
+            "en": "No. 2 alarms"
+          }
+        }
+      ],
+      [
+        {
+          "text": "3号機 の警報",
+          "textTranslations": {
+            "en": "No. 3 alarms"
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "name": "警報の一覧の見出しが空になる行は既定の見出し",
+    "edits": [
+      {
+        "path": "/screens/1/objects/-",
+        "value": {
+          "id": "0199f6aa-0000-7000-8000-00000000c090",
+          "order": 990,
+          "x": 10,
+          "y": 10,
+          "width": 640,
+          "height": 240,
+          "rotation": 0,
+          "shape": {
+            "type": "eventList",
+            "source": "alarmCurrent",
+            "columns": ["state", "name"],
+            "style": {
+              "fontSize": 14
+            },
+            "title": {
+              "text": "{name}",
+              "textTranslations": {
+                "en": "{name}"
+              }
+            }
+          }
+        }
+      },
+      {
+        "path": "/screens/1/template/instances/0/values/name",
+        "value": ""
+      }
+    ],
+    "valid": true,
+    "screens": 4,
+    "eventTitles": [
+      [],
+      [
+        {
+          "text": ""
+        }
+      ],
+      [
+        {
+          "text": "2号機",
+          "textTranslations": {
+            "en": "No. 2"
+          }
+        }
+      ],
+      [
+        {
+          "text": "3号機",
+          "textTranslations": {
+            "en": "No. 3"
+          }
+        }
+      ]
+    ]
   }
 ]

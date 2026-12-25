@@ -536,15 +536,7 @@
               {/each}
             </ul>
           {/if}
-          <AlarmCurrentTable
-            {current}
-            selected={ack.selected}
-            results={ack.results}
-            canAck={ack.canAck}
-            {currentLang}
-            locale={ui}
-            ontoggle={ack.toggle}
-          />
+          <AlarmCurrentTable {current} {ack} {currentLang} locale={ui} />
         {/if}
       </div>
 

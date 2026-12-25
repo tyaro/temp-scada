@@ -78,11 +78,12 @@ export function applyPasteCommand(
         o.shape.type === "pageList" ||
         o.shape.type === "alarmBadge" ||
         o.shape.type === "alarmBanner" ||
+        o.shape.type === "eventList" ||
         shapeTagBindings(o.shape).length > 0,
     )
   )
     throw new Error(
-      "Symbol定義には埋込画面・画面切替ボタン・画面の一覧・警報の小札・警報の帯・Symbol配置・タグ付きのText・液位・表を貼り付けできません",
+      "Symbol定義には埋込画面・画面切替ボタン・画面の一覧・警報の小札・警報の帯・警報の一覧・Symbol配置・タグ付きのText・液位・表を貼り付けできません",
     );
   if (
     !Number.isFinite(command.center.x) ||
@@ -227,6 +228,7 @@ export function applyPasteCommand(
       for (const row of displayRows(words.stateDisplay ?? words.boolDisplay))
         remapStateRow(row);
     }
+    if (shape.type === "eventList" && shape.title) remapWords(shape.title);
     if (shape.type === "table")
       for (const cells of shape.cells)
         for (const cell of cells)

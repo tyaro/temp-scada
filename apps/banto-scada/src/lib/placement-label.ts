@@ -33,6 +33,8 @@ export function placementLabel(
                         ? "警報の小札"
                         : object.shape.type === "alarmBanner"
                           ? "警報の帯"
-                          : object.shape.type;
+                          : object.shape.type === "eventList"
+                            ? "警報の一覧"
+                            : object.shape.type;
   return `${kind} · ${object.order}`;
 }

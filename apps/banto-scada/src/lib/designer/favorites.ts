@@ -33,6 +33,7 @@ const basic = [
   "pageList",
   "alarmBadge",
   "alarmBanner",
+  "eventList",
 ] as const;
 const uuid =
   "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
@@ -87,7 +88,8 @@ export function availableFavorites(
       (kind === "navButton" ||
         kind === "pageList" ||
         kind === "alarmBadge" ||
-        kind === "alarmBanner") &&
+        kind === "alarmBanner" ||
+        kind === "eventList") &&
       !allowSymbols
     )
       return [];
@@ -124,6 +126,7 @@ export function availableFavorites(
             pageList: "画面の一覧",
             alarmBadge: "警報の小札",
             alarmBanner: "最新の警報の帯",
+            eventList: "警報の一覧",
           }[kind],
         },
       ];

@@ -62,6 +62,12 @@ function displayObject(
         ),
       },
     };
+  if (shape.type === "eventList") {
+    const text = shape.title?.textTranslations?.[locale];
+    return text
+      ? { ...object, shape: { ...shape, title: { ...shape.title, text } } }
+      : object;
+  }
   if (shape.type === "table")
     return {
       ...object,

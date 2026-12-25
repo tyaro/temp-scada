@@ -1,5 +1,6 @@
 <script lang="ts">
   import PageListScreens from "./PageListScreens.svelte";
+  import EventListColumns from "./EventListColumns.svelte";
   import { isRearrangingBlur } from "./dock-focus";
   import type { Snippet } from "svelte";
   import { lineArrowLabels, lineArrows } from "../line-arrow";
@@ -185,6 +186,7 @@
             object.shape.type === "pageList" ||
             object.shape.type === "alarmBadge" ||
             object.shape.type === "alarmBanner" ||
+            object.shape.type === "eventList" ||
             object.shape.type === "trend"
             ? []
             : [object.fill!.toLowerCase()];
@@ -704,6 +706,7 @@
                   o.shape.type === "pageList" ||
                   o.shape.type === "alarmBadge" ||
                   o.shape.type === "alarmBanner" ||
+                  o.shape.type === "eventList" ||
                   o.shape.type === "trend"),
             ).length}
             {paintDisabledCount}
@@ -1069,7 +1072,7 @@
                   {/each}
                 </div>
               {/if}
-              {#if selected.shape.type !== "image" && selected.shape.type !== "screenView" && selected.shape.type !== "navButton" && selected.shape.type !== "pageList" && selected.shape.type !== "alarmBadge" && selected.shape.type !== "alarmBanner" && selected.shape.type !== "switch" && selected.shape.type !== "trend" && !isAreaShape(selected.shape)}
+              {#if selected.shape.type !== "image" && selected.shape.type !== "screenView" && selected.shape.type !== "navButton" && selected.shape.type !== "pageList" && selected.shape.type !== "alarmBadge" && selected.shape.type !== "alarmBanner" && selected.shape.type !== "eventList" && selected.shape.type !== "switch" && selected.shape.type !== "trend" && !isAreaShape(selected.shape)}
                 <label
                   >{selected.shape.type === "symbol" &&
                   selected.shape.colorMode === "definition"
@@ -1895,6 +1898,41 @@
                   では変えません。警報が動いていない・監視できていないときは理由を斜線の地で示します。
                 </p>
               {/if}
+              {#if selected.shape.type === "eventList"}
+                <label class="full-width banto-field banto-field--stacked"
+                  ><span class="banto-field-label">見出し</span><input
+                    class="banto-field-control"
+                    name="eventListTitle"
+                    aria-label="警報の一覧の見出し"
+                    maxlength="200"
+                    placeholder="空なら「警報の一覧」"
+                  /></label
+                >
+                <label class="full-width banto-field banto-field--stacked"
+                  ><span class="banto-field-label"
+                    >見出しの訳（{project.localization?.defaultLocale === "en"
+                      ? "日本語"
+                      : "English"}）</span
+                  ><input
+                    class="banto-field-control"
+                    name="eventListTranslatedTitle"
+                    aria-label="警報の一覧の見出しの訳"
+                    maxlength="200"
+                  /></label
+                >
+                <label class="banto-field banto-field--stacked"
+                  ><span class="banto-field-label">文字サイズ</span><input
+                    class="banto-field-control"
+                    name="eventListFontSize"
+                    aria-label="警報の一覧の文字サイズ"
+                    type="text"
+                    inputmode="decimal"
+                  /></label
+                >
+                <p class="full-width tag-note">
+                  編集中は見本の行を出します。表示プレビューと運転表示では、アラーム一覧の窓の「現在」と同じ行と並びになります。
+                </p>
+              {/if}
               {#if selected.shape.type === "navButton"}
                 <label class="full-width banto-field banto-field--stacked"
                   ><span class="banto-field-label">行き先</span><select
@@ -2128,6 +2166,15 @@
                     openScreen(selected.shape.screenId);
                 }}>参照する画面を開く</button
               >
+            {/if}
+            {#if selected.shape.type === "eventList"}
+              <EventListColumns
+                screenId={screen.id}
+                objectId={selected.id}
+                shape={selected.shape}
+                disabled={selectionLocked}
+                {edit}
+              />
             {/if}
             {#if selected.shape.type === "pageList"}
               <PageListScreens

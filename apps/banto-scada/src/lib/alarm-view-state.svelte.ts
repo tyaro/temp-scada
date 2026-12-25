@@ -3,7 +3,12 @@ import type { AlarmDefinition } from "./alarms";
 import type { DisplayLocale } from "./localization.svelte";
 import type { AlarmOverride } from "./provisional-gate";
 import { alarmConditionView, type AlarmView } from "./alarm-view";
-import { alarmBannerView, type AlarmBannerView } from "./alarm-banner";
+import {
+  alarmBannerView,
+  alarmHeldText,
+  type AlarmBannerView,
+} from "./alarm-banner";
+import { alarmListCurrent, type AlarmListCurrent } from "./alarm-list";
 import { alarmValueColor, type AlarmValueColor } from "./alarm-value-color";
 
 /**
@@ -13,7 +18,11 @@ import { alarmValueColor, type AlarmValueColor } from "./alarm-value-color";
  */
 // 書く関数は読まない（App の $effect が書くので、読み書きが同じ effect に入らないようにする）。
 let snapshot = $state.raw<AlarmSnapshot | null>(null);
+/** snapshot の取得の失敗。直前の snapshot は残るので、一覧はこれを先に見る。 */
+let readError = $state.raw<string | null>(null);
 let projectId = $state.raw<string | null>(null);
+let projectRevision = $state.raw(0);
+let originalLocale = $state.raw<DisplayLocale>("ja");
 let blinkUnacked = $state.raw(false);
 let definitions = $state.raw<readonly AlarmDefinition[]>([]);
 /** Engine の状態の代わりに帯へ出すもの（切替の保留など、#480 P6b-5b）。 */
@@ -27,11 +36,18 @@ export function setAlarmViewSnapshot(next: AlarmSnapshot | null): void {
   snapshot = next;
 }
 
+export function setAlarmViewReadError(next: string | null): void {
+  readError = next;
+}
+
 export function setAlarmViewProject(project: {
-  manifest: { projectId: string };
+  manifest: { projectId: string; projectRevision: number };
+  localization?: { defaultLocale: DisplayLocale };
   alarms?: { blinkUnacked?: boolean; definitions: readonly AlarmDefinition[] };
 }): void {
   projectId = project.manifest.projectId;
+  projectRevision = project.manifest.projectRevision;
+  originalLocale = project.localization?.defaultLocale ?? "ja";
   blinkUnacked = project.alarms?.blinkUnacked === true;
   definitions = project.alarms?.definitions ?? [];
 }
@@ -46,6 +62,35 @@ export function alarmBannerViewOf(
   locale: DisplayLocale | null = null,
 ): AlarmBannerView {
   return alarmBannerView(snapshot, projectId ?? "", override, locale);
+}
+
+/**
+ * 画面に置く警報の一覧の行と理由。アラーム一覧の窓の「現在」と同じ規則で作る。
+ * 仕様: docs/design/graphics/event-list-part.md
+ */
+export function alarmCurrentListOf(
+  locale: DisplayLocale | null = null,
+): AlarmListCurrent {
+  // 切替の保留など（#480 P6b-5b）は、帯と同じく Engine の状態の代わりに出す。
+  if (override)
+    return {
+      notices: [alarmHeldText(override, locale ?? "ja")],
+      engineRow: null,
+      rows: [],
+      canAck: false,
+    };
+  return alarmListCurrent(snapshot, {
+    feed: true,
+    readError,
+    projectId: projectId ?? "",
+    projectRevision,
+    locale,
+  });
+}
+
+/** 行の名前とメッセージの原文の言語。開いている Project の定義でなければ分からない（空）。 */
+export function alarmOriginalLang(): DisplayLocale | "" {
+  return snapshot?.applied?.projectId === projectId ? originalLocale : "";
 }
 
 export function alarmViewBlink(): boolean {

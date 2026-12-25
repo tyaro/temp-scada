@@ -2,7 +2,7 @@
   // 最新の警報の帯の描画。色は状態ごとに部品で固定する。仕様: docs/design/graphics/alarm-banner.md
   import { untrack } from "svelte";
   import type { AlarmBannerShape } from "./project";
-  import type { AlarmBannerView } from "./alarm-banner";
+  import { ALARM_SEVERITY_COLORS, type AlarmBannerView } from "./alarm-banner";
   import { alarmBannerViewOf, alarmViewBlink } from "./alarm-view-state.svelte";
   import { getDisplayLocale } from "./operator/shape-language";
   import { TEXT_FONT } from "./text-layout";
@@ -30,17 +30,11 @@
     return translated ? locale : undefined;
   });
 
-  /** 小札と同じ severity の配色（発生中の地と文字、復帰・未確認の文字と枠）。 */
-  const SEVERITY = {
-    high: { fill: "#dc2626", text: "#ffffff", strong: "#b91c1c" },
-    medium: { fill: "#f97316", text: "#111827", strong: "#c2410c" },
-    low: { fill: "#facc15", text: "#111827", strong: "#a16207" },
-  } as const;
   const unknown = $derived(view.kind !== "alarm" && view.kind !== "none");
   const colors = $derived.by(() => {
     const selected = view.selected;
     if (selected) {
-      const severity = SEVERITY[selected.severity];
+      const severity = ALARM_SEVERITY_COLORS[selected.severity];
       return selected.state === "returnedUnacked"
         ? {
             fill: "#f9fafb",

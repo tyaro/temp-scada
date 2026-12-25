@@ -92,6 +92,13 @@
         height="8"
         rx="1.5"
       /><path d="M4.5 12h9M16 12h3.5" />
+    {:else if object.shape.type === "eventList"}<rect
+        x="2"
+        y="4"
+        width="20"
+        height="16"
+        rx="1.5"
+      /><path d="M2 8.5h20M5 12.5h14M5 16.5h14" />
     {:else if object.shape.type === "clock"}<circle
         cx="12"
         cy="12"

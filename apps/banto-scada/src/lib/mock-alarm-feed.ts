@@ -26,6 +26,8 @@ export interface AlarmMockControl {
    * `notify: false` なら画面に知らせない（画面が古い回を見ている状態を作る）。
    */
   setSnapshot(snapshot: AlarmSnapshot, options?: { notify?: boolean }): void;
+  /** 以後の snapshot の取得を失敗させる理由。null で解く。どちらも画面に取り直させる。 */
+  refuseSnapshot(reason: string | null): void;
   /** `alarm_changed` 相当の event を送る。 */
   emit(change: AlarmChange): void;
   /** `alarm_history` が返す警報イベント（seq は呼び出し側が付ける）。 */
@@ -87,6 +89,7 @@ export function createMockAlarmFeed(): {
   let current = structuredClone(STOPPED) as Mutable<AlarmSnapshot>;
   let events: AlarmEventRead[] = [];
   let refusal: string | null = null;
+  let snapshotRefusal: string | null = null;
   const acks: UnackedOccurrence[][] = [];
   const queries: AlarmHistoryQuery[] = [];
   let silences = 0;
@@ -166,7 +169,10 @@ export function createMockAlarmFeed(): {
 
   return {
     feed: {
-      snapshot: async () => structuredClone(current) as AlarmSnapshot,
+      async snapshot() {
+        if (snapshotRefusal) throw new Error(snapshotRefusal);
+        return structuredClone(current) as AlarmSnapshot;
+      },
       subscribe: async (change, lagged) => {
         const entry = { change, lagged };
         subscribers.add(entry);
@@ -275,6 +281,10 @@ export function createMockAlarmFeed(): {
       setSnapshot(snapshot, options) {
         current = structuredClone(snapshot) as Mutable<AlarmSnapshot>;
         if (options?.notify !== false) notify();
+      },
+      refuseSnapshot(reason) {
+        snapshotRefusal = reason;
+        notify();
       },
       emit(change) {
         for (const entry of subscribers) entry.change(structuredClone(change));

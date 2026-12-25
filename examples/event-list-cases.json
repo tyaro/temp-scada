@@ -1,0 +1,364 @@
+[
+  {
+    "name": "required columns only",
+    "target": "/screens/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c001",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": ["state", "name"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "every column, a title with a translation and opacity",
+    "target": "/screens/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c002",
+      "order": 962,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "name": "警報",
+      "opacity": 0.8,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": [
+          "time",
+          "severity",
+          "state",
+          "name",
+          "limit",
+          "message",
+          "unavailable"
+        ],
+        "style": {
+          "fontSize": 14
+        },
+        "title": {
+          "text": "炉の警報",
+          "textTranslations": {
+            "en": "Furnace alarms"
+          }
+        }
+      }
+    },
+    "localization": {
+      "defaultLocale": "ja",
+      "locales": ["ja", "en"]
+    }
+  },
+  {
+    "name": "an empty title shows the default one",
+    "target": "/screens/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c003",
+      "order": 963,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": ["state", "name"],
+        "style": {
+          "fontSize": 14
+        },
+        "title": {
+          "text": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "without alarm definitions",
+    "target": "/screens/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c004",
+      "order": 964,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": ["state", "name"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    },
+    "alarms": null
+  },
+  {
+    "name": "eight lists on a screen",
+    "target": "/screens/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c005",
+      "order": 965,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": ["state", "name"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    },
+    "count": 8
+  },
+  {
+    "name": "nine lists on a screen",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c006",
+      "order": 966,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": ["state", "name"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    },
+    "count": 9,
+    "error": "警報の一覧は1つの画面に8個まで置けます"
+  },
+  {
+    "name": "inside a Symbol definition",
+    "target": "/symbols/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c007",
+      "order": 967,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": ["state", "name"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "without the state column",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c008",
+      "order": 968,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": ["name", "message"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "without the name column",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c009",
+      "order": 969,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": ["state", "message"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "a repeated column",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c010",
+      "order": 970,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": ["state", "name", "state"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "an unknown column",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c011",
+      "order": 971,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": ["state", "name", "value"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "an unknown source",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c012",
+      "order": 972,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarms",
+        "columns": ["state", "name"],
+        "style": {
+          "fontSize": 14
+        }
+      }
+    }
+  },
+  {
+    "name": "a line break in the title",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c013",
+      "order": 973,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": ["state", "name"],
+        "style": {
+          "fontSize": 14
+        },
+        "title": {
+          "text": "a\nb"
+        }
+      }
+    }
+  },
+  {
+    "name": "a color is not stored",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c014",
+      "order": 974,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": ["state", "name"],
+        "style": {
+          "fontSize": 14
+        },
+        "fill": "#ffffff"
+      }
+    }
+  },
+  {
+    "name": "a font weight is not stored",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c015",
+      "order": 975,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": ["state", "name"],
+        "style": {
+          "fontSize": 14,
+          "fontWeight": "bold"
+        }
+      }
+    }
+  }
+]

@@ -16,6 +16,7 @@ import { newId, centerObject } from "./model-helpers";
 import { isStateSlotType } from "../equipment";
 import { newAlarmBadgeShape } from "../alarm-badge";
 import { newAlarmBannerShape } from "../alarm-banner";
+import { newEventListShape } from "../event-list";
 import {
   isLabeledRectanglePreset,
   isRectangleFormPreset,
@@ -186,6 +187,19 @@ export function applyObjectCreation(
       width: 480,
       height: 28,
       shape: newAlarmBannerShape(),
+    });
+  } else if (command.kind === "eventList") {
+    if (definitionId) throw new Error("Symbol定義には警報の一覧を置けません");
+    // 色は部品で固定する。root の `fill` を持たない。
+    screen.objects.push({
+      id: base.id,
+      order: base.order,
+      rotation: 0,
+      x: base.x,
+      y: base.y,
+      width: 640,
+      height: 240,
+      shape: newEventListShape(),
     });
   } else if (command.kind === "navButton") {
     if (definitionId)

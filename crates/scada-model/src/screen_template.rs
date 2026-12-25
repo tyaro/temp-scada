@@ -629,6 +629,14 @@ fn substitute_screen(screen: &mut Value, lookup: &dyn Lookup) -> Result<(), Loca
                         apply(label, None)?;
                     }
                 }
+                // 警報の一覧の見出し。空になったら既定の見出しを出す。
+                "eventList" => {
+                    if let Some(title) = shape.get_mut("title") {
+                        apply(&mut title["text"], None)?;
+                        translations(title.get_mut("textTranslations"))?;
+                        drop_blank_translations(title);
+                    }
+                }
                 "table" => {
                     for row in shape["cells"].as_array_mut().unwrap() {
                         for cell in row.as_array_mut().unwrap() {
@@ -812,6 +820,23 @@ mod tests {
                             .unwrap()
                             .iter()
                             .map(page_lists)
+                            .collect();
+                        assert_eq!(&serde_json::json!(pages), expected, "{}", case["name"]);
+                    }
+                    if let Some(expected) = case.get("eventTitles") {
+                        let pages: Vec<Vec<&Value>> = project.as_value()["screens"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|screen| {
+                                screen["objects"]
+                                    .as_array()
+                                    .unwrap()
+                                    .iter()
+                                    .filter(|object| object["shape"]["type"] == "eventList")
+                                    .map(|object| &object["shape"]["title"])
+                                    .collect()
+                            })
                             .collect();
                         assert_eq!(&serde_json::json!(pages), expected, "{}", case["name"]);
                     }
