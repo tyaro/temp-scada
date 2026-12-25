@@ -40,21 +40,25 @@ export interface OperationListRead {
 /** 札の履歴は読めなくても操作の行を出す。操作の記録を読めなければ投げる。 */
 export async function readOperationList(options: {
   history: OperationHistoryHost;
-  tags: TagHistoryHost;
-  /** 札の照会先の server の印。分からなければ null。 */
-  server: () => Promise<string | null>;
+  /** 札の履歴。無ければ操作の行だけを出す（ブラウザの運転端末）。 */
+  tags?: {
+    readonly host: TagHistoryHost;
+    /** 札の照会先の server の印。分からなければ null。 */
+    readonly server: () => Promise<string | null>;
+  };
   project: Project;
 }): Promise<OperationListRead> {
-  const { project } = options;
+  const { project, tags } = options;
   const { projectId } = project.manifest;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const tagRead = Promise.race([
     (async () => {
-      const server = await options.server();
-      const events = await options.tags.history(TAG_HISTORY_LIMIT);
+      if (!tags) return { events: [], server: null };
+      const server = await tags.server();
+      const events = await tags.host.history(TAG_HISTORY_LIMIT);
       // 照会先が前後とも分かって同じときだけ採る。替わった・分からない（null）なら、
       // どの server の履歴か言えない。
-      if (server === null || (await options.server()) !== server)
+      if (server === null || (await tags.server()) !== server)
         throw { code: "tag_unknown" };
       return { events, server };
     })(),

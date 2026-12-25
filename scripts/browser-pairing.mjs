@@ -209,6 +209,12 @@ try {
   const write = await sent;
   expect(write.status()).toBe(200);
   expect(await write.json()).toMatchObject({ outcome: "ok", auditId: 7 });
+  // The history part on the diagram takes the write up without being asked.
+  const operator = (anonymous ? "未ログイン" : "editor") + "（[Web] Panel 1）";
+  const written = page.locator('[data-event-list="operationHistory"]');
+  await expect(written).toContainText("最新 1 件（札の記録を除く）");
+  await expect(written).toContainText(operator);
+  await expect(written).toContainText("TIC-01");
   // A direct out-of-range request must still be refused by the Runtime.
   const bad = write.request().postDataJSON();
   bad.request.expectedValue = 201;

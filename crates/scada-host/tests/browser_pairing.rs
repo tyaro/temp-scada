@@ -70,8 +70,19 @@ fn install_view(core: &ServerCore, changed: std::path::PathBuf) {
     sample["screens"][0]["objects"]
         .as_array_mut()
         .unwrap()
-        .push(banner);
-    scada_model::Project::from_json(&sample.to_string()).expect("the sample with a banner");
+        .extend([
+            banner,
+            json!({"id":"0199f900-0000-7000-8000-0000000009a2","order":15,
+                "x":20,"y":540,"width":900,"height":170,"rotation":0,
+                "shape":{"type":"eventList","source":"operationHistory",
+                    "columns":["time","user","equipment","operation","value","outcome"],
+                    "style":{"fontSize":14}}}),
+        ]);
+    for key in ["schemaVersion", "minRuntimeVersion"] {
+        sample["manifest"][key] = json!("0.38.0");
+    }
+    scada_model::Project::from_json(&sample.to_string())
+        .expect("the sample with a banner and a history");
     let cases: Vec<Value> =
         serde_json::from_str(include_str!("../../../examples/read-display-cases.json")).unwrap();
     let mut update = cases.iter().find(|c| c["name"] == "good").unwrap()["update"].clone();

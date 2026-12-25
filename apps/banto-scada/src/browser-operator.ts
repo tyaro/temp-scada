@@ -17,6 +17,7 @@ import { writable } from "svelte/store";
 import type { SectionArrays } from "./lib/operator/conveyor";
 import { mount, unmount } from "svelte";
 import { createOperationHost } from "./lib/operation-faceplate";
+import { createOperationHistoryHost } from "./lib/operation-history";
 export { outcomeText } from "./lib/operation";
 import RuntimeOperator from "./native/runtime/RuntimeOperator.svelte";
 import { readProjectFile } from "./lib/project-package";
@@ -150,6 +151,7 @@ export async function open(
         readSource,
         onmessage: message,
         alarmHistory: alarmHistory?.options,
+        operationHistory: access && createOperationHistoryHost(access.invoke),
         operations: access
           ? {
               ...createOperationHost(

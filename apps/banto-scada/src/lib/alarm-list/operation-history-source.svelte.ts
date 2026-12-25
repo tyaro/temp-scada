@@ -19,6 +19,8 @@ export interface OperationHistorySource {
   /** 照会先の印。Project・利用者・札の server が替わるたびに別のものになる。前の印の行は見せない。 */
   readonly owner: object;
   readonly state: EventReaderState<OperationListRead>;
+  /** 札の履歴も混ぜるか。 */
+  readonly withTags: boolean;
   /** 部品が見えている間、読み続けさせる。返る関数で終える。 */
   watch(): () => void;
 }
@@ -26,13 +28,17 @@ export interface OperationHistorySource {
 /** 部品の初期化中に呼ぶ（`$effect` を持つ）。返る `signal` は、この端末の書込みの後に呼ぶ。 */
 export function provideOperationHistory(options: {
   history: OperationHistoryHost;
-  tags: TagHistoryHost & Pick<TagoutHost, "onChange">;
-  /** 札の照会先の server（起動ごと）とこの端末の印。分からなければ null。 */
-  server: () => Promise<string | null>;
+  /** 札の履歴。無ければ操作の行だけを出す（ブラウザの運転端末）。 */
+  tags?: {
+    host: TagHistoryHost & Pick<TagoutHost, "onChange">;
+    /** 札の照会先の server（起動ごと）とこの端末の印。分からなければ null。 */
+    server: () => Promise<string | null>;
+  };
   project: () => Project | undefined;
   /** 見ている利用者とログインの印。 */
   viewer: () => string;
 }): { signal(): void } {
+  const { tags } = options;
   let watchers = $state(0);
   const project = $derived(options.project());
   const viewer = $derived(options.viewer());
@@ -43,7 +49,7 @@ export function provideOperationHistory(options: {
   /** つながらない間（null）は替わったと見ない。戻ったときに同じ印なら続きとして扱う。 */
   async function server() {
     const mine = ++asked;
-    const next = await options.server();
+    const next = tags ? await tags.server() : null;
     if (mine === asked && next !== null && next !== known) {
       if (known !== null) link += 1;
       known = next;
@@ -66,11 +72,16 @@ export function provideOperationHistory(options: {
       read: () =>
         readOperationList({
           history: options.history,
-          tags: options.tags,
-          server,
+          tags: tags && { host: tags.host, server },
           project: shown,
         }),
-      hides: (error) => error === "runtimeOnly" || error === "project_changed",
+      hides: (error) =>
+        [
+          "runtimeOnly",
+          "project_changed",
+          "unauthorized",
+          "forbidden",
+        ].includes(error as string),
       onchange: (state) => (answer = { owner: target, state }),
     });
     reread = reader.signal;
@@ -82,14 +93,14 @@ export function provideOperationHistory(options: {
   });
   // 札か server のつながりが変わった知らせ。受けられなくても、定期の読み直しで追い付く。
   $effect(() => {
-    if (!watching) return;
+    if (!watching || !tags) return;
     let stopped = false;
     let stop: (() => void) | undefined;
     const changed = () => {
       server().catch(() => {});
       signal();
     };
-    options.tags.onChange(changed).then(
+    tags.host.onChange(changed).then(
       (unlisten) => {
         if (stopped) unlisten();
         else stop = unlisten;
@@ -116,6 +127,7 @@ export function provideOperationHistory(options: {
     get state() {
       return answer?.owner === owner ? answer.state : EMPTY_EVENT_READ;
     },
+    withTags: !!tags,
     watch() {
       untrack(() => (watchers += 1));
       return () => untrack(() => (watchers -= 1));
@@ -130,7 +142,7 @@ export function noteOperationHistoryInRuntime(): void {
   setContext(key, null);
 }
 
-/** null は Editor。無ければ、この端末では操作履歴を読めない（ブラウザの運転端末）。 */
+/** null は Editor。無ければ、この端末では操作履歴を読めない（操作権限の無いブラウザの運転端末）。 */
 export function getOperationHistory():
   OperationHistorySource | null | undefined {
   return getContext<OperationHistorySource | null | undefined>(key);

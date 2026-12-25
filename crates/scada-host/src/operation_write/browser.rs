@@ -3,6 +3,24 @@
 use super::*;
 use scada_server::{BrowserCommand, BrowserOperator, ServerCore};
 
+/// The rows of the shell's list, and the most a screen part may ask for.
+const HISTORY_ROWS: usize = 30;
+const HISTORY_ROWS_MAX: usize = 100;
+
+/// Only how many of the newest rows: a browser has no filters and no pages.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryInput {
+    #[serde(default)]
+    limit: Option<usize>,
+}
+impl HistoryInput {
+    fn rows(input: serde_json::Value) -> Option<usize> {
+        let limit = serde_json::from_value::<Self>(input).ok()?.limit;
+        Some(limit.unwrap_or(HISTORY_ROWS)).filter(|n| (1..=HISTORY_ROWS_MAX).contains(n))
+    }
+}
+
 struct BrowserEnv(Arc<BrowserOperator>);
 impl OperationEnv for BrowserEnv {
     fn now_ms(&self) -> i64 {
@@ -84,7 +102,7 @@ pub fn install_browser_operations(
                 }
                 BrowserCommand::History => {
                     let query = OperationHistoryRequest {
-                        limit: Some(30),
+                        limit: Some(HistoryInput::rows(input)?),
                         ..Default::default()
                     };
                     let history = super::operation_history(Some(&log), Some(project?.id), &query)
@@ -95,4 +113,26 @@ pub fn install_browser_operations(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_browser_asks_for_a_number_of_the_newest_rows_only() {
+        assert_eq!(HistoryInput::rows(json!({})), Some(30));
+        assert_eq!(HistoryInput::rows(json!({"limit": 100})), Some(100));
+        for refused in [
+            json!({"limit": 0}),
+            json!({"limit": 101}),
+            json!({"limit": -1}),
+            json!({"beforeSeq": 5}),
+            json!({"equipmentId": "e"}),
+            json!(null),
+        ] {
+            assert_eq!(HistoryInput::rows(refused), None);
+        }
+    }
 }
