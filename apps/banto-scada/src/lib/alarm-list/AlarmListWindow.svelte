@@ -652,6 +652,7 @@
   open={ack.loginOpen}
   port={sessionPort}
   connectionId={ack.loginConnection}
+  {viewer}
   need={snapshot?.server?.scadaAck ? "scada" : "ack"}
   user={session?.viewer ? "" : (session?.username ?? "")}
   onlogin={() => sessionView.read()}

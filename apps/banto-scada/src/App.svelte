@@ -3903,6 +3903,7 @@
                     saves={projectFiles.fileSaves}
                     unsaved={projectChanged || drafts.dirty}
                     {alarmSource}
+                    viewer={viewerKey}
                     onproblems={(rows) => (alarmProblemRows = rows)}
                   />
                 {/if}

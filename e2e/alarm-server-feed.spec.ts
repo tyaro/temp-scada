@@ -27,6 +27,10 @@ async function serverFeedEntry(
     expect(original).toMatch(mount);
     const injected = `
       const { serverAlarmFeed } = await import("/src/lib/server-alarm-feed.ts");
+      const { writable, fromStore } = await import("/@id/svelte/store");
+      const viewer = writable("a");
+      const viewing = fromStore(viewer);
+      window.__login = (name) => viewer.set(name);
       const handlers = new Map();
       const state = {
         snapshot: { source: "alarmServer", status: null, connected: false, current: false,
@@ -88,6 +92,11 @@ async function serverFeedEntry(
           if (args.connectionId !== state.connection)
             throw { code: "alarm_connection_changed", message: "x" };
           state.logins.push({ username: args.username, need: args.need });
+          if (state.holdNextLogin) {
+            // このログインの応答を、試験が放すまで止める。
+            state.holdNextLogin = false;
+            await new Promise((resolve) => { state.releaseLogin = resolve; });
+          }
           if (args.need !== "viewer" && args.password !== "pw") throw { code: "alarm_login_failed", message: "x" };
           const answer = { username: args.username, viewer: args.need === "viewer", canAck: true, canDefine: false,
                            connectionId: state.connection, generation: ++state.generation };
@@ -183,6 +192,8 @@ async function serverFeedEntry(
         holdNextRead() { state.holdNextRead = true; state.releaseRead = null; },
         readHeld: () => !!state.releaseRead,
         holdNextAck(result) { state.holdNextAck = true; state.ackResult = result; },
+        holdNextLogin() { state.holdNextLogin = true; },
+        releaseLogin() { state.releaseLogin(); },
         releaseAck() { state.releaseAck?.(); },
         releaseRead() { state.releaseRead?.(); },
         loginElsewhereDuringLogout() { state.loginElsewhereDuringLogout = true; },
@@ -190,7 +201,7 @@ async function serverFeedEntry(
         viewers: () => state.viewers.size,
         logouts: () => state.logouts,
       };
-      mount(App, {target: document.getElementById("app"), props: {allowScadaAck:${allowScadaAck},ackGeneration:${ackGeneration},alarmFeed: serverAlarmFeed(invoke, listen)}});`;
+      mount(App, {target: document.getElementById("app"), props: {get viewerKey() {return viewing.current;},allowScadaAck:${allowScadaAck},ackGeneration:${ackGeneration},alarmFeed: serverAlarmFeed(invoke, listen)}});`;
     await route.fulfill({ response, body: original.replace(mount, injected) });
   });
 }
@@ -785,6 +796,69 @@ test("a row changed while unavailable is marked (P6b-2c)", async ({ page }) => {
 
 const login = (page: Page) =>
   page.getByRole("dialog", { name: "警報サーバーへのログイン" });
+
+test("switching the account closes the login dialog, and the previous one's answer does not touch the next", async ({
+  page,
+}) => {
+  await openPreview(page);
+  await setSnapshot(
+    page,
+    snapshot([condition(PUMP, "active_unacked", "P-01 server", 1)]),
+  );
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  const open = () =>
+    dialog(page)
+      .getByRole("button", { name: "すべて ACK", exact: true })
+      .click();
+  const user = login(page).getByLabel("利用者名");
+  const password = login(page).getByLabel("パスワード");
+  const submit = login(page).getByRole("button", {
+    name: "ログイン",
+    exact: true,
+  });
+  const viewer = (name: string) =>
+    page.evaluate((name) => (window as any).__login(name), name);
+
+  // 送る前: 小窓を閉じ、入れた利用者名とパスワードを残さない。
+  await open();
+  await user.fill("op");
+  await password.fill("pw");
+  await viewer("b");
+  await expect(login(page)).toBeHidden();
+  await open();
+  await expect(user).toHaveValue("");
+  await expect(password).toHaveValue("");
+  expect(
+    await page.evaluate(() => (window as any).__serverAlarm.logins()),
+  ).toEqual([]);
+
+  // 送信中: 断られた応答も通った応答も、次の人の小窓を変えない。
+  for (const [secret, next] of [
+    ["wrong", "c"],
+    ["pw", "d"],
+  ]) {
+    await user.fill("op");
+    await password.fill(secret);
+    await page.evaluate(() => (window as any).__serverAlarm.holdNextLogin());
+    await submit.click();
+    await expect(submit).toBeDisabled();
+    await viewer(next);
+    await expect(login(page)).toBeHidden();
+    await open();
+    await user.fill("boss");
+    await password.fill("typed");
+    await expect(submit).toBeEnabled();
+    await page.evaluate(async () => {
+      (window as any).__serverAlarm.releaseLogin();
+      await new Promise((done) => setTimeout(done, 100));
+    });
+    await expect(login(page)).toBeVisible();
+    await expect(login(page).getByRole("alert")).toHaveCount(0);
+    await expect(user).toHaveValue("boss");
+    await expect(password).toHaveValue("typed");
+    await expect(submit).toBeEnabled();
+  }
+});
 
 test("an ACK without a login asks for one and sends only on the next press (P6b-3)", async ({
   page,

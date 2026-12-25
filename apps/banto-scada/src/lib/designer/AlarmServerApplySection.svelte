@@ -42,6 +42,7 @@
     saves,
     unsaved,
     alarmSource,
+    viewer,
     onproblems,
   }: {
     port: AlarmDefinitionsApplyPort;
@@ -53,6 +54,8 @@
     /** 保存していない変更がある。 */
     unsaved: boolean;
     alarmSource: AlarmSourceName | null;
+    /** 見ている利用者とログインの印。替わればログインの小窓を閉じる。 */
+    viewer: string;
     /** `invalid_definitions` の保存済みの Project の行（0 始まり）。 */
     onproblems: (rows: ReadonlyMap<string, readonly string[]>) => void;
   } = $props();
@@ -170,6 +173,14 @@
       loginOpen = false;
       loginConnection = null;
     });
+  });
+  // svelte-ignore state_referenced_locally
+  let shownViewer = viewer;
+  $effect(() => {
+    if (viewer === shownViewer) return;
+    shownViewer = viewer;
+    loginOpen = false;
+    loginConnection = null;
   });
   function closeLogin() {
     loginOpen = false;
@@ -439,6 +450,7 @@
   port={sessionPort}
   connectionId={loginConnection}
   need="define"
+  {viewer}
   user={session?.username ?? ""}
   onlogin={() => sessionView.read()}
   onclose={closeLogin}

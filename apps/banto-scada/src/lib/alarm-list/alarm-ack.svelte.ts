@@ -53,8 +53,8 @@ export function createAlarmAck(options: {
   /** 表示中の行が今の feed から取ったもので、この場所から送ってよい。 */
   ready: () => boolean;
   /**
-   * 選択と結果が同じ相手のものかを見分ける印（画面の部品）。変われば選択・結果・理由を
-   * 捨て、応答を待っている ACK の結果も出さない。窓は開くたびに捨てるので渡さない。
+   * 選択と結果が同じ相手のものかを見分ける印（利用者など）。変われば選択・結果・理由と
+   * ログインの小窓を捨て、応答を待っている ACK の結果も出さない。
    */
   scope?: () => unknown;
 }) {
@@ -131,6 +131,8 @@ export function createAlarmAck(options: {
     selected = new Map();
     results = new Map();
     issue = null;
+    loginOpen = false;
+    loginConnection = null;
   });
 
   let selectedConnection: string | null = null;
