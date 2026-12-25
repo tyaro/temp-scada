@@ -584,7 +584,30 @@ async fn a_login_racing_the_mode_turning_on_never_leaves_an_account_session() {
     let (outcome, ()) = tokio::join!(auth.login("chief", PASSWORD), async {
         set_disabled(&auth, true, Role::Viewer).await;
     });
-    assert_eq!(outcome.unwrap(), LoginOutcome::AuthDisabled);
+    // Which of the two ends first is not fixed; what is left over is.
+    outcome.unwrap();
+    let current = auth.current().await.unwrap().unwrap();
+    assert!(matches!(
+        current.session,
+        DesktopSession::AuthDisabledLocal(_)
+    ));
+}
+
+#[tokio::test]
+async fn a_mode_turned_on_between_the_password_and_the_slot_refuses_the_login() {
+    let (_db, auth, _) = with_admin().await;
+    let Verified::Account {
+        identity,
+        seq_at_entry,
+    } = auth.verify_login("chief", PASSWORD).await.unwrap()
+    else {
+        panic!("the password is right");
+    };
+    set_disabled(&auth, true, Role::Viewer).await;
+    assert_eq!(
+        auth.install_login(seq_at_entry, identity).await.unwrap(),
+        LoginOutcome::Superseded
+    );
     let current = auth.current().await.unwrap().unwrap();
     assert!(matches!(
         current.session,
