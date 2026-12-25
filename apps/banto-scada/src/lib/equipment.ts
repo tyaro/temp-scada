@@ -1,4 +1,4 @@
-import type { SymbolUsage } from "./symbol-usages";
+import type { PlacementUsage } from "./symbol-usages";
 import type { Project, ProjectTranslations } from "./project";
 export type SlotType = "bool" | "number" | "state";
 /** Wire read type: a `state` slot reads its integer word as a number. */
@@ -328,7 +328,7 @@ function validateTableEquipmentSlots(
     }
 }
 
-export interface EquipmentUsage extends Omit<SymbolUsage, "symbolId"> {
+export interface EquipmentUsage extends PlacementUsage {
   equipmentId: string;
   /** Symbol 配置の定義。画面直下の表（セルの `equipmentSlot`、#312 W3a）は無し。 */
   symbolId?: string;

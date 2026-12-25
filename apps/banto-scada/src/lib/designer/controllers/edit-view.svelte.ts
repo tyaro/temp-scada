@@ -5,7 +5,7 @@ import { tableUsesEquipment } from "../../equipment";
 import type { EditHistory } from "../../history";
 import type { Point, Project, Screen, SymbolDefinition } from "../../project";
 import type { SelectionTarget } from "../../selection-view";
-import type { SymbolUsage } from "../../symbol-usages";
+import type { PlacementUsage } from "../../symbol-usages";
 import type { ReportOptions } from "../toast-policy";
 import {
   rememberReturnView,
@@ -372,7 +372,7 @@ export function createEditViewController(host: EditViewHost) {
       });
   }
   function openSymbolUsage(
-    usage: Omit<SymbolUsage, "symbolId"> & {
+    usage: PlacementUsage & {
       symbolId?: string;
       equipmentId?: string;
     },

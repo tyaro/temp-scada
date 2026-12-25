@@ -1,3 +1,4 @@
+import { placedSymbolTexts } from "../../symbol-text";
 import { tick, untrack } from "svelte";
 import { layerTree, folderAncestors, folderPath } from "../layer-tree";
 import {
@@ -66,6 +67,10 @@ export function createLayerTreeController(host: LayerTreeHost) {
     layerTree(host.screen, layerQuery, closedFolders, layerSearchText),
   );
   const visibleLayers = $derived(layerTreeView.matchingObjects);
+  const definitionOf = ({ shape }: ScreenObject) =>
+    shape.type === "symbol"
+      ? host.symbols.find(({ id }) => id === shape.symbolId)
+      : undefined;
   function layerSearchText(object: ScreenObject) {
     return [
       host.objectLabel(object),
@@ -79,6 +84,9 @@ export function createLayerTreeController(host: LayerTreeHost) {
         ? [object.shape.label.text]
         : []),
       ...(object.shape.type === "alarmBadge" ? [object.shape.text] : []),
+      ...placedSymbolTexts(definitionOf(object), object).map(
+        ({ text }) => text,
+      ),
       ...shapeTagBindings(object.shape).map((binding) => binding.externalName),
     ].join(" ");
   }
