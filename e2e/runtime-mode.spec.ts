@@ -4554,6 +4554,20 @@ test.describe("the operation history placed on the screen (eventList S4b)", () =
     await fresh.click();
     await expect(tags).toHaveCount(2);
 
+    // server の状態が分からない間は、札が読めても採らない。操作の行は残す。
+    await setHost(page, { server: { state: "disconnected" } });
+    await page.clock.runFor(30_000);
+    await expect(tags).toHaveCount(0);
+    await expect(list.locator("[data-event-list-notice]")).toContainText(
+      "札を確かめられません",
+    );
+    await expect(
+      list.locator("[data-operation-history-row]").first(),
+    ).toBeVisible();
+    await setHost(page, { server: null });
+    await page.clock.runFor(30_000);
+    await expect(tags).toHaveCount(2);
+
     // 別の server（起動し直しを含む）の履歴。同じ通番が別の札を指す。
     await scroll();
     await page.evaluate(

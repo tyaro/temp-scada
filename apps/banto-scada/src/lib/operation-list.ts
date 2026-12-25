@@ -52,9 +52,10 @@ export async function readOperationList(options: {
     (async () => {
       const server = await options.server();
       const events = await options.tags.history(TAG_HISTORY_LIMIT);
-      // 読む間に照会先が替わったら、どちらの履歴か分からない。
-      if ((await options.server()) !== server)
-        throw new Error("the server changed");
+      // 照会先が前後とも分かって同じときだけ採る。替わった・分からない（null）なら、
+      // どの server の履歴か言えない。
+      if (server === null || (await options.server()) !== server)
+        throw { code: "tag_unknown" };
       return { events, server };
     })(),
     new Promise<never>((_, reject) => {

@@ -193,6 +193,24 @@ describe("the rows held while scrolled", () => {
       ).toBeNull();
   });
 
+  it("does not trust tags whose server is unknown, before, after or both", async () => {
+    for (const answers of [
+      [null, null],
+      [null, "s"],
+      ["s", null],
+    ]) {
+      const server = async () => answers.shift()!;
+      const list = await read(
+        [operation(5)],
+        async () => [tag(7, 4000)],
+        {},
+        server,
+      ).result;
+      expect(keys(list.entries)).toEqual(["op-5"]);
+      expect(list.tagIssue).toEqual({ error: { code: "tag_unknown" } });
+    }
+  });
+
   it("does not trust tags read while the server changed", async () => {
     let turn = 0;
     const { result } = read(
