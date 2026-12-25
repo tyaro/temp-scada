@@ -189,6 +189,9 @@
                   height="22"
                   rx="2"
                 /><path d="M5 11h30M9 16h22M9 22h22" />
+              {:else if item.part.type === "basic" && item.part.kind === "trend"}<path
+                  d="M6 5v22h30M10 21l7-7 6 5 6-10 6 5"
+                />
               {:else if item.part.type === "basic" && item.part.kind === "clock"}<circle
                   cx="20"
                   cy="16"

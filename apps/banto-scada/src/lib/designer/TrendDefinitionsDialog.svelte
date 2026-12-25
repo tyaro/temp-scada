@@ -11,6 +11,7 @@
   let {
     project,
     initialId,
+    placing = false,
     error = "",
     onsave,
     onremove,
@@ -18,6 +19,8 @@
   }: {
     project: Project;
     initialId?: string;
+    /** 部品として置く途中で、定義が 1 つも無かった。 */
+    placing?: boolean;
     error?: string;
     onsave: (
       definition: TrendDefinition,
@@ -97,8 +100,11 @@
   {onclose}
 >
   <p>
-    履歴の表示条件を保存します。配置は静的なカードで、履歴表示は準備中です。記録設定は変更しません。
+    履歴の表示条件を保存します。運転表示では、記録中の系列を同時に4つの配置まで動かして表示します。記録設定は変更しません。
   </p>
+  {#if placing}<p role="status" data-trend-placing>
+      トレンドの定義がまだありません。ここで定義を作り、「保存して配置」を押すと、選んだ位置に置きます。
+    </p>{/if}
   <label class="banto-field banto-field--stacked"
     ><span class="banto-field-label">編集するトレンド </span><select
       class="banto-field-control"

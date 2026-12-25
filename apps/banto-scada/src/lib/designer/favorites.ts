@@ -34,6 +34,7 @@ const basic = [
   "alarmBadge",
   "alarmBanner",
   "eventList",
+  "trend",
 ] as const;
 const uuid =
   "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
@@ -83,13 +84,14 @@ export function availableFavorites(
 ): FavoriteItem[] {
   return keys.flatMap((key): FavoriteItem[] => {
     const kind = basic.find((kind) => key === `basic:${kind}`);
-    // 画面切替ボタン・画面の一覧・警報の部品は画面の直下だけ。Symbol 定義の編集中は出さない。
+    // 画面切替ボタン・画面の一覧・警報の部品・トレンドは画面の直下だけ。Symbol 定義の編集中は出さない。
     if (
       (kind === "navButton" ||
         kind === "pageList" ||
         kind === "alarmBadge" ||
         kind === "alarmBanner" ||
-        kind === "eventList") &&
+        kind === "eventList" ||
+        kind === "trend") &&
       !allowSymbols
     )
       return [];
@@ -127,6 +129,7 @@ export function availableFavorites(
             alarmBadge: "警報の小札",
             alarmBanner: "最新の警報の帯",
             eventList: "警報の一覧",
+            trend: "トレンド",
           }[kind],
         },
       ];

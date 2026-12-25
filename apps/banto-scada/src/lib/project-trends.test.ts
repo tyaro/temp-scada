@@ -227,38 +227,95 @@ it("guards locks, preview, missing references, Symbol targets and generic color 
     ),
   ).toThrow();
 });
-it("refuses system clipboard with trends even when origin and Project IDs match", () => {
-  const p = placed(),
-    screenId = p.screens[0].id,
-    objectId = p.screens[0].objects.at(-1)!.id;
-  expect(() => copyObjects(p, screenId, [objectId], "same-origin")).toThrow(
-    /トレンド/,
+const paste = (text: string, screenId: string, origin = "local") => ({
+  type: "paste" as const,
+  screenId,
+  text,
+  origin,
+  center: { x: 300, y: 200 },
+});
+const trendOf = (p: ReturnType<typeof placed>) =>
+  p.screens[0].objects.at(-1)!.id;
+it("copies a trend with only the definition it shows, and pastes a placement of the current one", () => {
+  const p = applyCommand(
+    placed(),
+    {
+      type: "save-trend",
+      create: true,
+      definition: { ...def(), id: newId(), name: "使わない定義" },
+    },
+    "edit",
   );
-  const envelope = JSON.stringify({
-    format: "banto-scada.objects",
-    version: 1,
-    origin: "same-origin",
-    project: p,
-  });
-  expect(() => parseClipboard(envelope)).toThrow(/トレンド/);
+  const screenId = p.screens[0].id;
+  const text = copyObjects(p, screenId, [trendOf(p)], "local");
+  expect(parseClipboard(text).project.trends).toEqual([def()]);
+  // コピーの後に直した定義を、貼り付けで前に戻さない。定義も増やさない。
+  const edited = applyCommand(
+    p,
+    {
+      type: "save-trend",
+      create: false,
+      definition: { ...def(), name: "直した定義" },
+    },
+    "edit",
+  );
+  const result = recordEdit(
+    edited,
+    emptyHistory(),
+    paste(text, screenId),
+    "edit",
+  );
+  expect(result.project.trends).toEqual(edited.trends);
+  const copy = result.project.screens[0].objects.at(-1)!;
+  expect(copy.id).not.toBe(trendOf(p));
+  expect(copy.shape).toEqual({ type: "trend", trendId: def().id });
+  expect(result.history.past).toHaveLength(1);
+});
+it("does not paste where the definition is missing, naming it, and changes nothing", () => {
+  const p = placed();
+  const screenId = p.screens[0].id;
+  const text = copyObjects(p, screenId, [trendOf(p)], "local");
+  const other = fresh();
+  const before = serializeProject(other);
+  expect(() =>
+    applyCommand(other, paste(text, other.screens[0].id, "other"), "edit"),
+  ).toThrow(def().name);
+  expect(serializeProject(other)).toBe(before);
+  // 切り取った後に定義を消した同じ Project。
+  const removed = applyCommand(
+    applyCommand(p, { type: "remove", screenId, objectId: trendOf(p) }, "edit"),
+    { type: "remove-trend", trendId: def().id },
+    "edit",
+  );
+  expect(() => applyCommand(removed, paste(text, screenId), "edit")).toThrow(
+    "トレンドの定義",
+  );
+});
+it("refuses a clipboard whose definitions are not exactly those it shows, and a Symbol target", () => {
+  const p = placed();
+  const screenId = p.screens[0].id;
+  const text = copyObjects(p, screenId, [trendOf(p)], "local");
+  const extra = JSON.parse(text);
+  extra.project.trends.push({ ...def(), id: newId(), name: "余分" });
+  expect(() => parseClipboard(JSON.stringify(extra))).toThrow(/トレンド/);
+  const missing = JSON.parse(text);
+  delete missing.project.trends;
+  expect(() => parseClipboard(JSON.stringify(missing))).toThrow();
+  const symbol = applyCommand(
+    p,
+    { type: "create-symbol", name: "test", width: 300, height: 150 },
+    "edit",
+  );
+  const definitionId = symbol.symbols.at(-1)!.id;
   expect(() =>
     applyCommand(
-      p,
-      {
-        type: "paste",
-        screenId,
-        text: envelope,
-        origin: "same-origin",
-        center: { x: 50, y: 50 },
-      },
+      symbol,
+      { ...paste(text, definitionId), definitionId },
       "edit",
     ),
-  ).toThrow();
-  expect(() =>
-    copyObjects(p, screenId, [p.screens[0].objects[0].id], "same-origin"),
-  ).not.toThrow();
+  ).toThrow(/トレンド/);
 });
-it("refuses clipboard dependencies containing a trend card", () => {
+it("copies an embedded screen with a trend, and checks the definition when that screen is imported", () => {
   const p = placed(),
     source = p.screens[0].id;
   const next = applyCommand(
@@ -272,14 +329,75 @@ it("refuses clipboard dependencies containing a trend card", () => {
     { type: "add-screen-view", screenId, sourceScreenId: source, frame },
     "edit",
   );
+  const text = copyObjects(
+    embedded,
+    screenId,
+    [embedded.screens[1].objects[0].id],
+    "local",
+  );
+  expect(parseClipboard(text).project.trends).toEqual([def()]);
+  // 同じ作業の中では埋め込む画面を増やさない。
+  const same = applyCommand(embedded, paste(text, screenId), "edit");
+  expect(same.screens).toHaveLength(2);
+  const other = fresh();
   expect(() =>
-    copyObjects(
-      embedded,
-      screenId,
-      [embedded.screens[1].objects[0].id],
-      "local",
+    applyCommand(other, paste(text, other.screens[0].id, "other"), "edit"),
+  ).toThrow(def().name);
+  // 定義を引き継いだ別の Project へは、画面ごと取り込む。
+  const heir = applyCommand(
+    other,
+    { type: "save-trend", create: true, definition: def() },
+    "edit",
+  );
+  const imported = applyCommand(
+    heir,
+    paste(text, heir.screens[0].id, "other"),
+    "edit",
+  );
+  expect(imported.screens).toHaveLength(heir.screens.length + 1);
+  expect(imported.trends).toEqual([def()]);
+});
+it("adds a trend from the palette on the first definition, and only on a screen with one", () => {
+  const p = placed(),
+    screenId = p.screens[0].id;
+  const added = applyCommand(
+    p,
+    { type: "add", screenId, kind: "trend", center: { x: 400, y: 300 } },
+    "edit",
+  );
+  expect(added.screens[0].objects.at(-1)).toMatchObject({
+    x: 240,
+    y: 240,
+    width: 320,
+    height: 120,
+    shape: { type: "trend", trendId: def().id },
+  });
+  const none = fresh();
+  expect(() =>
+    applyCommand(
+      none,
+      { type: "add", screenId: none.screens[0].id, kind: "trend" },
+      "edit",
     ),
-  ).toThrow(/トレンド/);
+  ).toThrow("定義を作成");
+  const symbol = applyCommand(
+    p,
+    { type: "create-symbol", name: "test", width: 300, height: 150 },
+    "edit",
+  );
+  const definitionId = symbol.symbols.at(-1)!.id;
+  expect(() =>
+    applyCommand(
+      symbol,
+      {
+        type: "add",
+        screenId: definitionId,
+        definitionId,
+        kind: "trend",
+      } as never,
+      "edit",
+    ),
+  ).toThrow("Symbol定義");
 });
 it("switches an existing placement reference without changing its geometry", () => {
   const p = placed(),

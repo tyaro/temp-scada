@@ -2,6 +2,7 @@ import { remapConnections } from "./connections";
 import { completeGroupSelection, groupsOf } from "./geometric-groups";
 import { clipboardDependencies } from "./clipboard-dependencies";
 import { referencedAlarmIds } from "./alarm-references";
+import { referencedTrendIds } from "./trend-references";
 import {
   parseProject,
   serializeProject,
@@ -78,13 +79,12 @@ export function parseClipboard(text: string): ObjectClipboard {
   const project = parseProject(JSON.stringify(data.project));
   const navTargets = parseNavTargets(project, data.navTargets);
   const pageLists = parsePageLists(project, data.pageLists);
+  // トレンドの定義は配置が指すものだけを、照合のために添える（貼付け先へは取り込まない）。
   if (
-    project.trends?.length ||
-    project.screens.some((s) => s.objects.some((o) => o.shape.type === "trend"))
+    (project.trends?.length ?? 0) !==
+    referencedTrendIds(project.screens.flatMap((s) => s.objects)).size
   )
-    throw new Error(
-      "トレンドを含む貼り付けは未対応です。配置の複製または画面の複製を使ってください。",
-    );
+    throw new Error("clipboardのトレンドの定義の形式が不正です");
   // 警報の定義は小札・数値の文字（alarmColor）が指すものだけを、照合のために添える。
   if (project.alarms) {
     const badgeAlarmIds = referencedAlarmIds(
@@ -295,14 +295,10 @@ export function copyObjectSnapshot(
   const dependencyScreens = project.screens.filter((screen) =>
     dependencies.screens.has(screen.id),
   );
-  if (
-    [...objects, ...dependencyScreens.flatMap((s) => s.objects)].some(
-      (o) => o.shape.type === "trend",
-    )
-  )
-    throw new Error(
-      "トレンドを含むコピー・切り取りは未対応です。配置の複製または画面の複製を使ってください。",
-    );
+  const trendIds = referencedTrendIds([
+    ...objects,
+    ...dependencyScreens.flatMap((s) => s.objects),
+  ]);
   // 小札・数値の文字（alarmColor）が指す警報の定義だけを clipboard に添える
   // （貼付け先へは取り込まない。同じ定義は 1 件）。
   const badgeAlarmIds = referencedAlarmIds([
@@ -416,6 +412,9 @@ export function copyObjectSnapshot(
       ...fragmentDependencies,
     ],
     symbols: project.symbols.filter((s) => dependencies.symbols.has(s.id)),
+    ...(trendIds.size
+      ? { trends: (project.trends ?? []).filter(({ id }) => trendIds.has(id)) }
+      : {}),
     ...(badgeAlarmIds.size
       ? {
           alarms: {
