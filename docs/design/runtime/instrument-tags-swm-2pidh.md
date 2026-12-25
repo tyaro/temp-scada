@@ -1,6 +1,6 @@
 # SWM・2PIDH の計装タグと計器の小窓（#477）
 
-作成: 2026-12-25（日本時間）。状態: **設計案（オーナーの承認待ち）**。実装はまだ無い。Issue [#477](https://github.com/tyaro/temp-scada/issues/477)。土台は[計器・調節計のフェースプレート](instrument-faceplate.md)（#311、実装済み）と[段階3 運転操作の設計](operation-stage3-design.md)で、確認・権限・札・実行記録・結果の区分は変えない。
+作成: 2026-12-25（日本時間）。状態: **設計案。上流（banto-industrial#1668〜#1670）の回答を待ってから進める（2026-12-25 オーナー）**。実装はまだ無い。Issue [#477](https://github.com/tyaro/temp-scada/issues/477)。土台は[計器・調節計のフェースプレート](instrument-faceplate.md)（#311、実装済み）と[段階3 運転操作の設計](operation-stage3-design.md)で、確認・権限・札・実行記録・結果の区分は変えない。
 
 タグの相対位置と `M+P_MCHG` の使い方は Issue の記述による。この案を書く時点で、参照先のマニュアルの画面と実機のプログラムは照合していない（S2 と S3 の始めに照合する）。
 
