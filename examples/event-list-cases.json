@@ -360,5 +360,51 @@
         }
       }
     }
+  },
+  {
+    "name": "ACK is allowed",
+    "target": "/screens/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c101",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": ["state", "name"],
+        "style": {
+          "fontSize": 14
+        },
+        "ack": true
+      }
+    }
+  },
+  {
+    "name": "ACK is off by leaving it out, not by false",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c102",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "source": "alarmCurrent",
+        "columns": ["state", "name"],
+        "style": {
+          "fontSize": 14
+        },
+        "ack": false
+      }
+    }
   }
 ]

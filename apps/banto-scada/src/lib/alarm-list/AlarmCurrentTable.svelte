@@ -59,7 +59,11 @@
     scroller?: HTMLDivElement;
     onscroll?: () => void;
   } = $props();
-  const span = $derived(columns.length + (ack ? 2 : 0));
+  // 部品では結果を表の上に並べるので、結果の列を出さない。
+  const resultColumn = $derived(!!ack && !part);
+  const span = $derived(
+    columns.length + (ack ? 1 : 0) + (resultColumn ? 1 : 0),
+  );
 
   // 部品では評価不能の列を選ばなくても、状態の欄に必ず文字で出す。
   const inlineUnavailable = $derived(part && !columns.includes("unavailable"));
@@ -125,7 +129,8 @@
         >{/if}
       {#each columns as column (column)}<th scope="col">{heading(column)}</th
         >{/each}
-      {#if ack}<th scope="col">{m.alarm_list_ack_results({}, { locale })}</th
+      {#if resultColumn}<th scope="col"
+          >{m.alarm_list_ack_results({}, { locale })}</th
         >{/if}
     </tr>
   </thead>
@@ -189,7 +194,7 @@
             <td>{row.unavailableText}{@render changed(row)}</td>
           {/if}
         {/each}
-        {#if ack}<td data-alarm-row-result
+        {#if ack && resultColumn}<td data-alarm-row-result
             >{ack.results.has(row.conditionId)
               ? alarmAckResultText(
                   ack.results.get(row.conditionId)!.result,

@@ -5,7 +5,7 @@
     REQUIRED_EVENT_LIST_COLUMNS,
   } from "../event-list";
   import type { EventListColumn, EventListShape } from "../project";
-  // 警報の一覧の列。足す・外す・並べ替えるたびに確定する。
+  // 警報の一覧の ACK と列。変えるたびに確定する。
   let {
     screenId,
     objectId,
@@ -35,6 +35,20 @@
   }
 </script>
 
+<label class="ack"
+  ><input
+    type="checkbox"
+    {disabled}
+    checked={shape.ack === true}
+    onchange={(event) => {
+      const eventListAck = event.currentTarget.checked;
+      if (
+        !edit({ type: "update", screenId, objectId, patch: { eventListAck } })
+      )
+        event.currentTarget.checked = !eventListAck;
+    }}
+  />選んだ警報を ACK できるようにする</label
+>
 <div class="event-list-columns" role="group" aria-label="表の列">
   <h4>表の列</h4>
   <ol>
@@ -86,6 +100,13 @@
 </div>
 
 <style>
+  .ack {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+    font-size: 12px;
+  }
   .event-list-columns {
     display: grid;
     gap: 6px;

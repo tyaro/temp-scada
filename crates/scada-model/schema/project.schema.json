@@ -2642,6 +2642,7 @@
               "const": "eventList"
             },
             "source": { "enum": ["alarmCurrent"] },
+            "ack": { "const": true },
             "title": {
               "type": "object",
               "properties": {

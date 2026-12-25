@@ -50,6 +50,7 @@
   import { runtimeLiveStart, type NativeListen } from "../live-trend";
   import { createLiveTrendState } from "../../lib/history/live-trend-state.svelte";
   import { createAlarmFeedController } from "../../lib/alarm-list/alarm-feed-controller.svelte";
+  import { provideAlarmAckHost } from "../../lib/alarm-list/alarm-ack-host";
   import {
     deliveredGatePort,
     provisionalGatePort,
@@ -239,6 +240,15 @@
   });
   $effect(() => {
     if (project) setAlarmViewProject(project);
+  });
+  // 画面に置く警報の一覧からの ACK（窓と同じ送り先）。
+  provideAlarmAckHost({
+    feed: () => alarmFeed,
+    snapshot: () => alarms.snapshot,
+    snapshotCurrent: () => alarms.snapshotCurrent,
+    allowScadaAck: () => canRequestScadaAck(authSession.view),
+    ackGeneration: () => scadaAckGeneration(authSession.view),
+    onrefresh: () => alarms.refresh(),
   });
   let alarmListOpen = $state(false);
   let alarmSettingsOpen = $state(false);
@@ -911,6 +921,7 @@
       originalLocale={project.localization?.defaultLocale}
       snapshot={alarms.snapshot}
       feed={alarmFeed}
+      snapshotCurrent={alarms.snapshotCurrent}
       readError={alarms.readError}
       missed={alarms.missed}
       ondismissmissed={alarms.dismissMissed}

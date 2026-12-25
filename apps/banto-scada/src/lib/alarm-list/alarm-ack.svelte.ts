@@ -50,6 +50,13 @@ export function createAlarmAck(options: {
   ackGeneration: () => number | undefined;
   /** ACK の後に snapshot を取り直させる（「別の回」を最新にする）。 */
   onrefresh: () => void;
+  /** 表示中の行が今の feed から取ったもので、この場所から送ってよい。 */
+  ready: () => boolean;
+  /**
+   * 選択と結果が同じ相手のものかを見分ける印（画面の部品）。変われば選択・結果・理由を
+   * 捨て、応答を待っている ACK の結果も出さない。窓は開くたびに捨てるので渡さない。
+   */
+  scope?: () => unknown;
 }) {
   const { sessionView } = options;
   /** 選んだ行の回。表示中の回と違えば選んでいない扱い（§6 見ている回を指す）。 */
@@ -81,7 +88,11 @@ export function createAlarmAck(options: {
         : alarmAckStep(sessionPort, session),
   );
   const canAck = $derived(
-    current.canAck && !!feed?.ack && !acking && step !== "denied",
+    options.ready() &&
+      current.canAck &&
+      !!feed?.ack &&
+      !acking &&
+      step !== "denied",
   );
   const selectedTargets = $derived(alarmAckTargets(current.rows, selected));
   const allTargets = $derived(alarmAckTargets(current.rows));
@@ -104,6 +115,24 @@ export function createAlarmAck(options: {
     issue = null;
   });
 
+  /**
+   * 相手（feed・`scope`・接続）が変わるたびに増える番号。送ったときと違えば応答を出さない。
+   * 値の比較だけでは、待つ間に A → B → A と戻ったときに古い応答を採ってしまう。
+   */
+  let epoch = 0;
+  const scope = $derived(options.scope?.());
+  let selectedScope = untrack(() => scope);
+  let selectedFeed = untrack(() => feed);
+  $effect(() => {
+    if (scope === selectedScope && feed === selectedFeed) return;
+    selectedScope = scope;
+    selectedFeed = feed;
+    epoch += 1;
+    selected = new Map();
+    results = new Map();
+    issue = null;
+  });
+
   let selectedConnection: string | null = null;
   // 新しい接続の写しが見えたら、古い表示で選んだ回・結果を捨てる（新しい接続へ送らない）。
   // 開いているログインの小窓も閉じ、入れたパスワードを捨てる（#548 Codex）。
@@ -111,6 +140,7 @@ export function createAlarmAck(options: {
     const id = shownConnection;
     if (id === selectedConnection) return;
     selectedConnection = id;
+    epoch += 1;
     selected = new Map();
     results = new Map();
     // 古い接続への ACK の誤りも、新しい接続の画面に残さない（#548 オーナー）。
@@ -148,6 +178,12 @@ export function createAlarmAck(options: {
     loginOpen = true;
   }
 
+  /** 出している結果と理由を閉じる。 */
+  function dismiss() {
+    results = new Map();
+    issue = null;
+  }
+
   /** 小窓を閉じる。ログインしてもしなくても写しを取り直し、ACK は送らない。 */
   function closeLogin() {
     loginOpen = false;
@@ -172,7 +208,14 @@ export function createAlarmAck(options: {
     // 送ったときの表示中の接続。応答を待つ間に替わったら、結果も誤りも出さない
     // （条件 ID だけの結果を、別の警報サーバーの行の横に出さない。#548 Codex）。
     const connectionAtAck = shownConnection;
-    const stillShown = () => shownConnection === connectionAtAck;
+    const scopeAtAck = scope;
+    const feedAtAck = feed;
+    const epochAtAck = epoch;
+    const stillShown = () =>
+      epoch === epochAtAck &&
+      shownConnection === connectionAtAck &&
+      scope === scopeAtAck &&
+      feed === feedAtAck;
     issue = null;
     try {
       // 行を出した snapshot の接続と、画面が見ていたログインで送る（#548 オーナー）。
@@ -276,6 +319,7 @@ export function createAlarmAck(options: {
       return loginConnection;
     },
     toggle,
+    dismiss,
     openLogin,
     closeLogin,
     send,

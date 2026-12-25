@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import sample from "../../../../examples/process.project.json";
 import cases from "../../../../examples/event-list-cases.json";
+import { alarmAckScope } from "./alarm-list/alarm-ack-host";
 import { copyObjects, parseClipboard } from "./clipboard";
 import { objectFormCommand } from "./designer/forms/object-form";
 import { objectFormValues } from "./designer/numeric-properties";
@@ -99,6 +100,19 @@ describe("event list editing", () => {
     expect(() => update(next, { eventListColumns: ["name"] })).toThrow();
   });
 
+  it("turns the ACK off and on without touching the rest", () => {
+    const next = added();
+    expect(last(next).shape).toMatchObject({ ack: true });
+    const off = update(next, { eventListAck: false });
+    expect(last(off).shape).not.toHaveProperty("ack");
+    expect(
+      last(update(off, { eventListColumns: ["name", "state"] })).shape,
+    ).not.toHaveProperty("ack");
+    expect(last(update(off, { eventListAck: true })).shape).toEqual(
+      last(next).shape,
+    );
+  });
+
   it("applies the Inspector form to the title, its translation and the size", () => {
     const next = added();
     const run = (project: Project, values: Record<string, string>) => {
@@ -181,6 +195,49 @@ describe("event list editing", () => {
       title: { text: "Furnace alarms", textTranslations: { ja: "炉の警報" } },
     });
     expect(() => paste(next, next.symbols[0].id)).toThrow("警報の一覧");
+  });
+});
+
+describe("the scope of a selection", () => {
+  const snapshot = {
+    monitored: { projectId: "p" },
+    applied: { projectId: "p", projectRevision: 1 },
+    engine: { session: { id: "s", generation: 1 }, seq: 1, conditions: {} },
+    server: { connectionId: "c", scadaAck: true },
+  };
+  const scope = (
+    change: (value: any) => void = () => {},
+    { allow = true, user = 1 as number | null, project = "p" } = {},
+  ) => {
+    const value = structuredClone(snapshot);
+    change(value);
+    return alarmAckScope(
+      {
+        feed: () => undefined,
+        snapshot: () => value as any,
+        snapshotCurrent: () => true,
+        allowScadaAck: () => allow,
+        ackGeneration: () => user ?? undefined,
+        onrefresh: () => {},
+      },
+      project,
+    );
+  };
+  it("stays while only the alarms change", () => {
+    expect(scope((v) => (v.engine.seq = 9))).toBe(scope());
+  });
+  it.each([
+    ["Project", scope(undefined, { project: "q" })],
+    ["monitored Project", scope((v) => (v.monitored.projectId = "q"))],
+    ["applied revision", scope((v) => (v.applied.projectRevision = 2))],
+    ["connection", scope((v) => (v.server.connectionId = "d"))],
+    ["Engine", scope((v) => (v.engine.session.id = "t"))],
+    ["generation", scope((v) => (v.engine.session.generation = 2))],
+    ["user", scope(undefined, { user: 2 })],
+    ["logout", scope(undefined, { user: null })],
+    ["permission", scope(undefined, { allow: false })],
+  ])("changes with the %s", (_, changed) => {
+    expect(changed).not.toBe(scope());
   });
 });
 

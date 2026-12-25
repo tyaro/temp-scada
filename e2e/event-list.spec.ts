@@ -12,7 +12,7 @@ const START = sample.operatorFrame.startScreenId;
 const LIST = "0199f6aa-0000-7000-8000-00000000e001";
 
 /** alarm-banner.spec.ts と同じく、テスト用のエントリーだけにモックの警報 feed を渡す。 */
-async function mockAlarmEntry(page: Page) {
+async function mockAlarmEntry(page: Page, setup = "") {
   await page.route("**/src/main.ts*", async (route) => {
     const response = await route.fetch();
     const original = await response.text();
@@ -23,7 +23,8 @@ async function mockAlarmEntry(page: Page) {
       const { createMockAlarmFeed } = await import("/src/lib/mock-alarm-feed.ts");
       const { feed, control } = createMockAlarmFeed();
       window.__bantoAlarmMock = control;
-      mount(App, {target: document.getElementById("app"), props: {alarmFeed: feed}});`;
+      ${setup}
+      mount(App, {target: document.getElementById("app"), props: {get alarmFeed() {return window.__alarmFeed ? window.__alarmFeed() : feed;}}});`;
     await route.fulfill({ response, body: original.replace(mount, injected) });
   });
 }
@@ -159,7 +160,10 @@ test("the list is added with sample rows, and its title, columns and size are ed
   await expect(list.locator("[data-event-list-sample]")).toHaveText("見本");
   await expect(list.locator("[data-alarm-row]")).toHaveCount(3);
   await expect(list).not.toContainText("メッセージ 1");
-  await expect(list.getByRole("button")).toHaveCount(0);
+  // 選択と ACK は形だけで、押せない。
+  await expect(list.locator("[data-event-list-ack]")).toBeDisabled();
+  await expect(list.getByRole("checkbox")).toHaveCount(3);
+  await expect(list.getByRole("checkbox").first()).toBeDisabled();
   await expect(list.locator("[data-event-list-title]")).toHaveText(
     "警報の一覧",
   );
@@ -180,12 +184,22 @@ test("the list is added with sample rows, and its title, columns and size are ed
   await columns.getByLabel("足す列").selectOption("limit");
   await columns.getByRole("button", { name: "「限界」を左の列へ" }).click();
   await expect(list.getByRole("columnheader")).toHaveText([
+    "選択",
     "状態",
     "発生",
     "名前",
     "限界",
     "メッセージ",
   ]);
+
+  // ACK を切ると、選択の欄とボタンが消える。
+  const allow = page.getByRole("checkbox", {
+    name: "選んだ警報を ACK できるようにする",
+  });
+  await expect(allow).toBeChecked();
+  await allow.uncheck();
+  await expect(list.getByRole("checkbox")).toHaveCount(0);
+  await expect(list.locator("[data-event-list-ack]")).toHaveCount(0);
 
   // 一覧の上を押しても部品を選べる（表は操作を受けない）。
   await mainCanvas(page).press("Escape");
@@ -260,7 +274,7 @@ test("the operator view shows the title and the headings in its language", async
   page,
 }) => {
   await mockAlarmEntry(page);
-  await openSample(page, withList());
+  await openSample(page, withList({ ack: true }));
   await setSnapshot(page, snapshot(1, 0));
   await page
     .getByRole("button", { name: "表示プレビュー", exact: true })
@@ -275,11 +289,17 @@ test("the operator view shows the title and the headings in its language", async
     "lang",
     "en",
   );
-  await expect(list.getByRole("columnheader").first()).toHaveText("State");
+  await expect(list.getByRole("columnheader").nth(1)).toHaveText("State");
   // 訳の無い名前は原文で、その言語を付ける。
   await expect(
     list.locator("[data-alarm-row] td").filter({ hasText: /^警報 1$/ }),
   ).toHaveAttribute("lang", "ja");
+  await list.getByRole("checkbox").check();
+  await list.getByRole("button", { name: "ACK 1 selected" }).click();
+  await expect(list.locator("[data-alarm-row]")).toHaveAttribute(
+    "data-alarm-state",
+    "activeAcked",
+  );
   await list.getByRole("button", { name: "Open list" }).click();
   await expect(page.getByRole("dialog", { name: "Alarm list" })).toBeVisible();
 });
@@ -515,7 +535,7 @@ test("the list in a preview window scrolls with the wheel", async ({
   page,
 }) => {
   await mockAlarmEntry(page);
-  await openSample(page, withList());
+  await openSample(page, withList({ ack: true }));
   await preview(page);
   await setSnapshot(page, snapshot(2, 28));
   await page
@@ -527,6 +547,7 @@ test("the list in a preview window scrolls with the wheel", async ({
   const scroller = page
     .locator("[data-screen-painting] [data-event-list]")
     .getByRole("group", { name: "現在の警報" });
+  await expect(scroller.getByRole("checkbox")).toHaveCount(0);
   await scroller.hover();
   await page.mouse.wheel(0, 200);
   await expect
@@ -539,7 +560,7 @@ test("the list in an embedded screen scrolls with the wheel", async ({
 }) => {
   await mockAlarmEntry(page);
   // 一覧のある画面を、別の画面に埋め込む。
-  const project = withList();
+  const project = withList({ ack: true });
   const screen = structuredClone(project.screens[0]);
   project.screens.push({
     ...screen,
@@ -575,3 +596,268 @@ test("the list in an embedded screen scrolls with the wheel", async ({
   // 埋め込みの中からは画面を移らない。
   await expect(list.getByRole("button")).toHaveCount(0);
 });
+
+const ackRequests = (page: Page) =>
+  page.evaluate(() => (window as any).__bantoAlarmMock.ackRequests());
+const pick = (list: Locator, name: string) =>
+  list.getByRole("checkbox", { name: `${name} を選ぶ`, exact: true });
+
+test("only the chosen alarms are acknowledged, as in the alarm list", async ({
+  page,
+}) => {
+  await mockAlarmEntry(page);
+  await openSample(page, withList({ ack: true }));
+  await preview(page);
+  await setSnapshot(page, snapshot(4, 1));
+  const list = mainCanvas(page).locator("[data-event-list]");
+  const send = list.locator("[data-event-list-ack]");
+  await expect(send).toHaveText("選んだ警報を ACK");
+  await expect(send).toBeDisabled();
+  // 確認済みの警報は選べない。「すべて ACK」は窓だけ。
+  await expect(pick(list, "警報 5")).toBeDisabled();
+  await expect(list.getByRole("button", { name: "すべて ACK" })).toHaveCount(0);
+
+  await pick(list, "警報 4").check();
+  await pick(list, "警報 3").check();
+  await expect(send).toHaveText("選んだ 2 件を ACK");
+  // 選んだ後に再発生した警報は、選択から外れる。
+  const again = snapshot(4, 1);
+  again.engine.conditions["alarm-3"].recurrence = 1;
+  await setSnapshot(page, again);
+  await expect(pick(list, "警報 3")).not.toBeChecked();
+  await expect(send).toHaveText("選んだ 1 件を ACK");
+  await send.click();
+  await expect
+    .poll(() => ackRequests(page))
+    .toEqual([
+      [{ conditionId: "alarm-4", occurrence: "occ-4", recurrence: 0 }],
+    ]);
+  await expect(list.locator('[data-alarm-row="alarm-4"]')).toHaveAttribute(
+    "data-alarm-state",
+    "activeAcked",
+  );
+  const results = list.locator("[data-event-list-results]");
+  await expect(results).toContainText("警報 4: 受理");
+  await expect(send).toBeDisabled();
+
+  // 窓も同じ状態になる。
+  await list.getByRole("button", { name: "一覧を開く" }).click();
+  const dialog = page.getByRole("dialog", { name: "アラーム一覧" });
+  await expect(dialog.locator('[data-alarm-row="alarm-4"]')).toHaveAttribute(
+    "data-alarm-state",
+    "activeAcked",
+  );
+  await page.keyboard.press("Escape");
+  await results.getByRole("button", { name: "閉じる" }).click();
+  await expect(results).toHaveCount(0);
+
+  // 断られたら、理由を出す。
+  await page.evaluate(() =>
+    (window as any).__bantoAlarmMock.refuseAck("unauthorized"),
+  );
+  await pick(list, "警報 2").check();
+  await send.click();
+  await expect(results.getByRole("alert")).toContainText(/ACK/);
+});
+
+test("a change of the applied Project drops the choice and the answer on the way", async ({
+  page,
+}) => {
+  await mockAlarmEntry(
+    page,
+    `const ack = feed.ack;
+     feed.ack = async (items) => {
+       if (window.__holdAck) await new Promise((done) => (window.__releaseAck = done));
+       return ack(items);
+     };`,
+  );
+  await openSample(page, withList({ ack: true }));
+  await preview(page);
+  const list = mainCanvas(page).locator("[data-event-list]");
+  const send = list.locator("[data-event-list-ack]");
+  await setSnapshot(page, snapshot(3, 0));
+  await pick(list, "警報 1").check();
+  await page.evaluate(() => ((window as any).__holdAck = true));
+  await send.click();
+  await expect
+    .poll(() => page.evaluate(() => !!(window as any).__releaseAck))
+    .toBe(true);
+  // 待っている間は、もう一度送れない。
+  await expect(send).toBeDisabled();
+  const other = snapshot(3, 0);
+  other.engine.session = { id: "session-2", generation: 2 };
+  await setSnapshot(page, other);
+  await expect(pick(list, "警報 1")).not.toBeChecked();
+  await page.evaluate(() => (window as any).__releaseAck());
+  await expect.poll(() => ackRequests(page)).toHaveLength(1);
+  await expect(pick(list, "警報 2")).toBeEnabled();
+  await expect(list.locator("[data-event-list-results]")).toHaveCount(0);
+
+  await pick(list, "警報 2").check();
+  const next = snapshot(3, 0);
+  next.applied.projectRevision += 1;
+  next.engine.session = { id: "session-2", generation: 2 };
+  await setSnapshot(page, next);
+  await expect(pick(list, "警報 2")).not.toBeChecked();
+  await expect(send).toBeDisabled();
+});
+
+test("a server that needs a login is acknowledged in the alarm list", async ({
+  page,
+}) => {
+  await mockAlarmEntry(
+    page,
+    `window.__watched = 0;
+     feed.alarmSession = {
+       current: async () => null,
+       subscribe: async () => () => {},
+       watch: async () => { window.__watched++; return () => {}; },
+       login: async () => { throw new Error("unused"); },
+       logout: async () => {},
+     };`,
+  );
+  await openSample(page, withList({ ack: true }));
+  await preview(page);
+  await setSnapshot(page, snapshot(2, 0));
+  const list = mainCanvas(page).locator("[data-event-list]");
+  await expect(list.locator("[data-alarm-row]")).toHaveCount(2);
+  await expect(list.locator("[data-event-list-ack-reason]")).toContainText(
+    "ACK は「一覧を開く」から",
+  );
+  await expect(list.getByRole("checkbox")).toHaveCount(0);
+  // 部品はログインを見せる窓として数えない。
+  expect(await page.evaluate(() => (window as any).__watched)).toBe(0);
+});
+
+test("a small frame keeps the table and floats the ACK results", async ({
+  page,
+}) => {
+  await mockAlarmEntry(page);
+  const project = withList({ ack: true });
+  Object.assign(
+    project.screens
+      .find((screen: { id: string }) => screen.id === START)
+      .objects.at(-1),
+    { width: 520, height: 130 },
+  );
+  await openSample(page, project);
+  await preview(page);
+  await setSnapshot(page, snapshot(4, 0));
+  const list = mainCanvas(page).locator("[data-event-list]");
+  await pick(list, "警報 4").check();
+  await list.locator("[data-event-list-ack]").click();
+  const results = list.locator("[data-event-list-results]");
+  await expect(results).toContainText("警報 4: 受理");
+  await expect(list.locator("[data-alarm-row]").first()).toBeVisible();
+  // 重ねた結果に隠れる未確認も、枠の外に数える。
+  const outside = list.locator("[data-event-list-outside]");
+  await expect(outside).toHaveText("枠の外に未確認 3 件");
+  await results.getByRole("button", { name: "閉じる" }).click();
+  await expect(results).toHaveCount(0);
+});
+
+const HOLD_ACK = `
+  const ack = feed.ack;
+  feed.ack = async (items) => {
+    if (window.__holdAck) await new Promise((done, fail) => {
+      window.__releaseAck = done;
+      window.__refuseAck = () => fail(new Error("unauthorized"));
+    });
+    return ack(items);
+  };`;
+
+for (const answer of ["accepted", "refused"] as const)
+  test(`an answer sent before the state went away and came back is not shown: ${answer}`, async ({
+    page,
+  }) => {
+    await mockAlarmEntry(page, HOLD_ACK);
+    await openSample(page, withList({ ack: true }));
+    await preview(page);
+    const list = mainCanvas(page).locator("[data-event-list]");
+    const show = async (session: string) => {
+      const value = snapshot(3, 0);
+      value.engine.session = { id: session, generation: 1 };
+      await setSnapshot(page, value);
+    };
+    await show("a");
+    await pick(list, "警報 1").check();
+    await page.evaluate(() => ((window as any).__holdAck = true));
+    await list.locator("[data-event-list-ack]").click();
+    await expect
+      .poll(() => page.evaluate(() => !!(window as any).__releaseAck))
+      .toBe(true);
+    // 待つ間に A → B → A と戻る。
+    await show("b");
+    await expect(pick(list, "警報 1")).not.toBeChecked();
+    await show("a");
+    await page.evaluate((answer) => {
+      const w = window as any;
+      if (answer === "accepted") w.__releaseAck();
+      else w.__refuseAck();
+    }, answer);
+    await expect(pick(list, "警報 2")).toBeEnabled();
+    await expect(list.locator("[data-event-list-results]")).toHaveCount(0);
+  });
+
+for (const place of ["part", "window"] as const)
+  test(`rows of the previous feed are not acknowledged through the next one: ${place}`, async ({
+    page,
+  }) => {
+    await mockAlarmEntry(
+      page,
+      `const { writable, fromStore } = await import("/@id/svelte/store");
+       const next = createMockAlarmFeed();
+       const read = next.feed.snapshot;
+       next.feed.snapshot = async () => {
+         await new Promise((done) => (window.__releaseRead = done));
+         return read();
+       };
+       const store = writable(feed);
+       const state = fromStore(store);
+       window.__alarmFeed = () => state.current;
+       window.__next = next.control;
+       window.__switch = () => store.set(next.feed);`,
+    );
+    await openSample(page, withList({ ack: true }));
+    await preview(page);
+    await setSnapshot(page, snapshot(3, 0));
+    const part = mainCanvas(page).locator("[data-event-list]");
+    let list: Locator = part;
+    if (place === "window") {
+      await part.getByRole("button", { name: "一覧を開く" }).click();
+      list = page.getByRole("dialog", { name: "アラーム一覧" });
+    }
+    const send = list.getByRole("button", { name: /^選んだ.*を ACK$/ });
+    await pick(list, "警報 1").check();
+    await expect(send).toBeEnabled();
+    await page.evaluate(
+      (value) => {
+        const w = window as any;
+        w.__next.setSnapshot(value);
+        w.__switch();
+      },
+      snapshot(3, 0),
+    );
+    await expect
+      .poll(() => page.evaluate(() => !!(window as any).__releaseRead))
+      .toBe(true);
+    // 前の feed の行は残っていても、選べず、送れない。
+    await expect(list.locator("[data-alarm-row]")).toHaveCount(3);
+    await expect(pick(list, "警報 1")).not.toBeChecked();
+    await expect(pick(list, "警報 1")).toBeDisabled();
+    await expect(send).toBeDisabled();
+    // 新しい feed の写しが届いたら、選び直して送る。
+    await expect(async () => {
+      await page.evaluate(() => (window as any).__releaseRead());
+      await expect(pick(list, "警報 1")).toBeEnabled({ timeout: 200 });
+    }).toPass();
+    await expect(pick(list, "警報 1")).not.toBeChecked();
+    await pick(list, "警報 1").check();
+    await send.click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as any).__next.ackRequests().length),
+      )
+      .toBe(1);
+    expect(await ackRequests(page)).toEqual([]);
+  });

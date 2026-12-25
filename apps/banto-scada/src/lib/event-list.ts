@@ -27,6 +27,7 @@ export function newEventListShape(): EventListShape {
   return {
     type: "eventList",
     source: "alarmCurrent",
+    ack: true,
     columns: ["state", "severity", "time", "name", "message"],
     style: { fontSize: 14 },
   };
