@@ -184,8 +184,6 @@ test("the list is added with sample rows, and its title, columns and size are ed
     "メッセージ",
   ]);
 
-  if (process.env.SHOT)
-    await page.screenshot({ path: `${process.env.SHOT}-event-edit.png` });
   // 一覧の上を押しても部品を選べる（表は操作を受けない）。
   await mainCanvas(page).press("Escape");
   await list.click({ force: true });
@@ -228,8 +226,6 @@ test("the preview lists the live alarms, tells what is outside the frame and ope
   const scroller = list.getByRole("group", { name: "現在の警報" });
   await scroller.evaluate((node) => node.scrollTo(0, node.scrollHeight));
   await expect(outside).toHaveText(/^枠の外に未確認 (9|10|11|12) 件$/);
-  if (process.env.SHOT)
-    await page.screenshot({ path: `${process.env.SHOT}-event-list.png` });
   // 確認済みだけなら出さない。
   await setSnapshot(page, snapshot(0, 15));
   await expect(outside).toHaveCount(0);
