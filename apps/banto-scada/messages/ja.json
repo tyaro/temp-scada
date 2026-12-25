@@ -355,5 +355,12 @@
   "event_list_outside": "枠の外に未確認 {count} 件",
   "event_list_open": "一覧を開く",
   "event_list_unevaluated": "評価不能 {count} 件",
-  "event_list_cramped": "枠が小さく、表を出せません"
+  "event_list_cramped": "枠が小さく、表を出せません",
+  "event_list_last": "最後に取得した件数:",
+  "event_list_brief_unmonitored": "監視できません",
+  "event_list_brief_unacked": "未確認あり",
+  "event_list_brief_unevaluated": "評価不能あり",
+  "event_list_brief_notice": "注意あり",
+  "event_list_brief_active": "警報あり",
+  "event_list_brief_none": "警報なし"
 }

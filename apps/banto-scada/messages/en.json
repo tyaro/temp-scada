@@ -355,5 +355,12 @@
   "event_list_outside": "{count} unacked outside the frame",
   "event_list_open": "Open list",
   "event_list_unevaluated": "Not evaluated: {count}",
-  "event_list_cramped": "Too small to show the table"
+  "event_list_cramped": "Too small to show the table",
+  "event_list_last": "Last known:",
+  "event_list_brief_unmonitored": "Not monitored",
+  "event_list_brief_unacked": "Unacknowledged",
+  "event_list_brief_unevaluated": "Not evaluated",
+  "event_list_brief_notice": "Check status",
+  "event_list_brief_active": "Active alarms",
+  "event_list_brief_none": "No alarms"
 }

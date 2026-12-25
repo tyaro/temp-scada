@@ -50,8 +50,23 @@
     current.rows.filter((row) => row.unavailable !== null).length,
   );
 
+  /** 理由と件数も入らない枠で、代わりに出す一言（重いものを先に）。 */
+  const brief = $derived.by(() => {
+    if (sample) return "枠が小さすぎます";
+    if (!counted) return m.event_list_brief_unmonitored({}, { locale: ui });
+    if (unacked) return m.event_list_brief_unacked({}, { locale: ui });
+    if (unevaluated) return m.event_list_brief_unevaluated({}, { locale: ui });
+    if (current.notices.length)
+      return m.event_list_brief_notice({}, { locale: ui });
+    if (alarms.length) return m.event_list_brief_active({}, { locale: ui });
+    return m.event_list_brief_none({}, { locale: ui });
+  });
+
+  /** 枠に合わせて縮めるときの、文字の大きさの下限（画面の単位）。設定がこれより小さければ設定のまま。 */
+  const MIN_FONT = 10;
   let root = $state<HTMLDivElement>();
   let head = $state<HTMLDivElement>();
+  let briefly = $state<HTMLParagraphElement>();
   let scroller = $state<HTMLDivElement>();
   let outside = $state(0);
 
@@ -75,15 +90,34 @@
       scroller.scrollTop + scroller.clientHeight,
     );
   }
+  /** 枠に収まるまで文字を縮める。下限でも収まらなければ false。 */
+  function shrink(frame: HTMLElement, part: HTMLElement): boolean {
+    const least = Math.min(MIN_FONT, shape.style.fontSize);
+    for (
+      let size = shape.style.fontSize;
+      ;
+      size = Math.max(size * 0.85, least)
+    ) {
+      part.style.fontSize = `${size}px`;
+      if (
+        part.offsetHeight <= frame.clientHeight &&
+        part.scrollWidth <= frame.clientWidth
+      )
+        return true;
+      if (size <= least) return false;
+    }
+  }
   /**
-   * 理由と件数を出したうえで表の 1 行が入らない枠では、表を出さず、理由と件数を枠に収まる
-   * 大きさで出す。行・枠・文字の大きさが変わるたびに、描く前に決め直す。
+   * 理由と件数を出したうえで表の 1 行が入らない枠では、表を出さず、理由と件数を読める
+   * 大きさの範囲で縮めて出す。それも入らなければ、一言（`brief`）だけを出す。
+   * 行・枠・文字の大きさが変わるたびに、描く前に決め直す。
    */
   function fit() {
     const table = scroller?.querySelector("table");
-    if (!root || !head || !scroller || !table) return;
+    if (!root || !head || !briefly || !scroller || !table) return;
     const scroll = scroller.scrollTop;
     root.removeAttribute("data-cramped");
+    root.removeAttribute("data-brief");
     head.style.fontSize = "";
     const first = table.tBodies[0]?.rows[0];
     const row = Math.min(
@@ -96,19 +130,17 @@
         root.clientHeight
     ) {
       root.setAttribute("data-cramped", "");
-      for (
-        let scale = 1;
-        scale > 0.05 &&
-        (head.offsetHeight > root.clientHeight ||
-          head.scrollWidth > root.clientWidth);
-        scale *= 0.85
-      )
-        head.style.fontSize = `${scale}em`;
+      if (!shrink(root, head)) {
+        root.setAttribute("data-brief", "");
+        shrink(root, briefly);
+      }
     } else scroller.scrollTop = scroll;
     countOutside();
   }
   $effect(() => {
     current;
+    brief;
+    shape.style.fontSize;
     const targets = [root, head, scroller?.querySelector("table")];
     fit();
     const observer = new ResizeObserver(fit);
@@ -129,6 +161,9 @@
     style:font-family={TEXT_FONT}
     data-event-list={shape.source}
   >
+    <p class="brief" bind:this={briefly} role="status" data-event-list-brief>
+      {brief}
+    </p>
     <div class="head" bind:this={head}>
       <header>
         <strong
@@ -147,6 +182,9 @@
               { count: alarms.length, unacked },
               { locale: ui },
             )}</span
+          >{/if}
+        {#if current.engineRow && (unevaluated || outside)}<span
+            data-event-list-last>{m.event_list_last({}, { locale: ui })}</span
           >{/if}
         {#if unevaluated}<span class="outside" data-event-list-unevaluated
             >{m.event_list_unevaluated(
@@ -255,10 +293,19 @@
     pointer-events: auto;
   }
   .cramped,
-  .event-list:global([data-cramped]) :is(strong, .body) {
+  .brief,
+  .event-list:global([data-cramped]) :is(strong, .body),
+  .event-list:global([data-brief]) .head {
     display: none;
   }
-  .event-list:global([data-cramped]) .cramped {
+  .event-list:global([data-cramped]) .cramped,
+  .event-list:global([data-brief]) .brief {
     display: block;
+  }
+  .brief {
+    padding: 0 0.2em;
+    font-weight: 700;
+    line-height: 1.5;
+    white-space: nowrap;
   }
 </style>

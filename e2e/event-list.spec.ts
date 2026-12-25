@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import sample from "../examples/process.project.json" with { type: "json" };
 import { mainCanvas, selectPanel } from "./helpers/designer";
 import { openProject } from "./helpers/project-files";
@@ -287,24 +287,22 @@ test("the operator view shows the title and the headings in its language", async
 const preview = (page: Page) =>
   page.getByRole("button", { name: "表示プレビュー", exact: true }).click();
 /** 枠（一覧の部品）の中に、欠けずに入っている。 */
-async function expectInside(page: Page, selector: string) {
-  const inside = await mainCanvas(page)
-    .locator("[data-event-list]")
-    .evaluate((root, selector) => {
-      const frame = root.getBoundingClientRect();
-      const target = root.querySelector(selector);
-      if (!target) return "missing";
-      const range = document.createRange();
-      range.selectNodeContents(target);
-      const box = range.getBoundingClientRect();
-      return (
-        box.width > 0 &&
-        box.left >= frame.left - 1 &&
-        box.right <= frame.right + 1 &&
-        box.top >= frame.top - 1 &&
-        box.bottom <= frame.bottom + 1
-      );
-    }, selector);
+async function expectInside(list: Locator, selector: string) {
+  const inside = await list.evaluate((root, selector) => {
+    const frame = root.getBoundingClientRect();
+    const target = root.querySelector(selector);
+    if (!target) return "missing";
+    const range = document.createRange();
+    range.selectNodeContents(target);
+    const box = range.getBoundingClientRect();
+    return (
+      box.width > 0 &&
+      box.left >= frame.left - 1 &&
+      box.right <= frame.right + 1 &&
+      box.top >= frame.top - 1 &&
+      box.bottom <= frame.bottom + 1
+    );
+  }, selector);
   expect(inside, selector).toBe(true);
 }
 
@@ -375,7 +373,10 @@ test("a stopped engine stays in sight while the list is scrolled down", async ({
   await expect(list.locator("[data-event-list-engine]")).toContainText(
     "監視できていません",
   );
-  await expectInside(page, "[data-event-list-engine]");
+  await expectInside(list, "[data-event-list-engine]");
+  await expect(list.locator("[data-event-list-last]")).toHaveText(
+    "最後に取得した件数:",
+  );
   // 送った位置は変わらない。
   expect(await scroller.evaluate((node) => node.scrollTop)).toBeGreaterThan(
     100,
@@ -385,45 +386,130 @@ test("a stopped engine stays in sight while the list is scrolled down", async ({
   await expect(list.locator("[data-event-list-count]")).toHaveCount(1);
 });
 
-for (const [name, width, height, fontSize] of [
-  ["narrow", 250, 200, 14],
-  ["short", 600, 40, 14],
-  ["large text", 300, 120, 48],
-] as const)
-  test(`the counts and warnings are not cut off in a small frame: ${name}`, async ({
+/** 見えている文字の大きさ（画面の単位）の最小。 */
+const smallestFont = (list: Locator) =>
+  list.evaluate((root) =>
+    Math.min(
+      ...[...root.querySelectorAll<HTMLElement>("span, p, button")]
+        .filter((node) => node.offsetHeight > 0)
+        .map((node) => parseFloat(getComputedStyle(node).fontSize)),
+    ),
+  );
+
+for (const { name, width, height, fontSize, locale, shows } of [
+  { name: "narrow", width: 250, height: 200, fontSize: 14, shows: "table" },
+  { name: "short", width: 600, height: 48, fontSize: 14, shows: "counts" },
+  { name: "large", width: 300, height: 120, fontSize: 48, shows: "counts" },
+  { name: "tiny", width: 120, height: 20, fontSize: 14, shows: "brief" },
+  { name: "huge text", width: 200, height: 40, fontSize: 512, shows: "brief" },
+  {
+    name: "English",
+    width: 250,
+    height: 120,
+    fontSize: 20,
+    locale: "en",
+    shows: "counts",
+  },
+  {
+    name: "tiny English",
+    width: 120,
+    height: 20,
+    fontSize: 14,
+    locale: "en",
+    shows: "brief",
+  },
+] as {
+  name: string;
+  width: number;
+  height: number;
+  fontSize: number;
+  locale?: "en";
+  shows: "table" | "counts" | "brief";
+}[])
+  test(`the warnings stay readable in a small frame: ${name}`, async ({
     page,
   }) => {
     await mockAlarmEntry(page);
     const project = withList({ style: { fontSize } });
+    // 表示の言語は、原文の言語を替えずに運転表示で選ぶ。
     const object = project.screens
       .find((screen: { id: string }) => screen.id === START)
       .objects.at(-1);
     Object.assign(object, { width, height });
     await openSample(page, project);
     await preview(page);
-    const list = mainCanvas(page).locator("[data-event-list]");
+    if (locale) {
+      await page.getByRole("button", { name: "運転表示", exact: true }).click();
+      await page.getByLabel("表示言語").selectOption(locale);
+    }
+    const list = page.locator(
+      locale
+        ? '[data-operator-region="main"] [data-event-list]'
+        : "[data-event-list]",
+    );
+    const inside = (selector: string) => expectInside(list, selector);
     await setSnapshot(
       page,
       snapshot(12, 3, { unevaluated: { "alarm-3": "active" } }),
     );
-    await expect(list.locator("[data-event-list-outside]")).toHaveText(
-      /^枠の外に未確認 \d+ 件$/,
-    );
-    for (const selector of [
-      "[data-event-list-count]",
-      "[data-event-list-unevaluated]",
-      "[data-event-list-outside]",
-      "button",
-    ])
-      await expectInside(page, selector);
-    const cramped = list.locator("[data-event-list-cramped]");
-    // 表が 1 行も入らない枠では、表を出さずにそう言う。
-    if (name === "narrow") await expect(cramped).toBeHidden();
-    else await expect(cramped).toHaveText("枠が小さく、表を出せません");
+    const brief = list.locator("[data-event-list-brief]");
+    if (shows === "brief") {
+      await expect(brief).toHaveText(locale ? "Unacknowledged" : "未確認あり");
+      await expect(brief).toBeVisible();
+      await inside("[data-event-list-brief]");
+      await expect(list.locator("[data-event-list-count]")).toBeHidden();
+    } else {
+      await expect(brief).toBeHidden();
+      await expect(list.locator("[data-event-list-outside]")).toHaveText(
+        locale ? /12/ : /^枠の外に未確認 \d+ 件$/,
+      );
+      for (const selector of [
+        "[data-event-list-count]",
+        "[data-event-list-unevaluated]",
+        "[data-event-list-outside]",
+        "button",
+      ])
+        await inside(selector);
+      const cramped = list.locator("[data-event-list-cramped]");
+      if (shows === "table") await expect(cramped).toBeHidden();
+      else await expect(cramped).toBeVisible();
+    }
+    // 枠に合わせて縮めても、10 より小さくしない。
+    expect(await smallestFont(list)).toBeGreaterThanOrEqual(10);
+
     await setSnapshot(page, snapshot(12, 3, { engineUnavailable: "stale" }));
-    await expect(list.locator("[data-event-list-engine]")).toBeVisible();
-    await expectInside(page, "[data-event-list-engine]");
+    if (shows === "brief") {
+      await expect(brief).toHaveText(
+        locale ? "Not monitored" : "監視できません",
+      );
+      await inside("[data-event-list-brief]");
+    } else if (await brief.isHidden()) {
+      await inside("[data-event-list-engine]");
+      // 残っている件数は、最後に取得したものだと断る。
+      await inside("[data-event-list-last]");
+    } else await inside("[data-event-list-brief]");
+    expect(await smallestFont(list)).toBeGreaterThanOrEqual(10);
   });
+
+test("a frame too small for the list says so while editing", async ({
+  page,
+}) => {
+  await mockAlarmEntry(page);
+  const project = withList();
+  Object.assign(
+    project.screens
+      .find((screen: { id: string }) => screen.id === START)
+      .objects.at(-1),
+    { width: 120, height: 20 },
+  );
+  await openSample(page, project);
+  await expect(mainCanvas(page).locator("[data-event-list-brief]")).toHaveText(
+    "枠が小さすぎます",
+  );
+  await expect(
+    mainCanvas(page).locator("[data-event-list-brief]"),
+  ).toBeVisible();
+});
 
 test("the list in a preview window scrolls with the wheel", async ({
   page,
