@@ -25,6 +25,7 @@ export const alarmEventIdentity = ({
 }: AlarmHistoryRead): EventIdentity => ({
   seq: read.seq,
   atMs: read.event.atMs,
+  history: read.historyId ?? "",
   key: `${read.sessionId}/${read.event.kind}/${read.event.conditionId ?? ""}`,
 });
 

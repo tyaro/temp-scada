@@ -23,6 +23,7 @@
     canRequestScadaAck,
     languagePerson,
     scadaAckGeneration,
+    viewerKey,
     tagOperatorAuth,
   } from "../auth/session.svelte";
   import {
@@ -249,6 +250,7 @@
     snapshotCurrent: () => alarms.snapshotCurrent,
     allowScadaAck: () => canRequestScadaAck(authSession.view),
     ackGeneration: () => scadaAckGeneration(authSession.view),
+    viewer: () => viewerKey(authSession.view),
     onrefresh: () => alarms.refresh(),
   });
   // 画面に置く警報の履歴（置いた部品のすべてが同じ行を見る）。
@@ -256,11 +258,7 @@
     feed: () => alarmFeed,
     alarms,
     projectId: () => project?.manifest.projectId ?? "",
-    viewer: () =>
-      JSON.stringify([
-        canRequestScadaAck(authSession.view),
-        scadaAckGeneration(authSession.view) ?? null,
-      ]),
+    viewer: () => viewerKey(authSession.view),
   });
   let alarmListOpen = $state(false);
   let alarmSettingsOpen = $state(false);

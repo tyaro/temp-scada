@@ -624,6 +624,7 @@ export function alarmHistoryIssueText(
 export function alarmHistoryQuery(
   input: { from: string; to: string; kind: string },
   beforeSeq: number | null = null,
+  historyId?: string,
 ): { query: AlarmHistoryQuery } | { issue: AlarmHistoryIssue } {
   const parse = (value: string): number | null | undefined => {
     if (!value) return null;
@@ -638,6 +639,7 @@ export function alarmHistoryQuery(
   return {
     query: {
       beforeSeq,
+      ...(historyId === undefined ? {} : { historyId }),
       fromMs,
       toMs,
       kind: input.kind || null,

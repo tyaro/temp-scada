@@ -126,6 +126,8 @@ export type NewEvents =
 export interface EventIdentity {
   readonly seq: number;
   readonly atMs: number;
+  /** 履歴そのものの id。分からなければ空。違えば別の履歴の出来事。 */
+  readonly history: string;
   /** 種類・警報・記録した session など。 */
   readonly key: string;
 }
@@ -147,11 +149,19 @@ export function newEvents(
       : { kind: "atLeast", count: page };
   const index = latest.findIndex(
     (row) =>
-      row.seq === head.seq && row.atMs === head.atMs && row.key === head.key,
+      row.history === head.history &&
+      row.seq === head.seq &&
+      row.atMs === head.atMs &&
+      row.key === head.key,
   );
   if (index >= 0) return { kind: "count", count: index };
   return latest.length >= page &&
-    latest.every((row) => row.seq > head.seq && row.atMs >= head.atMs)
+    latest.every(
+      (row) =>
+        row.history === head.history &&
+        row.seq > head.seq &&
+        row.atMs >= head.atMs,
+    )
     ? { kind: "atLeast", count: page }
     : { kind: "unknown" };
 }

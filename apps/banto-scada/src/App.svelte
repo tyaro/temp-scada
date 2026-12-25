@@ -40,6 +40,7 @@
     alarmFeed: alarmFeedProp,
     allowScadaAck,
     ackGeneration,
+    viewerKey = "",
     startup,
     liveTrend,
   }: {
@@ -64,6 +65,8 @@
     alarmFeed?: AlarmFeed;
     allowScadaAck?: boolean;
     ackGeneration?: number;
+    /** 見ている利用者とログインの印（履歴と ACK の選択を、別の人へ残さない）。 */
+    viewerKey?: string;
     /** 起動時に開く Project と表示（Pages のデモの入口）。起動時に一度だけ読む。
      * 無ければ最小サンプルを表示プレビューで開く。 */
     startup?: { project: Project; view?: "edit" | "preview" | "operator" };
@@ -1686,6 +1689,7 @@
     snapshotCurrent: () => alarms.snapshotCurrent,
     allowScadaAck: () => !!allowScadaAck,
     ackGeneration: () => ackGeneration,
+    viewer: () => viewerKey,
     onrefresh: () => alarms.refresh(),
   });
   // 画面に置く警報の履歴（置いた部品のすべてが同じ行を見る）。
@@ -1693,7 +1697,7 @@
     feed: () => alarmFeed,
     alarms,
     projectId: () => project.manifest.projectId,
-    viewer: () => JSON.stringify([!!allowScadaAck, ackGeneration ?? null]),
+    viewer: () => viewerKey,
   });
   const refreshAlarm = alarms.refresh;
   const silenceBuzzer = alarms.silenceBuzzer;

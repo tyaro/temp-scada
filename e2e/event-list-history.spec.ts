@@ -362,3 +362,60 @@ for (const [name, size] of [
     });
     expect(clipped).toBe(false);
   });
+
+test("rows held while scrolled do not come back after the permission was lost", async ({
+  page,
+}) => {
+  await open(page, withList(HISTORY), {
+    history: events(1, 60),
+    setup: `const read = feed.history;
+      feed.history = async (query) => {
+        if (window.__denied) throw new Error("forbidden");
+        return read(query);
+      };`,
+  });
+  await preview(page);
+  const list = mainCanvas(page).locator("[data-event-list]");
+  await expect(list.locator("[data-alarm-event]")).toHaveCount(60);
+  const scroller = list.getByRole("group");
+  await scroller.evaluate((node) => (node.scrollTop = 200));
+  await setHistory(page, events(1, 61));
+  await page.clock.runFor(30_000);
+  await expect(list.locator("[data-event-list-new]")).toHaveText(
+    "新しい出来事 1 件",
+  );
+  await page.evaluate(() => ((window as any).__denied = true));
+  await page.clock.runFor(30_000);
+  await expect(list.locator("[data-alarm-event]")).toHaveCount(0);
+  await expect(list.locator("[data-event-list-notice]")).toContainText(
+    "取得できません",
+  );
+  await page.evaluate(() => ((window as any).__denied = false));
+  await page.clock.runFor(30_000);
+  await expect.poll(async () => (await seqs(list))[0]).toBe(61);
+  await expect(list.locator("[data-event-list-new]")).toHaveCount(0);
+});
+
+test("another account does not see the held rows or a late answer", async ({
+  page,
+}) => {
+  await open(page, withList(HISTORY), {
+    history: events(1, 60),
+    setup: `const { writable, fromStore } = await import("/@id/svelte/store");
+      const viewer = writable("a");
+      const viewing = fromStore(viewer);
+      window.__viewer = () => viewing.current;
+      window.__login = (name) => viewer.set(name);`,
+  });
+  await preview(page);
+  const list = mainCanvas(page).locator("[data-event-list]");
+  await expect(list.locator("[data-alarm-event]")).toHaveCount(60);
+  await list.getByRole("group").evaluate((node) => (node.scrollTop = 200));
+  await page.evaluate(() => (window as any).__bantoAlarmMock.holdHistory());
+  await page.clock.runFor(30_000);
+  await page.evaluate(() => (window as any).__login("b"));
+  await expect(list.locator("[data-alarm-event]")).toHaveCount(0);
+  await setHistory(page, events(70, 71));
+  await page.evaluate(() => (window as any).__bantoAlarmMock.releaseHistory());
+  await expect.poll(() => seqs(list)).toEqual([71, 70]);
+});

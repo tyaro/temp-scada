@@ -50,10 +50,18 @@
     owner: object;
     rows: readonly AlarmHistoryRead[];
   } | null>(null);
-  // 照会先が変わったか、行を見せられなくなったら、持っていた行も出さない。
-  const reads = $derived(
-    latest && held && held.owner === source?.owner ? held.rows : latest,
-  );
+  /** 照会先か履歴そのものが替わった行は、持ち続けない。 */
+  const current = (rows: typeof held) =>
+    rows !== null &&
+    latest !== null &&
+    rows.owner === source?.owner &&
+    (!latest.length ||
+      latest[0].read.historyId === rows.rows[0]?.read.historyId);
+  // 権限を失って行を消した後に読めるようになっても、前の行を戻さない。
+  $effect.pre(() => {
+    if (held && !current(held)) held = null;
+  });
+  const reads = $derived(held && current(held) ? held.rows : latest);
   const fresh = $derived(
     latest && reads && reads !== latest
       ? newEvents(

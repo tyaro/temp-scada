@@ -370,25 +370,43 @@ describe("history", () => {
     });
   });
 
-  it("continues only a history with the same identity", async () => {
+  it("continues only the history the reader has, whatever others read", async () => {
     let historyId = "h1";
-    const invoke = vi.fn(async () => ({
+    const invoke = vi.fn(async (_: string, _args?: unknown) => ({
       connectionId: "c",
       historyId,
-      events: [],
+      events: [
+        {
+          seq: 30,
+          event_id: "e",
+          wall_time_ms: 77,
+          kind: "occurred",
+          alarm_id: "a1",
+          actor: null,
+          detail: {},
+        },
+      ],
       nextBefore: null,
     }));
-    const feed = serverAlarmFeed(invoke, vi.fn());
+    const feed = serverAlarmFeed(invoke as any, vi.fn());
     const first = { ...query, beforeSeq: null };
-    await feed.history!(first);
-    await expect(feed.history!(query)).resolves.toEqual([]);
+    const [read] = await feed.history!(first);
+    expect(read.historyId).toBe("c/h1");
+    const more = { ...query, historyId: read.historyId };
+    await expect(feed.history!(more)).resolves.toHaveLength(1);
+    expect(invoke.mock.lastCall![1]).not.toHaveProperty("query.historyId");
     historyId = "h2";
+    // 画面の部品が、窓の続きより先に新しい履歴の先頭を読む。
+    const [other] = await feed.history!(first);
+    await expect(feed.history!(more)).rejects.toMatchObject({
+      code: "alarm_history_changed",
+    });
+    await expect(
+      feed.history!({ ...query, historyId: other.historyId }),
+    ).resolves.toHaveLength(1);
     await expect(feed.history!(query)).rejects.toMatchObject({
       code: "alarm_history_changed",
     });
-    // 取り直し（最初の頁）で新しい履歴の identity を覚える。
-    await feed.history!(first);
-    await expect(feed.history!(query)).resolves.toEqual([]);
   });
 });
 

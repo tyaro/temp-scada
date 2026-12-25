@@ -20,7 +20,7 @@ export async function mockAlarmEntry(page: Page, setup = "") {
       const { feed, control } = createMockAlarmFeed();
       window.__bantoAlarmMock = control;
       ${setup}
-      mount(App, {target: document.getElementById("app"), props: {get alarmFeed() {return window.__alarmFeed ? window.__alarmFeed() : feed;}}});`;
+      mount(App, {target: document.getElementById("app"), props: {get alarmFeed() {return window.__alarmFeed ? window.__alarmFeed() : feed;}, get viewerKey() {return window.__viewer ? window.__viewer() : "";}}});`;
     await route.fulfill({ response, body: original.replace(mount, injected) });
   });
 }

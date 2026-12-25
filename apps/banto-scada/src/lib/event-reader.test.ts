@@ -166,11 +166,12 @@ describe("rereading the newest events", () => {
 });
 
 describe("the number of new events", () => {
-  const rows = (from: number, to: number, key = "a") =>
+  const rows = (from: number, to: number, key = "a", history = "h") =>
     Array.from({ length: from - to + 1 }, (_, index) => ({
       seq: from - index,
       atMs: (from - index) * 10,
       key,
+      history,
     }));
   it.each([
     ["nothing new", rows(9, 1), rows(9, 1), { kind: "count", count: 0 }],
@@ -198,6 +199,12 @@ describe("the number of new events", () => {
       "a rebuilt history with the same numbers",
       rows(9, 1),
       rows(12, 3, "b"),
+      { kind: "unknown" },
+    ],
+    [
+      "another history with later numbers",
+      rows(9, 1),
+      rows(40, 31, "a", "i"),
       { kind: "unknown" },
     ],
     ["an emptied history", rows(9, 1), [], { kind: "unknown" }],

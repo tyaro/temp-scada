@@ -153,6 +153,11 @@ export interface AlarmAckResult {
 
 export interface AlarmHistoryQuery {
   readonly beforeSeq: number | null;
+  /**
+   * 続きを読むとき（`beforeSeq` があるとき）、前の行の `historyId`。照会する側が持ち、
+   * server の写しの履歴が別のものに替わっていれば `alarm_history_changed` で断る。
+   */
+  readonly historyId?: string;
   readonly fromMs: number | null;
   readonly toMs: number | null;
   readonly kind: string | null;
@@ -164,6 +169,8 @@ export interface AlarmHistoryQuery {
 /** One alarm event (`scada_host::alarm_db::EventRead`). */
 export interface AlarmEventRead {
   readonly seq: number;
+  /** scada-server の履歴だけ: 接続と履歴の id。履歴が作り直されると変わる（§5.3）。 */
+  readonly historyId?: string;
   readonly sessionId: string;
   readonly event: {
     readonly atMs: number;

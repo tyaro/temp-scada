@@ -247,14 +247,18 @@
     again: { from: string; to: string; kind: string } | null = null,
   ) {
     if (!feed?.history || historyBusy) return;
-    const before = more ? (historyReads.at(-1)?.read.seq ?? null) : null;
+    const last = more ? historyReads.at(-1)?.read : undefined;
     // 続きと取り直しは最後に照会した条件で取る（入力欄を変えただけでは別の照会と混ぜない）。
     const filters =
       again ??
       (more && historySubmitted
         ? historySubmitted
         : { from: historyFrom, to: historyTo, kind: historyKind });
-    const built = alarmHistoryQuery(filters, before);
+    const built = alarmHistoryQuery(
+      filters,
+      last?.seq ?? null,
+      last?.historyId,
+    );
     if ("issue" in built) {
       historyIssue = built.issue;
       return;

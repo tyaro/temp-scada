@@ -436,14 +436,14 @@ test("a history recreated while paging is read again from the top and says so", 
   expect(queries.at(-1).kind).toEqual(queries[0].kind);
 });
 
-async function openPreview(page: Page) {
+async function openPreview(page: Page, value: unknown = project()) {
   await serverFeedEntry(page);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
   await openProject(page, {
     name: "process.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(project())),
+    buffer: Buffer.from(JSON.stringify(value)),
   });
   await page
     .getByRole("button", { name: "表示プレビュー", exact: true })
@@ -452,6 +452,66 @@ async function openPreview(page: Page) {
 
 const setSnapshot = (page: Page, value: unknown) =>
   page.evaluate((v) => (window as any).__serverAlarm.setSnapshot(v), value);
+
+test("a list on the screen rereading the history does not hide its recreation from the window", async ({
+  page,
+}) => {
+  const value = project() as any;
+  value.manifest.schemaVersion = value.manifest.minRuntimeVersion = "0.38.0";
+  value.screens[0].objects.push({
+    id: "0199f6aa-0000-7000-8000-00000000e003",
+    order: 995,
+    x: 0,
+    y: 0,
+    width: 700,
+    height: 200,
+    rotation: 0,
+    shape: {
+      type: "eventList",
+      source: "alarmHistory",
+      columns: ["time", "kind", "name"],
+      style: { fontSize: 14 },
+    },
+  });
+  await page.clock.install();
+  await openPreview(page, value);
+  await setSnapshot(
+    page,
+    snapshot([condition(PUMP, "active_acked", "pump", 1)]),
+  );
+  const events = (seq: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      seq: seq - i,
+      event_id: String(seq - i),
+      wall_time_ms: Date.UTC(2026, 11, 10),
+      kind: "definitionsApplied",
+      alarm_id: null,
+      project_id: PROJECT,
+      detail: {},
+    }));
+  const setHistory = (rows: unknown, id: string) =>
+    page.evaluate(
+      ([rows, id]) => (window as any).__serverAlarm.setHistory(rows, id),
+      [rows, id] as const,
+    );
+  await setHistory(events(300, 150), "h1");
+  await page.clock.runFor(30_000);
+  const part = page.locator('[data-event-list="alarmHistory"]');
+  await expect(part.locator("[data-alarm-event]")).toHaveCount(100);
+  // 下を見ていても、作り直された履歴と前の行を並べない。
+  await part.getByRole("group").evaluate((node) => (node.scrollTop = 200));
+  await part.getByRole("button", { name: "一覧を開く" }).click();
+  const history = dialog(page).locator("[data-alarm-event]");
+  await expect(history).toHaveCount(100);
+  await setHistory(events(230, 60), "h2");
+  await page.clock.runFor(30_000);
+  await expect(part.locator("[data-alarm-event]")).toHaveCount(60);
+  await expect(history).toHaveCount(100);
+  await dialog(page).getByRole("button", { name: "続きを読む" }).click();
+  await expect(history).toHaveCount(60);
+  await expect(history.first()).toHaveAttribute("data-alarm-event", "230");
+  await expect(dialog(page).locator("[data-history-replaced]")).toBeVisible();
+});
 
 test("a Hub switch during history recovery discards the delayed first page", async ({
   page,

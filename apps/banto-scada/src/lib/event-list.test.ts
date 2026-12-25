@@ -253,7 +253,12 @@ describe("the scope of a selection", () => {
   };
   const scope = (
     change: (value: any) => void = () => {},
-    { allow = true, user = 1 as number | null, project = "p" } = {},
+    {
+      allow = true,
+      user = 1 as number | null,
+      project = "p",
+      viewer = "a",
+    } = {},
   ) => {
     const value = structuredClone(snapshot);
     change(value);
@@ -264,6 +269,7 @@ describe("the scope of a selection", () => {
         snapshotCurrent: () => true,
         allowScadaAck: () => allow,
         ackGeneration: () => user ?? undefined,
+        viewer: () => viewer,
         onrefresh: () => {},
       },
       project,
@@ -280,6 +286,7 @@ describe("the scope of a selection", () => {
     ["Engine", scope((v) => (v.engine.session.id = "t"))],
     ["generation", scope((v) => (v.engine.session.generation = 2))],
     ["user", scope(undefined, { user: 2 })],
+    ["account without an ACK generation", scope(undefined, { viewer: "b" })],
     ["logout", scope(undefined, { user: null })],
     ["permission", scope(undefined, { allow: false })],
   ])("changes with the %s", (_, changed) => {
