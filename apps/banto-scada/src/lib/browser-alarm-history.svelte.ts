@@ -1,3 +1,4 @@
+import { ALARM_CONNECTION_CHANGED } from "./alarm-list/alarm-history-source.svelte";
 import { browserAlarmView, type BrowserAlarmDisplay } from "./browser-alarms";
 import type { provideAlarmHistory } from "./alarm-list/alarm-history-source.svelte";
 import { historyReadsOf, type ServerAlarmHistory } from "./server-alarm-feed";
@@ -8,7 +9,8 @@ import { historyReadsOf, type ServerAlarmHistory } from "./server-alarm-feed";
  * 仕様: docs/design/graphics/event-list-part.md の「端末ごとの違い」
  */
 export function createBrowserAlarmHistory(
-  read: () => Promise<unknown>,
+  /** 画面の写しの接続の id を付けて読む。 */
+  read: (connectionId: string) => Promise<unknown>,
   projectId: string,
 ) {
   let snapshot = $state.raw<ReturnType<typeof browserAlarmView>["snapshot"]>();
@@ -16,8 +18,17 @@ export function createBrowserAlarmHistory(
   let received = $state(0);
   // 配信は同じ `display` を書き換えるので、写しの位置を文字列で覚えて比べる。
   let position = "";
+  let connection: string | null = null;
   const feed = {
-    history: async () => historyReadsOf((await read()) as ServerAlarmHistory),
+    // 行は写しの適用の名前で描くので、写しと同じ接続の行だけを採る。
+    history: async () => {
+      const shown = connection;
+      if (shown === null) throw new Error(ALARM_CONNECTION_CHANGED);
+      const page = (await read(shown)) as ServerAlarmHistory;
+      if (page.connectionId !== shown || connection !== shown)
+        throw new Error(ALARM_CONNECTION_CHANGED);
+      return historyReadsOf(page);
+    },
   };
   const options: Parameters<typeof provideAlarmHistory>[0] = {
     feed: () => feed,
@@ -27,7 +38,7 @@ export function createBrowserAlarmHistory(
       },
       // 警報サーバーの履歴だけを読む（本体の暫定 Engine の履歴の口は無い）。
       get snapshotCurrent() {
-        return snapshot !== undefined;
+        return snapshot !== undefined && !!snapshot.server?.connectionId;
       },
       get received() {
         return received;
@@ -48,16 +59,18 @@ export function createBrowserAlarmHistory(
         snapshot = undefined;
         state = null;
         position = "";
+        connection = null;
         return;
       }
       const view = browserAlarmView(display).snapshot;
+      connection = display.connectionId ?? null;
       snapshot = view.server
         ? {
             ...view,
             server: {
               ...view.server,
               current: display.state === "live",
-              connectionId: display.connectionId ?? null,
+              connectionId: connection,
             },
           }
         : view;

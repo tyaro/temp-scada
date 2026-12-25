@@ -160,6 +160,9 @@ enum Action {
     /// The newest page of the alarm history a screen part draws (event-list S6).
     AlarmHistory {
         binding: String,
+        /// The connection of the mirror the screen shows: rows of another one
+        /// would be drawn under its names.
+        connection: crate::AlarmConnectionId,
     },
     Operation {
         binding: String,

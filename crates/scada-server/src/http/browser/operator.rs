@@ -201,7 +201,7 @@ fn alarm_display(
     };
     json!({
         "source": status.alarm_source,
-        "connectionId": status.connection_id,
+        "connectionId": snapshot.map(|s| s.connection_id).or(status.connection_id),
         "state": status.state,
         "lastReceivedMs": status.last_received_ms,
         "provisionalGate": status.provisional_gate,
@@ -263,10 +263,57 @@ fn acked_event(
 /// The rows a history part reads at once (`ALARM_HISTORY_PAGE` of the screen).
 const ALARM_HISTORY_ROWS: u32 = 100;
 
+/// The reasons the history table has a text for (`alarm-banner.ts` and
+/// `alarm-list.ts` of the screen; `browser-alarm-history.svelte.test.ts` there
+/// keeps the two alike).
+const REASON_CODES: &[&str] = &[
+    // The end of an alarm.
+    "definitionChanged",
+    "definitionDeleted",
+    "connectionChanged",
+    // One alarm cannot be judged.
+    "initialValue",
+    "stale",
+    "bad",
+    "unresolved",
+    "noValue",
+    "typeMismatch",
+    "nonFinite",
+    // The Engine cannot judge.
+    "disconnected",
+    "receiveLost",
+    "hubMismatch",
+    // The Engine does not run.
+    "notApplied",
+    "noHub",
+    "endpointChanged",
+    "noConditions",
+    "stopped",
+    "terminalUnavailable",
+    "alarmDbUnavailable",
+    "invalidAppliedDefinition",
+    "engineStartFailed",
+    "engineStopped",
+    "authExpired",
+    "connectionFailed",
+    "alarmDbFailed",
+    "engineFailed",
+    "confirmationRequired",
+    "switchRecoveryFailed",
+];
+
+/// A known reason as it is; anything else is `unknown`, whatever it says.
+fn reason_code(reason: &str) -> &'static str {
+    REASON_CODES
+        .iter()
+        .find(|code| **code == reason)
+        .unwrap_or(&"unknown")
+}
+
 /// One row of the alarm history in the alarm server's field names, which the
 /// screen code already reads. Only what the history table draws: the person is
-/// on the ACK rows alone (never who applied the definitions), and a reason
-/// passes as a code, never as the upstream's free text.
+/// on the ACK rows alone (never who applied the definitions), the judgement
+/// keeps scalars, and a reason is a known code (see [`reason_code`]).
 fn history_row(e: crate::AlarmEventRow) -> serde_json::Value {
     let mut detail = serde_json::Map::new();
     for key in ["changedWhileUnavailable", "unacked"] {
@@ -275,17 +322,24 @@ fn history_row(e: crate::AlarmEventRow) -> serde_json::Value {
         }
     }
     if let Some(judgement) = e.detail.get("judgement").and_then(|j| j.as_object()) {
+        // A measured value may be text; an object or an array is never drawn.
+        let scalar = |v: &serde_json::Value| v.is_number() || v.is_boolean() || v.is_string();
         let shown: serde_json::Map<_, _> = ["value", "limit", "sourceTimestampMs"]
             .into_iter()
-            .filter_map(|key| Some((key.to_owned(), judgement.get(key)?.clone())))
+            .filter_map(|key| {
+                let value = judgement.get(key)?;
+                let drawn = if key == "sourceTimestampMs" {
+                    value.is_number()
+                } else {
+                    scalar(value)
+                };
+                drawn.then(|| (key.to_owned(), value.clone()))
+            })
             .collect();
         detail.insert("judgement".into(), shown.into());
     }
     if let Some(reason) = e.detail.get("reason").and_then(|r| r.as_str()) {
-        let code = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.');
-        if reason.len() <= 64 && reason.bytes().all(code) {
-            detail.insert("reason".into(), json!(reason));
-        }
+        detail.insert("reason".into(), json!(reason_code(reason)));
     }
     let mut row = json!({
         "seq": e.seq,
@@ -495,14 +549,17 @@ pub(super) async fn respond(
             return Ok(StatusCode::FORBIDDEN.into_response());
         }
         let part = match &action {
-            Action::AlarmHistory { binding: shown } if *shown != binding => {
+            Action::AlarmHistory { binding: shown, .. } if *shown != binding => {
                 return Ok(StatusCode::FORBIDDEN.into_response());
             }
-            Action::AlarmHistory { .. } => true,
-            _ => false,
+            Action::AlarmHistory { connection, .. } => Some(*connection),
+            _ => None,
         };
         current()?;
-        let query = if part {
+        if let Some(shown) = part {
+            shared.alarm_connection_of(shown)?;
+        }
+        let query = if part.is_some() {
             crate::AlarmHistoryQuery {
                 limit: Some(ALARM_HISTORY_ROWS),
                 ..Default::default()
@@ -516,8 +573,17 @@ pub(super) async fn respond(
         };
         let page = crate::alarm_server::relay::history(&shared, &query).await?;
         current()?;
-        shared.alarm_connection_of(page.connection_id)?;
-        if part {
+        // The page was read under the setting of that moment, which may not be
+        // the shown one any more.
+        shared.alarm_connection_of(part.unwrap_or(page.connection_id))?;
+        if let Some(shown) = part {
+            if page.connection_id != shown {
+                return Err(ServerError::new(
+                    crate::ErrorCode::AlarmConnectionChanged,
+                    "the history is of another alarm server connection",
+                )
+                .into());
+            }
             let events: Vec<_> = page.events.into_iter().map(history_row).collect();
             return Ok(Json(json!({
                 "connectionId": page.connection_id,
@@ -874,7 +940,7 @@ mod tests {
             "definitionsApplied",
             json!({"user": "someone", "note": "free", "reason": "disk text: C:/data"}),
         );
-        assert_eq!(applied["detail"], json!({}));
+        assert_eq!(applied["detail"], json!({"reason": "unknown"}));
         assert!(["someone", "uid", "panel", "key label"]
             .iter()
             .all(|s| !applied.to_string().contains(s)));
@@ -890,6 +956,23 @@ mod tests {
         assert_eq!(
             (&ended["seq"], &ended["alarm_id"]),
             (&json!(4), &json!("a1"))
+        );
+
+        // What the table does not draw stays here, however it is shaped.
+        let odd = row(
+            "occurred",
+            json!({"reason": "SecretOfUpstream", "unacked": "secret",
+                "judgement": {"value": {"note": "secret"}, "limit": ["secret"],
+                    "sourceTimestampMs": "secret", "note": "secret"}}),
+        );
+        assert_eq!(odd["detail"], json!({"reason": "unknown", "judgement": {}}));
+        let measured = row(
+            "occurred",
+            json!({"judgement": {"value": "RUN", "limit": true, "sourceTimestampMs": 5}}),
+        );
+        assert_eq!(
+            measured["detail"]["judgement"],
+            json!({"value": "RUN", "limit": true, "sourceTimestampMs": 5})
         );
 
         let acked = row("acked", json!({}));

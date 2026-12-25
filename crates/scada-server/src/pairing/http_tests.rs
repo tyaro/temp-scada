@@ -758,10 +758,18 @@ async fn a_browser_person_reads_the_alarm_history_and_only_the_own_language() {
     // answer has the newest rows without who applied the definitions.
     let queries = Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = queries.clone();
+    type Hold = Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>;
+    let hold = Arc::new(std::sync::Mutex::new(Hold::None));
+    let holding = hold.clone();
     let upstream = axum::Router::new().route(
         "/api/v1/alarms/history",
         axum::routing::get(move |axum::extract::RawQuery(query): _| async move {
             seen.lock().unwrap().push(query.unwrap_or_default());
+            let held = holding.lock().unwrap().take();
+            if let Some((held, go)) = held {
+                held.notify_one();
+                go.notified().await;
+            }
             axum::Json(json!({"history_id": "h1", "next_before": null, "events": [
                 {"seq": 9, "event_id": "e9", "wall_time_ms": 2, "kind": "occurred",
                  "alarm_id": "a1", "project_id": "p1"},
@@ -774,12 +782,12 @@ async fn a_browser_person_reads_the_alarm_history_and_only_the_own_language() {
     let url = format!("http://{}", socket.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(socket, upstream).await });
     let connection = core.set_alarm_server(&url, None, "key").unwrap();
-    let history = json!({"action":"alarmHistory","binding":"x"});
+    let history = json!({"action":"alarmHistory","binding":"x","connection":connection});
     assert_eq!(send(history.clone(), &open().await).await.status(), 403);
     let (cookies, binding) = login("1").await;
     assert_eq!(send(history, &cookies).await.status(), 403);
     assert!(queries.lock().unwrap().is_empty());
-    let history = json!({"action":"alarmHistory","binding":binding});
+    let history = json!({"action":"alarmHistory","binding":binding,"connection":connection});
     let page = send(history.clone(), &cookies).await;
     assert_eq!(page.status(), 200);
     let page = page.json::<Value>().await.unwrap();
@@ -789,12 +797,32 @@ async fn a_browser_person_reads_the_alarm_history_and_only_the_own_language() {
     assert_eq!(page["events"].as_array().unwrap().len(), 2);
     assert!(!page.to_string().contains("someone"));
     assert_eq!(*queries.lock().unwrap(), ["limit=100"]);
-    core.clear_alarm_server();
-    let refused = send(history, &cookies).await;
-    assert_eq!(
-        refused.json::<ErrorBody>().await.unwrap().error.code,
-        ErrorCode::AlarmNotConfigured
+    // The screen still shows the earlier connection: nothing is read from the
+    // new one, although it would answer.
+    let changed = async |body: &Value| {
+        let res = send(body.clone(), &cookies).await;
+        assert_eq!(
+            res.json::<ErrorBody>().await.unwrap().error.code,
+            ErrorCode::AlarmConnectionChanged
+        );
+    };
+    let other = core.set_alarm_server(&url, None, "key").unwrap();
+    changed(&history).await;
+    assert_eq!(queries.lock().unwrap().len(), 1);
+    // Changed while the page is read.
+    let moving = json!({"action":"alarmHistory","binding":binding,"connection":other});
+    let (held, go) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
     );
+    *hold.lock().unwrap() = Some((held.clone(), go.clone()));
+    tokio::join!(changed(&moving), async {
+        held.notified().await;
+        core.set_alarm_server(&url, None, "key").unwrap();
+        go.notify_one();
+    });
+    core.clear_alarm_server();
+    changed(&moving).await;
 
     // Nobody logged in: no person to keep a language for.
     let anonymous = open().await;

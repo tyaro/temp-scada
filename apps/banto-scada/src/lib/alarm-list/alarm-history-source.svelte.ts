@@ -12,6 +12,9 @@ import type { AlarmEventRead, AlarmFeed } from "../project-file-service";
 import { alarmReasonOf } from "./alarm-ack.svelte";
 import type { AlarmFeedController } from "./alarm-feed-controller.svelte";
 
+/** 画面の写しと照会先の接続が違う。前の行を捨て、次の写しを待つ。 */
+export const ALARM_CONNECTION_CHANGED = "alarm_connection_changed";
+
 /** 読んだ行と、読んだときの適用（行の名前は、このときの表示の情報で引く）。 */
 export interface AlarmHistoryRead {
   readonly read: AlarmEventRead;
@@ -128,9 +131,12 @@ export function provideAlarmHistory(options: {
         }));
       },
       hides: (error) =>
-        ["unauthorized", "forbidden", "alarm_permission_denied"].includes(
-          alarmReasonOf(error),
-        ),
+        [
+          "unauthorized",
+          "forbidden",
+          "alarm_permission_denied",
+          ALARM_CONNECTION_CHANGED,
+        ].includes(alarmReasonOf(error)),
       onchange: (state) => (answer = { owner: target, state }),
     });
     signal = reader.signal;

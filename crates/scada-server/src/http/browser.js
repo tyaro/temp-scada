@@ -158,9 +158,9 @@ async function openDiagram() {
     access,
     embedding,
     languageOwner(binding),
-    async () => {
+    async (connection) => {
       try {
-        const page = await call("alarmHistory", { binding });
+        const page = await call("alarmHistory", { binding, connection });
         if (page) return page;
       } catch (error) {
         // A timeout has a numeric `code` of its own.

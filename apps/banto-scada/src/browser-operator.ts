@@ -79,7 +79,7 @@ export async function open(
   },
   terminal?: Terminal,
   /** The newest page of the alarm history; throws an Error of the refusal's code. */
-  readAlarmHistory?: () => Promise<unknown>,
+  readAlarmHistory?: (connection: string) => Promise<unknown>,
 ) {
   // An embedded diagram follows its host page.
   await restoreLanguage(embed ? undefined : terminal, message);
