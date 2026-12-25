@@ -21,7 +21,9 @@ export function symbolUsages(
   project: Project,
   symbolId: string,
 ): SymbolUsage[] {
-  const definition = project.symbols.find(({ id }) => id === symbolId);
+  const texts = placedSymbolTexts(
+    project.symbols.find(({ id }) => id === symbolId),
+  );
   return project.screens.flatMap((screen) =>
     [...screen.objects]
       .sort((a, b) => a.order - b.order)
@@ -39,7 +41,7 @@ export function symbolUsages(
         order: object.order,
         x: object.x,
         y: object.y,
-        texts: placedSymbolTexts(definition, object),
+        texts: texts(object),
       })),
   );
 }

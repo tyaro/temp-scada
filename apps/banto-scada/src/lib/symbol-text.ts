@@ -96,23 +96,30 @@ export interface PlacedSymbolText {
   /** 定義の中の文字が使っているか。使っていなければ、図面には出ていない。 */
   used: boolean;
 }
+/** 定義ごとに 1 回だけ作り、その定義の配置に順に当てる（使われている宣言は、先に 1 度だけ調べる）。 */
 export function placedSymbolTexts(
   definition: SymbolDefinition | undefined,
-  { shape }: ScreenObject,
-): PlacedSymbolText[] {
-  const values = shape.type === "symbol" ? shape.textValues : undefined;
-  if (!values || !definition) return [];
-  return (definition.textArguments ?? []).flatMap(({ id, name }) =>
-    Object.hasOwn(values, id)
-      ? [
-          {
-            name,
-            text: values[id].text.replace(/\n/g, " "),
-            used: textArgumentUsages(definition, id).length > 0,
-          },
-        ]
-      : [],
+): (object: ScreenObject) => PlacedSymbolText[] {
+  const list = definition?.textArguments ?? [];
+  if (!list.length) return () => [];
+  const used = new Set(
+    definition!.objects.map(({ shape }) => textArgumentOf(shape)),
   );
+  return ({ shape }) => {
+    const values = shape.type === "symbol" ? shape.textValues : undefined;
+    if (!values) return [];
+    return list.flatMap(({ id, name }) =>
+      Object.hasOwn(values, id)
+        ? [
+            {
+              name,
+              text: values[id].text.replace(/\n/g, " "),
+              used: used.has(id),
+            },
+          ]
+        : [],
+    );
+  };
 }
 
 /**
