@@ -53,6 +53,7 @@
 <script lang="ts">
   import TreeSection from "./TreeSection.svelte";
   import ObjectIcon from "./ObjectIcon.svelte";
+  import SymbolThumbnailSources from "./SymbolThumbnailSources.svelte";
   import { folderPath } from "./layer-tree";
   import {
     layerDropSurface,
@@ -69,6 +70,20 @@
       { url: string; width: number; height: number }
     >;
   } = $props();
+  const uid = $props.id();
+  const thumbnailId = (definitionId: string) =>
+    `${uid}-thumbnail-${definitionId}`;
+  // 検索の結果ではなく画面の配置から選び、行を出し直しても元の縮小図を残す。
+  const placedSymbols = $derived.by(() => {
+    const used = new Set(
+      tree.screen.objects.map(({ shape }) =>
+        shape.type === "symbol" ? shape.symbolId : undefined,
+      ),
+    );
+    return new Map(
+      tree.symbols.filter(({ id }) => used.has(id)).map((d) => [d.id, d]),
+    );
+  });
 </script>
 
 <div
@@ -97,6 +112,11 @@
     },
   }}
 >
+  <SymbolThumbnailSources
+    definitions={[...placedSymbols.values()]}
+    {images}
+    sourceId={thumbnailId}
+  />
   <div class="layer-search-row">
     <div class="banto-field banto-field--stacked layer-search">
       <input
@@ -329,14 +349,12 @@ ${object.id}`}
                   aria-hidden="true"
                   ><path d="M2 2h20v20H2zM6 6h5v5H6zM13 13h5v5h-5z" /></svg
                 >{:else}<ObjectIcon
-                  {images}
                   {object}
                   definition={object.shape.type === "symbol"
-                    ? tree.symbols.find(
-                        (d) =>
-                          object.shape.type === "symbol" &&
-                          d.id === object.shape.symbolId,
-                      )
+                    ? placedSymbols.get(object.shape.symbolId)
+                    : undefined}
+                  thumbnailId={object.shape.type === "symbol"
+                    ? thumbnailId(object.shape.symbolId)
                     : undefined}
                 />{/if}<span>{label}</span></button
             >

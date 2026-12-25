@@ -1,22 +1,23 @@
 <script lang="ts">
-  import SymbolThumbnail from "./SymbolThumbnail.svelte";
+  import SymbolThumbnailReference from "./SymbolThumbnailReference.svelte";
   import type { ScreenObject, SymbolDefinition } from "../project";
   import { polygonLocalPoints, polygonPointsAttribute } from "../polygon";
   let {
-    images,
     object,
     definition,
+    thumbnailId,
   }: {
     object: ScreenObject;
-    images?: ReadonlyMap<
-      string,
-      { url: string; width: number; height: number }
-    >;
     definition?: SymbolDefinition;
+    /** 定義の縮小図の元（`SymbolThumbnailSources`）の id。定義と組で渡す。 */
+    thumbnailId?: string;
   } = $props();
 </script>
 
-{#if definition}<SymbolThumbnail {images} {definition} compact />{:else}
+{#if definition && thumbnailId}<SymbolThumbnailReference
+    {definition}
+    sourceId={thumbnailId}
+  />{:else}
   <svg
     aria-hidden="true"
     width="22"
