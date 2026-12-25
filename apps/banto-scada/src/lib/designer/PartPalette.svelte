@@ -961,6 +961,29 @@
     width: 100%;
     height: 34px;
   }
+  /* アイコン表示: お気に入りの★と「⋮」は、図柄に重ねず下の段に並べる。 */
+  :not(.names) > .category .cards .part {
+    height: 62px;
+    padding-bottom: 22px;
+  }
+  :not(.names) > .category .cards :global(.favorite-star),
+  :not(.names) > .category .cards :global(.more) {
+    top: auto;
+    bottom: 1px;
+    width: 20px;
+    min-height: 0;
+    height: 20px;
+    border: 0;
+    background: transparent;
+    line-height: 1;
+  }
+  :not(.names) > .category .cards :global(.favorite-star) {
+    right: auto;
+    left: 1px;
+  }
+  :not(.names) > .category .cards :global(.more) {
+    right: 1px;
+  }
   .sr-only {
     position: absolute;
     width: 1px;
