@@ -389,22 +389,43 @@ export interface AlarmBannerShape {
   type: "alarmBanner";
   style: Pick<TextStyle, "fontSize" | "fontWeight">;
 }
-/** 警報の一覧に出せる列。`state` と `name` は外せない。 */
-export type EventListColumn =
+/** 今出ている警報の列。`state` と `name` は外せない。 */
+export type AlarmCurrentColumn =
   "state" | "severity" | "time" | "name" | "limit" | "message" | "unavailable";
+/** 警報の履歴の列。`time`・`kind`・`name` は外せない。 */
+export type AlarmHistoryColumn =
+  | "time"
+  | "kind"
+  | "alarmId"
+  | "name"
+  | "limit"
+  | "judgedLimit"
+  | "value"
+  | "sourceTime"
+  | "message"
+  | "note";
+export type EventListColumn = AlarmCurrentColumn | AlarmHistoryColumn;
+export type EventListSource = EventListShape["source"];
 /**
- * 警報の一覧。画面の直下にだけ置ける（Symbol 定義には置かない）。行はアラーム一覧の窓と
+ * 警報の一覧（`source` で、今出ている警報か履歴かを選ぶ）。画面の直下にだけ置ける（Symbol 定義には置かない）。行はアラーム一覧の窓と
  * 同じで、色は部品で固定し、Project には持たない。
  * 仕様: docs/design/graphics/event-list-part.md
  */
-export interface EventListShape {
-  type: "eventList";
+export type EventListShape = AlarmCurrentShape | AlarmHistoryShape;
+export interface AlarmCurrentShape extends EventListBase {
+  source: "alarmCurrent";
   /** 選んだ警報を ACK できる。無ければ見るだけ。 */
   ack?: true;
-  source: "alarmCurrent";
+  columns: AlarmCurrentColumn[];
+}
+export interface AlarmHistoryShape extends EventListBase {
+  source: "alarmHistory";
+  columns: AlarmHistoryColumn[];
+}
+interface EventListBase {
+  type: "eventList";
   /** 見出し。無いか空なら、既定の見出しを表示の言語で出す。 */
   title?: { text: string; textTranslations?: ProjectTranslations };
-  columns: EventListColumn[];
   style: Pick<TextStyle, "fontSize">;
 }
 /**

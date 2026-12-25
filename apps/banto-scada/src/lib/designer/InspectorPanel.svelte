@@ -1,6 +1,7 @@
 <script lang="ts">
   import PageListScreens from "./PageListScreens.svelte";
   import EventListColumns from "./EventListColumns.svelte";
+  import { EVENT_LIST_SOURCES } from "../event-list";
   import { isRearrangingBlur } from "./dock-focus";
   import type { Snippet } from "svelte";
   import { lineArrowLabels, lineArrows } from "../line-arrow";
@@ -1905,7 +1906,7 @@
                     name="eventListTitle"
                     aria-label="警報の一覧の見出し"
                     maxlength="200"
-                    placeholder="空なら「警報の一覧」"
+                    placeholder={`空なら「${EVENT_LIST_SOURCES[selected.shape.source].title}」`}
                   /></label
                 >
                 <label class="full-width banto-field banto-field--stacked"
@@ -1930,7 +1931,10 @@
                   /></label
                 >
                 <p class="full-width tag-note">
-                  編集中は見本の行を出します。表示プレビューと運転表示では、アラーム一覧の窓の「現在」と同じ行と並びになります。
+                  編集中は見本の行を出します。表示プレビューと運転表示では、アラーム一覧の窓の{selected
+                    .shape.source === "alarmHistory"
+                    ? "「履歴」の新しい 100 件"
+                    : "「現在」と同じ行と並び"}になります。
                 </p>
               {/if}
               {#if selected.shape.type === "navButton"}

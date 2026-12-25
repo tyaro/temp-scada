@@ -77,6 +77,7 @@
   import { setAlarmViewProject } from "./lib/alarm-view-state.svelte";
   import { createAlarmFeedController } from "./lib/alarm-list/alarm-feed-controller.svelte";
   import { provideAlarmAckHost } from "./lib/alarm-list/alarm-ack-host";
+  import { provideAlarmHistory } from "./lib/alarm-list/alarm-history-source.svelte";
   import {
     chooseAlarmFeed,
     followAlarmSource,
@@ -1686,6 +1687,13 @@
     allowScadaAck: () => !!allowScadaAck,
     ackGeneration: () => ackGeneration,
     onrefresh: () => alarms.refresh(),
+  });
+  // 画面に置く警報の履歴（置いた部品のすべてが同じ行を見る）。
+  provideAlarmHistory({
+    feed: () => alarmFeed,
+    alarms,
+    projectId: () => project.manifest.projectId,
+    viewer: () => JSON.stringify([!!allowScadaAck, ackGeneration ?? null]),
   });
   const refreshAlarm = alarms.refresh;
   const silenceBuzzer = alarms.silenceBuzzer;

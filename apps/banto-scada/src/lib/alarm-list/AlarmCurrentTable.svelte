@@ -1,7 +1,7 @@
 <script lang="ts" module>
-  import type { EventListColumn } from "../project";
+  import type { AlarmCurrentColumn } from "../project";
 
-  const ALL_COLUMNS: readonly EventListColumn[] = [
+  const ALL_COLUMNS: readonly AlarmCurrentColumn[] = [
     "state",
     "severity",
     "time",
@@ -48,7 +48,7 @@
   }: {
     current: AlarmListCurrent;
     ack?: Selection;
-    columns?: readonly EventListColumn[];
+    columns?: readonly AlarmCurrentColumn[];
     /** 原文の言語。開いている Project と違えば分からない（空）。 */
     currentLang: DisplayLocale | "";
     locale: DisplayLocale;
@@ -76,7 +76,7 @@
       ? `background:#f9fafb;color:${color.strong}`
       : `background:${color.fill};color:${color.text}`;
   }
-  function heading(column: EventListColumn): string {
+  function heading(column: AlarmCurrentColumn): string {
     switch (column) {
       case "state":
         return m.alarm_list_state({}, { locale });

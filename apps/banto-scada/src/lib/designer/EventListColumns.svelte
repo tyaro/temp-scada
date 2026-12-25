@@ -1,11 +1,12 @@
 <script lang="ts">
   import type { EditCommand } from "../editor";
-  import {
-    EVENT_LIST_COLUMNS,
-    REQUIRED_EVENT_LIST_COLUMNS,
-  } from "../event-list";
-  import type { EventListColumn, EventListShape } from "../project";
-  // 警報の一覧の ACK と列。変えるたびに確定する。
+  import { EVENT_LIST_SOURCES } from "../event-list";
+  import type {
+    EventListColumn,
+    EventListShape,
+    EventListSource,
+  } from "../project";
+  // 警報の一覧に出すもの・ACK・列。変えるたびに確定する。
   let {
     screenId,
     objectId,
@@ -19,14 +20,19 @@
     disabled: boolean;
     edit: (command: EditCommand) => boolean;
   } = $props();
-  const labels = new Map(EVENT_LIST_COLUMNS);
+  const source = $derived(EVENT_LIST_SOURCES[shape.source]);
+  const labels = $derived(new Map(source.columns));
+  const chosen = $derived<readonly EventListColumn[]>(shape.columns);
   const candidates = $derived(
-    EVENT_LIST_COLUMNS.filter(([column]) => !shape.columns.includes(column)),
+    source.columns.filter(([column]) => !chosen.includes(column)),
+  );
+  const requiredText = $derived(
+    source.required.map((column) => labels.get(column)).join("と"),
   );
   const set = (eventListColumns: EventListColumn[]) =>
     edit({ type: "update", screenId, objectId, patch: { eventListColumns } });
   function move(index: number, step: -1 | 1) {
-    const columns = [...shape.columns];
+    const columns = [...chosen];
     [columns[index], columns[index + step]] = [
       columns[index + step],
       columns[index],
@@ -35,26 +41,50 @@
   }
 </script>
 
-<label class="ack"
-  ><input
-    type="checkbox"
+<label class="source"
+  >出すもの<select
+    aria-label="出すもの"
     {disabled}
-    checked={shape.ack === true}
+    value={shape.source}
     onchange={(event) => {
-      const eventListAck = event.currentTarget.checked;
+      const eventListSource = event.currentTarget.value as EventListSource;
       if (
-        !edit({ type: "update", screenId, objectId, patch: { eventListAck } })
+        !edit({
+          type: "update",
+          screenId,
+          objectId,
+          patch: { eventListSource },
+        })
       )
-        event.currentTarget.checked = !eventListAck;
+        event.currentTarget.value = shape.source;
     }}
-  />選んだ警報を ACK できるようにする</label
+    >{#each Object.entries(EVENT_LIST_SOURCES) as [value, { label }] (value)}<option
+        {value}>{label}</option
+      >{/each}</select
+  ></label
 >
+{#if shape.source === "alarmCurrent"}
+  <label class="ack"
+    ><input
+      type="checkbox"
+      {disabled}
+      checked={shape.ack === true}
+      onchange={(event) => {
+        const eventListAck = event.currentTarget.checked;
+        if (
+          !edit({ type: "update", screenId, objectId, patch: { eventListAck } })
+        )
+          event.currentTarget.checked = !eventListAck;
+      }}
+    />選んだ警報を ACK できるようにする</label
+  >
+{/if}
 <div class="event-list-columns" role="group" aria-label="表の列">
   <h4>表の列</h4>
   <ol>
-    {#each shape.columns as column, index (column)}
+    {#each chosen as column, index (column)}
       {@const name = labels.get(column)}
-      {@const required = REQUIRED_EVENT_LIST_COLUMNS.includes(column)}
+      {@const required = source.required.includes(column)}
       <li>
         <span>{name}</span>
         <button
@@ -65,16 +95,16 @@
         >
         <button
           type="button"
-          disabled={disabled || index === shape.columns.length - 1}
+          disabled={disabled || index === chosen.length - 1}
           aria-label={`「${name}」を右の列へ`}
           onclick={() => move(index, 1)}>右へ</button
         >
         <button
           type="button"
           disabled={disabled || required}
-          title={required ? "状態と名前の列は外せません" : undefined}
+          title={required ? `${requiredText}の列は外せません` : undefined}
           aria-label={`「${name}」の列を外す`}
-          onclick={() => set(shape.columns.filter((other) => other !== column))}
+          onclick={() => set(chosen.filter((other) => other !== column))}
           >外す</button
         >
       </li>
@@ -87,7 +117,7 @@
     onchange={(event) => {
       const value = event.currentTarget.value as EventListColumn | "";
       event.currentTarget.value = "";
-      if (value) set([...shape.columns, value]);
+      if (value) set([...chosen, value]);
     }}
   >
     <option value=""
@@ -100,6 +130,7 @@
 </div>
 
 <style>
+  .source,
   .ack {
     display: flex;
     align-items: center;

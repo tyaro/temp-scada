@@ -37,6 +37,7 @@ import {
 import type { SingleObjectCommand } from "./commands";
 import { newId, copySymbol } from "./model-helpers";
 import { isImageEditCommand, applyImageEdit } from "./image-handler";
+import { eventListContent } from "../event-list";
 import { unhandledCommand } from "./unhandled-command";
 
 /** The caller checked locks; the existing object lookup precedes every single-object edit. */
@@ -173,6 +174,7 @@ export function applySingleObjectCommand(
       alarmBadge,
       alarmBanner,
       eventList,
+      eventListSource,
       eventListColumns,
       eventListAck,
       stateColor,
@@ -487,15 +489,32 @@ export function applySingleObjectCommand(
     }
     if (
       eventList !== undefined ||
+      eventListSource !== undefined ||
       eventListColumns !== undefined ||
       eventListAck !== undefined
     ) {
       if (definitionId || object.shape.type !== "eventList")
-        throw new Error("見出し・列・ACK は警報の一覧にだけ設定できます");
+        throw new Error(
+          "出すもの・見出し・列・ACK は警報の一覧にだけ設定できます",
+        );
+      if (eventListSource && eventListSource !== object.shape.source) {
+        const { type, title, style } = object.shape;
+        object.shape = {
+          type,
+          ...eventListContent(eventListSource),
+          ...(title ? { title } : {}),
+          style,
+        };
+      }
       const shape = object.shape;
-      if (eventListColumns) shape.columns = [...eventListColumns];
-      if (eventListAck) shape.ack = true;
-      else if (eventListAck === false) delete shape.ack;
+      // 列の名前が出すものに合うかは、保存の検査（schema）が確かめる。
+      if (eventListColumns) shape.columns = [...eventListColumns] as never;
+      if (eventListAck !== undefined) {
+        if (shape.source !== "alarmCurrent")
+          throw new Error("ACK は今出ている警報の一覧にだけ設定できます");
+        if (eventListAck) shape.ack = true;
+        else delete shape.ack;
+      }
       if (eventList) {
         shape.style = { fontSize: eventList.fontSize };
         const map = projectTranslation(next, eventList.translatedTitle);

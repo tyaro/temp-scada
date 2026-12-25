@@ -1,143 +1,19 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import sample from "../examples/process.project.json" with { type: "json" };
 import { mainCanvas, selectPanel } from "./helpers/designer";
-import { openProject } from "./helpers/project-files";
+import {
+  START,
+  mockAlarmEntry,
+  openSample,
+  preview,
+  setSnapshot,
+  snapshot,
+  withList,
+} from "./helpers/event-list";
 
 // 画面に置く警報の一覧。仕様: docs/design/graphics/event-list-part.md
 // 時刻はローカル時刻で出すので、タイムゾーンを固定する。
 test.use({ timezoneId: "Asia/Tokyo" });
-
-const PROJECT = sample.manifest.projectId;
-const START = sample.operatorFrame.startScreenId;
-const LIST = "0199f6aa-0000-7000-8000-00000000e001";
-
-/** alarm-banner.spec.ts と同じく、テスト用のエントリーだけにモックの警報 feed を渡す。 */
-async function mockAlarmEntry(page: Page, setup = "") {
-  await page.route("**/src/main.ts*", async (route) => {
-    const response = await route.fetch();
-    const original = await response.text();
-    const mount =
-      /mount\(App,\s*\{\s*target:\s*document\.getElementById\("app"\)\s*\}\);/;
-    expect(original).toMatch(mount);
-    const injected = `
-      const { createMockAlarmFeed } = await import("/src/lib/mock-alarm-feed.ts");
-      const { feed, control } = createMockAlarmFeed();
-      window.__bantoAlarmMock = control;
-      ${setup}
-      mount(App, {target: document.getElementById("app"), props: {get alarmFeed() {return window.__alarmFeed ? window.__alarmFeed() : feed;}}});`;
-    await route.fulfill({ response, body: original.replace(mount, injected) });
-  });
-}
-
-async function openSample(page: Page, project: unknown = sample) {
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.goto("/");
-  await page.getByRole("button", { name: "編集", exact: true }).click();
-  await openProject(page, {
-    name: "process.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(project)),
-  });
-}
-
-/** 開始画面に一覧を 1 つ置いた Project。 */
-function withList(patch: object = {}) {
-  const value = structuredClone(sample) as any;
-  value.manifest.schemaVersion = value.manifest.minRuntimeVersion = "0.38.0";
-  value.localization = { defaultLocale: "ja", locales: ["ja", "en"] };
-  value.screens
-    .find((screen: { id: string }) => screen.id === START)
-    .objects.push({
-      id: LIST,
-      order: 990,
-      x: 40,
-      y: 40,
-      width: 720,
-      height: 200,
-      rotation: 0,
-      shape: {
-        type: "eventList",
-        source: "alarmCurrent",
-        title: {
-          text: "炉の警報",
-          textTranslations: { en: "Furnace alarms" },
-        },
-        columns: ["state", "time", "name", "message"],
-        style: { fontSize: 16 },
-        ...patch,
-      },
-    });
-  return value;
-}
-
-let engineSeq = 0;
-/** `unacked` 件の未確認と `acked` 件の確認済み。番号が大きいほど新しい。 */
-function snapshot(
-  unacked: number,
-  acked: number,
-  {
-    engineUnavailable = null as string | null,
-    unevaluated = {} as Record<string, "normal" | "active">,
-  } = {},
-) {
-  const ids = Array.from({ length: unacked + acked }, (_, index) => ({
-    id: `alarm-${index + 1}`,
-    seq: index + 1,
-    acked: index >= unacked,
-  }));
-  return {
-    monitored: { projectId: PROJECT },
-    applied: {
-      projectId: PROJECT,
-      projectRevision: sample.manifest.projectRevision,
-      appliedAtMs: 1,
-      displays: Object.fromEntries(
-        ids.map(({ id, seq }) => [
-          id,
-          {
-            name: `警報 ${seq}`,
-            message: `メッセージ ${seq}`,
-            severity: "high",
-            limitLabel: null,
-          },
-        ]),
-      ),
-    },
-    engine: {
-      session: { id: "session-1", generation: 1 },
-      seq: (engineSeq += 10),
-      unavailable: engineUnavailable,
-      conditions: Object.fromEntries(
-        ids.map(({ id, seq, acked }) => [
-          id,
-          {
-            active: unevaluated[id] !== "normal",
-            occurrence: unevaluated[id] === "normal" ? null : `occ-${seq}`,
-            recurrence: 0,
-            acked,
-            timer: null,
-            unavailable: unevaluated[id] ? "bad" : null,
-            reportedUnavailable: null,
-            orderKey: { generation: 1, seq },
-            occurredAtMs: Date.UTC(2026, 10, 17, 0, 0, seq),
-            observation: null,
-          },
-        ]),
-      ),
-    },
-    status: "running",
-    pendingConditionChanges: false,
-    pendingDisplayChanges: false,
-    pendingUnknown: false,
-    historyWriteFailure: null,
-    rereadFailure: null,
-  };
-}
-const setSnapshot = (page: Page, value: unknown) =>
-  page.evaluate(
-    (value) => (window as any).__bantoAlarmMock.setSnapshot(value),
-    value,
-  );
 
 test("the list is added with sample rows, and its title, columns and size are edited", async ({
   page,
@@ -304,8 +180,6 @@ test("the operator view shows the title and the headings in its language", async
   await expect(page.getByRole("dialog", { name: "Alarm list" })).toBeVisible();
 });
 
-const preview = (page: Page) =>
-  page.getByRole("button", { name: "表示プレビュー", exact: true }).click();
 /** 枠（一覧の部品）の中に、欠けずに入っている。 */
 async function expectInside(list: Locator, selector: string) {
   const inside = await list.evaluate((root, selector) => {

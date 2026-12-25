@@ -36,6 +36,7 @@ import type {
   AlarmBadgeShape,
   AlarmBannerShape,
   EventListColumn,
+  EventListSource,
   NavButtonShape,
   PageListShape,
   TagBinding,
@@ -120,6 +121,8 @@ export interface ObjectPatch {
   alarmBanner?: Omit<AlarmBannerShape, "type">;
   /** 警報の一覧の見出し（空は既定）・その訳・文字サイズ。 */
   eventList?: { title: string; translatedTitle: string; fontSize: number };
+  /** 警報の一覧に出すもの。列と ACK は、出すものの既定に戻る。 */
+  eventListSource?: EventListSource;
   /** 警報の一覧の列（並び順）。見た目とは別に、押すたびに確定する。 */
   eventListColumns?: EventListColumn[];
   /** 警報の一覧から ACK できるか。 */

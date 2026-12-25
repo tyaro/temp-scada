@@ -60,6 +60,8 @@ export function createAlarmFeedController(options: {
   let snapshot = $state<AlarmSnapshot | null>(null);
   /** `snapshot` を取った feed。feed が替わってから取り直すまでは null（前の feed の写しが残る）。 */
   let snapshotFeed = $state.raw<AlarmFeed | null>(null);
+  /** 受けた知らせの数（現在の行が変わらないものも含む）。履歴の読み直しの合図に使う。 */
+  let received = $state(0);
   let readError = $state<string | null>(null);
   let subscribeError = $state<string | null>(null);
   /** 購読が張れていなければ張り直す（feed ごとの effect が入れる）。 */
@@ -157,11 +159,15 @@ export function createAlarmFeedController(options: {
         .subscribe(
           (change) => {
             if (disposed) return;
+            received += 1;
             const decision = mirror.acceptChange(change);
             if (decision === "refresh") current.refresh();
             else if (decision === "applied") snapshot = mirror.current;
           },
-          () => current.refresh(),
+          () => {
+            if (!disposed) received += 1;
+            current.refresh();
+          },
         )
         .then(
           (off) => {
@@ -233,6 +239,13 @@ export function createAlarmFeedController(options: {
     /** `snapshot` が今の feed から取ったもの。違う間は、出ている行を ACK に使わない。 */
     get snapshotCurrent() {
       return snapshotFeed !== null && snapshotFeed === options.feed();
+    },
+    get received() {
+      return received;
+    },
+    /** 変化を受け取れていて、写しが追いついている。 */
+    get synced() {
+      return !resyncing && !subscribeError && !readError;
     },
     get readError() {
       return readError;

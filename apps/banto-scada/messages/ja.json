@@ -364,5 +364,15 @@
   "event_list_brief_active": "警報あり",
   "event_list_brief_none": "警報なし",
   "event_list_ack": "選んだ {count} 件を ACK",
-  "event_list_ack_in_list": "この端末の設定では、ACK は「一覧を開く」から行います"
+  "event_list_ack_in_list": "この端末の設定では、ACK は「一覧を開く」から行います",
+  "event_list_latest": "最新 {count} 件",
+  "event_list_new": "新しい出来事 {count} 件",
+  "event_list_new_at_least": "新しい出来事 {count} 件以上（間に表示していない行があります）",
+  "event_list_new_unknown": "新しい出来事があります（件数は分かりません）",
+  "event_list_stale": "更新が止まっています（最終 {time}）",
+  "event_list_no_answer": "履歴の応答がありません",
+  "event_list_loading": "読み込んでいます…",
+  "event_list_history_unavailable": "この端末では警報の履歴を表示できません",
+  "event_list_brief_stale": "更新停止",
+  "event_list_brief_small": "枠が小さすぎます"
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { takeAlarmListTab } from "../alarm-view-state.svelte";
   import { untrack } from "svelte";
   import { Modal } from "@banto/ui";
   import AlarmServerLogin from "./AlarmServerLogin.svelte";
@@ -203,6 +204,12 @@
   });
   /** 自動で照会した照会先。照会先ごとに 1 回だけ自動で照会する（失敗で繰り返さない）。 */
   let historyAutoOwner: HistoryOwner | null = null;
+  // 画面の部品の「一覧を開く」は、その部品と同じ表を開く。
+  $effect(() => {
+    if (!open) return;
+    const next = takeAlarmListTab();
+    if (next) untrack(() => showTab(next));
+  });
   // 「履歴」タブを開いていて、まだ行の無い照会先なら照会する。前の照会先の照会が
   // 終わるのを待ってから始める（historyBusy が下りると再評価される）。窓を閉じて
   // いる間に照会先が変わった場合も、履歴タブのまま開き直したときに照会する。
@@ -613,7 +620,9 @@
             </p>{/if}
           <AlarmHistoryTable
             rows={historyRows}
-            loaded={historyLoaded}
+            empty={historyLoaded
+              ? m.alarm_history_empty({}, { locale: ui })
+              : ""}
             locale={ui}
           />
           {#if historyMore}
