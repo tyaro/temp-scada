@@ -370,11 +370,22 @@ export async function labelScreens(root, window, web, shots) {
   // A burst: eight lists must not multiply the reads of the history.
   const from = reads.length;
   start = Date.now();
+  // Every round is seen: raised and returned, not only switched at the PLC.
+  const turn = async (name, active) => {
+    const pace = delay(500);
+    await step(name);
+    await check
+      .poll(
+        async () =>
+          (await names(part(web, 3), "data-alarm-row")).includes("搬送 停止"),
+        { intervals: [50] },
+      )
+      .toBe(active);
+    await pace;
+  };
   for (let i = 0; i < 8; i++) {
-    await step("on");
-    await delay(500);
-    await step("off");
-    await delay(500);
+    await turn("on", true);
+    await turn("off", false);
   }
   await step("on");
   const shown = Date.now();
@@ -387,6 +398,7 @@ export async function labelScreens(root, window, web, shots) {
     `history reads of the browser: ${read} in ${seconds.toFixed(0)} s`,
   );
   // Five history lists, each read at most every five seconds.
+  expect(read).toBeGreaterThan(0);
   expect(read).toBeLessThanOrEqual(5 * (seconds / 5 + 2));
   const newest = (p) =>
     part(p, 6)
