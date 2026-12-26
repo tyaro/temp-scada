@@ -102,6 +102,7 @@ export interface ServerEventRow {
   readonly actor_api_key_label?: string | null;
   readonly project_id?: string | null;
   readonly project_revision?: number | null;
+  readonly labels?: Readonly<Record<string, string>> | null;
   readonly detail?: unknown;
 }
 
@@ -233,6 +234,8 @@ export interface ServerHistoryQuery {
   project?: string;
   before?: number;
   limit?: number;
+  labels?: Readonly<Record<string, readonly string[]>>;
+  label_missing?: readonly string[];
 }
 
 /** `initial_value` → `initialValue`（今の理由の名前に揃える）。 */
@@ -544,6 +547,8 @@ export function serverHistoryQuery(
   if (query.toMs !== null) out.to = query.toMs;
   if (query.kind !== null) out.kind = query.kind;
   if (query.beforeSeq !== null) out.before = query.beforeSeq;
+  if (query.labels) out.labels = query.labels;
+  if (query.labelMissing) out.label_missing = query.labelMissing;
   if (query.alarm) {
     out.alarm = query.alarm;
     if (appliedProject !== null) out.project = appliedProject;
@@ -596,6 +601,7 @@ export function eventReadOf(row: ServerEventRow): AlarmEventRead {
     ...(row.kind === "acked" ? { ackBy: ackByOf(row) } : {}),
     display: null,
     projectId: row.project_id ?? null,
+    ...(row.labels ? { labels: row.labels } : {}),
   };
 }
 

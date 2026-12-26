@@ -19,6 +19,7 @@
   import * as m from "../paraglide/messages.js";
   import type { DisplayLocale } from "../localization.svelte";
   import type { AlarmHistoryRow } from "../alarm-list";
+  import { alarmLabelText, type AlarmLabelField } from "../alarm-tables";
   import EventTable from "./EventTable.svelte";
 
   /** 「履歴」の表（窓と、画面に置く一覧）。 */
@@ -26,6 +27,11 @@
     rows,
     empty,
     columns = ALL_COLUMNS,
+    labelFields = [],
+    labelLang = "",
+    unacked,
+    onopencurrent,
+    currentTab = "",
     locale,
     part = false,
     scroller = $bindable(),
@@ -35,6 +41,14 @@
     /** 行が無いときの文。空なら出さない（読み終えていないなど）。 */
     empty: string;
     columns?: readonly AlarmHistoryColumn[];
+    /** 種別と区分の列と、その名前の言語。 */
+    labelFields?: readonly AlarmLabelField[];
+    labelLang?: DisplayLocale | "";
+    /** 今も未確認の警報の id。その行に「現在（すべて）で開く」を出す。 */
+    unacked?: ReadonlySet<string>;
+    onopencurrent?: (alarmId: string) => void;
+    /** 移る先のタブの名前。 */
+    currentTab?: string;
     locale: DisplayLocale;
     /** 画面に置く一覧。枠いっぱいに出す。 */
     part?: boolean;
@@ -74,6 +88,11 @@
     <tr>
       {#each columns as column (column)}<th scope="col">{headings[column]}</th
         >{/each}
+      {#each labelFields as field (field.key)}<th
+          scope="col"
+          lang={field.name === null ? locale : labelLang}
+          >{field.name ?? m.alarm_label_class({}, { locale })}</th
+        >{/each}
     </tr>
   </thead>
   <tbody>
@@ -86,16 +105,30 @@
             <td class:text={part}
               >{#each row.noteParts as note}{#if note.recorded}<span lang=""
                     >{note.text}</span
-                  >{:else}{note.text}{/if}{/each}</td
+                  >{:else}{note.text}{/if}{/each}{#if onopencurrent && !row.otherProject && unacked?.has(row.alarmId)}
+                <button
+                  type="button"
+                  class="open"
+                  onclick={() => onopencurrent(row.alarmId)}
+                  >{m.alarm_list_open_current(
+                    { tab: currentTab },
+                    { locale },
+                  )}</button
+                >{/if}</td
             >
           {:else}
             <td>{row[TEXT[column]]}</td>
           {/if}
         {/each}
+        {#each labelFields as field (field.key)}
+          <td lang={labelLang} data-alarm-label={field.key}
+            >{alarmLabelText(field, row.labels, row.otherProject)}</td
+          >
+        {/each}
       </tr>
     {:else}
       {#if empty}
-        <tr><td colspan={columns.length}>{empty}</td></tr>
+        <tr><td colspan={columns.length + labelFields.length}>{empty}</td></tr>
       {/if}
     {/each}
   </tbody>

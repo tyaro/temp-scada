@@ -7,6 +7,8 @@ import { openProject } from "./helpers/project-files";
 // アラーム一覧の窓。仕様: docs/design/graphics/alarm-list.md
 test.use({ timezoneId: "Asia/Tokyo" });
 
+/** 「表示中の n 件を ACK」。 */
+const ACK_SHOWN = /^表示中の \d+ 件を ACK$/;
 const PROJECT = sample.manifest.projectId;
 const TEMP = sample.alarms.definitions[0].id;
 const PUMP = sample.alarms.definitions[1].id;
@@ -203,9 +205,7 @@ test("the alarm list shows the current alarms and acknowledges the rounds it sho
     }),
     false,
   );
-  await dialog(page)
-    .getByRole("button", { name: "すべて ACK", exact: true })
-    .click();
+  await dialog(page).getByRole("button", { name: ACK_SHOWN }).click();
   await expect(row(page, H).locator("[data-alarm-row-result]")).toHaveText(
     "別の回（最新の回を表示しています）",
   );
@@ -213,9 +213,7 @@ test("the alarm list shows the current alarms and acknowledges the rounds it sho
   await expect(row(page, H)).toContainText("11/17 09:00:07");
 
   // すべて ACK は画面の最新の未確認の回だけを送る。
-  await dialog(page)
-    .getByRole("button", { name: "すべて ACK", exact: true })
-    .click();
+  await dialog(page).getByRole("button", { name: ACK_SHOWN }).click();
   await expect(row(page, H).locator("[data-alarm-row-result]")).toHaveText(
     "受理",
   );
@@ -227,7 +225,7 @@ test("the alarm list shows the current alarms and acknowledges the rounds it sho
     [{ conditionId: H, occurrence: "occ-7", recurrence: 1 }],
   ]);
   await expect(
-    dialog(page).getByRole("button", { name: "すべて ACK", exact: true }),
+    dialog(page).getByRole("button", { name: ACK_SHOWN }),
   ).toBeDisabled();
 
   // 要求ごと拒まれたら理由を出す。
@@ -238,9 +236,7 @@ test("the alarm list shows the current alarms and acknowledges the rounds it sho
     page,
     snapshot({ [PUMP]: { active: true, acked: false, seq: 9 } }),
   );
-  await dialog(page)
-    .getByRole("button", { name: "すべて ACK", exact: true })
-    .click();
+  await dialog(page).getByRole("button", { name: ACK_SHOWN }).click();
   await expect(dialog(page).getByRole("alert")).toHaveText(
     "ACK は管理者または編集者が行えます。",
   );
@@ -450,7 +446,7 @@ test("the alarm list explains why it cannot monitor and filters unavailable cond
   });
   await expect(notices.first()).toHaveText(/^履歴に書けません（未記録 3 件）/);
   await expect(
-    dialog(page).getByRole("button", { name: "すべて ACK", exact: true }),
+    dialog(page).getByRole("button", { name: ACK_SHOWN }),
   ).toBeDisabled();
 });
 

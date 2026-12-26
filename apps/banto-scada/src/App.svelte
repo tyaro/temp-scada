@@ -4475,6 +4475,7 @@
     ondismissmissed={alarms.dismissMissed}
     projectId={project.manifest.projectId}
     projectRevision={project.manifest.projectRevision}
+    alarms={project.alarms}
     onclose={runtimeWindows.closeAlarmList}
     onrefresh={refreshAlarm}
     onopensettings={() => openAlarmSettingsIn(alarmListLocale)}

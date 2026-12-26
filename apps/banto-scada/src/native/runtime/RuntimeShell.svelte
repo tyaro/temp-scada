@@ -966,6 +966,7 @@
       ondismissmissed={alarms.dismissMissed}
       projectId={project.manifest.projectId}
       projectRevision={project.manifest.projectRevision}
+      alarms={project.alarms}
       onclose={() => (alarmListOpen = false)}
       onrefresh={alarms.refresh}
       onopensettings={openAlarmSettings}

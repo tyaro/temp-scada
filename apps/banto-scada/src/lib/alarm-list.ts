@@ -1,6 +1,14 @@
 import type { AlarmSnapshot } from "./alarm-mirror";
 import { alarmTextOf, type AlarmText } from "./alarm-text";
 import { alarmLabelsUnsupported } from "./alarm-labels";
+import {
+  ALARM_ROW_KINDS,
+  MAX_LABEL_CONDITIONS,
+  alarmLabelConditions,
+  type AlarmLabelChoice,
+  type AlarmLabels,
+  type AlarmTableTab,
+} from "./alarm-tables";
 import type { AlarmSeverity } from "./alarms";
 import { alarmStateText, conditionDisplay } from "./alarm-view";
 import {
@@ -60,6 +68,8 @@ export interface AlarmListRow extends AlarmText {
   unavailableText: string;
   /** scada-server の写し: 評価不能の間に変わった（§5.1、change の events の印）。 */
   changedWhileUnavailable: boolean;
+  /** 適用中の定義の種別と区分（server の写しだけ）。 */
+  labels?: AlarmLabels;
 }
 
 export interface AlarmListCurrent {
@@ -192,6 +202,7 @@ export function alarmListCurrent(
           ? ""
           : alarmUnavailableText(condition.unavailable, locale),
       changedWhileUnavailable: condition.changedWhileUnavailable === true,
+      ...(condition.labels ? { labels: condition.labels } : {}),
       order: alarmOrderOf(id, condition),
     });
   }
@@ -454,6 +465,8 @@ export interface AlarmHistoryRow {
   alarmId: string;
   /** scada-server の履歴で、行の Project が今の適用と違う・不明（§5.3）。 */
   otherProject: boolean;
+  /** 起きた時点の種別と区分。 */
+  labels?: AlarmLabels;
 }
 
 /**
@@ -602,6 +615,7 @@ export function alarmHistoryRow(
     noteParts,
     alarmId: event.conditionId ?? "",
     otherProject,
+    ...(read.labels ? { labels: read.labels } : {}),
   };
 }
 
@@ -610,7 +624,7 @@ export const ALARM_HISTORY_PAGE = 100;
 
 /** 履歴を照会できない理由。`failed` は host の誤り。 */
 export type AlarmHistoryIssue =
-  "badPeriod" | "periodOrder" | { readonly failed: string };
+  "badPeriod" | "periodOrder" | "tooManyLabels" | { readonly failed: string };
 
 export function alarmHistoryIssueText(
   issue: AlarmHistoryIssue,
@@ -619,6 +633,11 @@ export function alarmHistoryIssueText(
   if (issue === "badPeriod") return m.alarm_history_bad_period({}, { locale });
   if (issue === "periodOrder")
     return m.alarm_history_period_order({}, { locale });
+  if (issue === "tooManyLabels")
+    return m.alarm_history_too_many_labels(
+      { max: MAX_LABEL_CONDITIONS },
+      { locale },
+    );
   return m.alarm_history_failed({ reason: issue.failed }, { locale });
 }
 
@@ -627,9 +646,16 @@ export function alarmHistoryIssueText(
  * 開始が終了より後なら issue を返す。
  */
 export function alarmHistoryQuery(
-  input: { from: string; to: string; kind: string },
+  input: {
+    from: string;
+    to: string;
+    kind: string;
+    labels?: AlarmLabelChoice;
+  },
   beforeSeq: number | null = null,
   historyId?: string,
+  /** 起きた順の表。警報の出来事だけを引く。 */
+  table: AlarmTableTab | null = null,
 ): { query: AlarmHistoryQuery } | { issue: AlarmHistoryIssue } {
   const parse = (value: string): number | null | undefined => {
     if (!value) return null;
@@ -641,14 +667,19 @@ export function alarmHistoryQuery(
   if (fromMs === undefined || toMs === undefined) return { issue: "badPeriod" };
   if (fromMs !== null && toMs !== null && fromMs > toMs)
     return { issue: "periodOrder" };
+  const labels = alarmLabelConditions(table, input.labels ?? {});
+  if (!labels) return { issue: "tooManyLabels" };
+  // 種別の無い行には、警報でない出来事も入る。
+  const kinds = labels.labelMissing || table ? ALARM_ROW_KINDS.join(",") : null;
   return {
     query: {
       beforeSeq,
       ...(historyId === undefined ? {} : { historyId }),
       fromMs,
       toMs,
-      kind: input.kind || null,
+      kind: input.kind || kinds,
       limit: ALARM_HISTORY_PAGE,
+      ...labels,
     },
   };
 }

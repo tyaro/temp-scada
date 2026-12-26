@@ -1,3 +1,4 @@
+import { matchesLabelConditions } from "../alarm-tables";
 import type { AlarmChange, AlarmSnapshot } from "../alarm-mirror";
 import type {
   AlarmEventRead,
@@ -84,7 +85,7 @@ export function eventsAfter(
 
 export type AlarmHistoryFilter = Pick<
   AlarmHistoryQuery,
-  "fromMs" | "toMs" | "kind"
+  "fromMs" | "toMs" | "kind" | "labels" | "labelMissing"
 >;
 
 /** 届いた出来事を足してよい照会か。終わりの時刻を決めた照会には足さない。 */
@@ -93,12 +94,13 @@ export const followsHistory = (filter: AlarmHistoryFilter) =>
 
 /** 届いた出来事が照会に合うか（履歴の口の絞り込みと同じ規則）。 */
 export function matchesHistory(
-  { event }: AlarmEventRead,
+  { event, labels }: AlarmEventRead,
   filter: AlarmHistoryFilter,
 ): boolean {
   return (
     followsHistory(filter) &&
-    (filter.kind === null || event.kind === filter.kind) &&
+    (filter.kind === null || filter.kind.split(",").includes(event.kind)) &&
+    matchesLabelConditions(labels, filter) &&
     (filter.fromMs === null || event.atMs >= filter.fromMs)
   );
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { takeAlarmListTab } from "../alarm-view-state.svelte";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { Modal } from "@banto/ui";
   import AlarmServerLogin from "./AlarmServerLogin.svelte";
   import ProvisionalGateNotice from "../ProvisionalGateNotice.svelte";
@@ -11,6 +11,16 @@
   import { createAlarmAck } from "./alarm-ack.svelte";
   import AlarmCurrentTable from "./AlarmCurrentTable.svelte";
   import AlarmHistoryTable from "./AlarmHistoryTable.svelte";
+  import AlarmLabelFilter from "./AlarmLabelFilter.svelte";
+  import {
+    ALARM_ROW_KINDS,
+    alarmLabelView,
+    inAlarmTable,
+    matchesLabelChoice,
+    type AlarmLabelChoice,
+  } from "../alarm-tables";
+  import { ALARM_CLASS_LABEL } from "../alarm-labels";
+  import type { AlarmSettings } from "../alarms";
   import {
     alarmEventIdentity,
     type AlarmHistoryRead,
@@ -64,6 +74,7 @@
     ondismissmissed,
     projectId,
     projectRevision,
+    alarms,
     onclose,
     onrefresh,
     focusFallback,
@@ -94,6 +105,8 @@
     ondismissmissed?: () => void;
     projectId: string;
     projectRevision: number;
+    /** Project の種別・表・区分（#480 L4b）。 */
+    alarms?: AlarmSettings;
     onclose: () => void;
     /** ACK の後に snapshot を取り直させる（「別の回」を最新にする）。 */
     onrefresh: () => void;
@@ -133,8 +146,84 @@
     alarmSoundFallbackNotice(snapshot?.buzzerSound, ui),
   );
 
-  let tab = $state<"current" | "history">("current");
+  // 表のタブと、種別・区分の列（#480 L4b、docs/design/runtime/alarm-labels.md §6.1）。
+  const labelView = $derived(alarmLabelView(snapshot, projectId, alarms));
+  const tables = $derived(labelView.tables);
+  const labelFields = $derived(
+    labelView.fields.filter((field) => !field.retired),
+  );
+  const areaFields = $derived(
+    labelView.fields.filter((field) => field.key !== ALARM_CLASS_LABEL),
+  );
+  /** 選んだタブ。`current`・`history` か、表の id。 */
+  let chosenTab = $state("current");
+  /** 選んだ表が出せなくなったら「現在」にし、また出せるようになれば戻る。 */
+  const table = $derived(tables.find((item) => item.id === chosenTab) ?? null);
+  const tab = $derived(
+    table || chosenTab === "history" ? chosenTab : "current",
+  );
+  const panel = $derived<"current" | "history">(
+    tab === "history" || table?.view === "events" ? "history" : "current",
+  );
+  const tabs = $derived([
+    {
+      id: "current",
+      panel: "current",
+      name: tables.length
+        ? m.alarm_list_current_all({}, { locale: ui })
+        : m.alarm_list_current({}, { locale: ui }),
+      lang: ui,
+    },
+    ...tables.map((item) => ({
+      id: item.id,
+      panel: item.view === "events" ? "history" : "current",
+      name: item.name,
+      lang: originalLocale,
+    })),
+    {
+      id: "history",
+      panel: "history",
+      name: tables.length
+        ? m.alarm_list_history_all({}, { locale: ui })
+        : m.alarm_list_history({}, { locale: ui }),
+      lang: ui,
+    },
+  ]);
+  /** 最後に見せた履歴のタブ。今の表を見ている間も、履歴の行を捨てない。 */
+  let historyTab = $state("history");
+  // 選んでいる表の見せ方が変わって、履歴の側に移ったときも合わせる。
+  $effect.pre(() => {
+    if (panel === "history") historyTab = tab;
+  });
+  const historyTable = $derived(
+    tables.find((item) => item.id === historyTab && item.view === "events") ??
+      null,
+  );
+  /** 載せる種別の無い、起きた順の表。照会すると全部引いてしまう。 */
+  const emptyTable = $derived(
+    !!historyTable && !historyTable.rest && !historyTable.classes.length,
+  );
   let filter = $state<AlarmListFilter>("all");
+  /** 今出ている警報の、種別と区分の絞り込み。 */
+  let labelChoice = $state.raw<AlarmLabelChoice>({});
+  /** 効いている絞り込み。種別は表が決めるので、表では使わない。 */
+  const currentChoice = $derived(
+    Object.fromEntries(
+      Object.entries(labelChoice).filter(
+        ([key]) =>
+          (key !== ALARM_CLASS_LABEL || !table) &&
+          labelFields.some((field) => field.key === key),
+      ),
+    ),
+  );
+  // 絞り込みは、開くたびに解く。
+  $effect(() => {
+    if (!open) clearFilters();
+  });
+  function clearFilters() {
+    filter = "all";
+    labelChoice = {};
+  }
   // 警報サーバーへのログイン（#480 P6b-3、§6）。server の写しの feed にだけある。
   const sessionPort = $derived(feed?.alarmSession);
   // 見せている間は host に数えてもらい、遅れた応答を捨てる（共通の部品）。
@@ -148,7 +237,9 @@
 
   const history = createAlarmHistoryWindow({
     open: () => open,
-    shown: () => tab === "history",
+    shown: () => panel === "history" && !emptyTable,
+    table: () => historyTable,
+    labelKeys: () => labelView.fields.map((field) => field.key),
     feed: () => feed,
     snapshot: () => snapshot,
     viewer: () => viewer,
@@ -157,6 +248,7 @@
     originalLangOf,
   });
   let historyScroller = $state<HTMLDivElement>();
+  let tabList = $state<HTMLDivElement>();
   // 先頭より下を見ている間は、届いた出来事で表を動かさない（画面の部品と同じ）。
   const hold = createEventHold<AlarmHistoryRead>({
     owner: () => history.listing,
@@ -187,13 +279,59 @@
     const next = takeAlarmListTab();
     if (next) untrack(() => showTab(next));
   });
-  const current = $derived(
-    alarmListCurrent(
-      snapshot,
-      { feed: !!feed, readError, projectId, projectRevision, locale },
-      filter,
+  const listed = $derived(
+    alarmListCurrent(snapshot, {
+      feed: !!feed,
+      readError,
+      projectId,
+      projectRevision,
+      locale,
+    }),
+  );
+  const currentTable = $derived(table?.view === "current" ? table : null);
+  const current = $derived({
+    ...listed,
+    rows: listed.rows.filter(
+      (row) =>
+        (filter === "all" || row.unavailable !== null) &&
+        (!currentTable || inAlarmTable(row.labels, currentTable, tables)) &&
+        matchesLabelChoice(row.labels, currentChoice),
+    ),
+  });
+  const unackedIds = $derived(
+    new Set(
+      listed.rows.filter((row) => row.unacked).map((row) => row.conditionId),
     ),
   );
+  /** 履歴のタブが、一部の警報だけを見せ得る（表があるか、種別・区分で絞っている）。 */
+  const historyPartial = $derived(tables.length > 0 || history.labelled);
+  /** この画面に出ていない未確認の数。 */
+  const hiddenUnacked = $derived(
+    sharedProvisional
+      ? 0
+      : panel === "current"
+        ? unackedIds.size - current.rows.filter((row) => row.unacked).length
+        : historyPartial
+          ? unackedIds.size
+          : 0,
+  );
+  let currentPanel = $state<HTMLDivElement>();
+  /** 「現在（すべて）」を絞り込みなしで開き、その警報（無ければ表）へ移る。 */
+  async function showAll(alarmId?: string) {
+    clearFilters();
+    showTab("current");
+    await tick();
+    const row = alarmId
+      ? currentPanel?.querySelector<HTMLElement>(
+          `[data-alarm-row="${CSS.escape(alarmId)}"]`,
+        )
+      : null;
+    row?.scrollIntoView({ block: "nearest" });
+    (
+      row?.querySelector<HTMLElement>("input:not(:disabled)") ??
+      tabList?.querySelector<HTMLElement>('[aria-selected="true"]')
+    )?.focus({ preventScroll: true });
+  }
   // 選択・送信・結果・ログインの小窓（画面の部品と共用）。
   const ack = createAlarmAck({
     open: () => open,
@@ -216,8 +354,14 @@
     buzzerIssue = await onstopbuzzer(session);
   }
 
-  function showTab(next: "current" | "history") {
-    tab = next;
+  function showTab(next: string) {
+    chosenTab = next;
+    if (panel === "history") {
+      historyTab = next;
+      // 起きた順の表は、警報の出来事だけを出す。
+      if (historyTable && !ALARM_ROW_KINDS.includes(history.filters.kind))
+        history.filters.kind = "";
+    }
     // 履歴を開いたら取りこぼしの案内は役目を終える（オーナーの依頼）。
     if (next === "history" && missed) ondismissmissed?.();
   }
@@ -229,16 +373,26 @@
   function showMissedHistory() {
     // 照会の最中は押せない（条件だけ変えて案内を消し、照会されないのを防ぐ。#547 Codex）。
     if (!missed || history.busy) return;
-    Object.assign(history.filters, { from: "", to: "", kind: "" });
+    Object.assign(history.filters, {
+      from: "",
+      to: "",
+      kind: "",
+      labels: {},
+    });
     showTab("history");
     void history.load(false);
   }
   function tabKey(event: KeyboardEvent) {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
-    const next = tab === "current" ? "history" : "current";
+    const step = event.key === "ArrowLeft" ? -1 : 1;
+    const at = tabs.findIndex((item) => item.id === tab) + step;
     showTab(
-      event.key === "Home" ? "current" : event.key === "End" ? "history" : next,
+      event.key === "Home"
+        ? "current"
+        : event.key === "End"
+          ? "history"
+          : tabs[(at + tabs.length) % tabs.length].id,
     );
     (event.currentTarget as HTMLElement)
       .querySelector<HTMLButtonElement>('[aria-selected="true"]')
@@ -345,37 +499,43 @@
       {#if gate}<ProvisionalGateNotice {gate} locale={ui} />{/if}
       <div
         role="tablist"
+        bind:this={tabList}
         aria-label={m.alarm_list_tabs({}, { locale: ui })}
         tabindex="-1"
         onkeydown={tabKey}
       >
-        <button
-          type="button"
-          role="tab"
-          id="alarm-list-tab-current"
-          aria-controls="alarm-list-panel-current"
-          aria-selected={tab === "current"}
-          tabindex={tab === "current" ? 0 : -1}
-          onclick={() => showTab("current")}
-          >{m.alarm_list_current({}, { locale: ui })}</button
-        >
-        <button
-          type="button"
-          role="tab"
-          id="alarm-list-tab-history"
-          aria-controls="alarm-list-panel-history"
-          aria-selected={tab === "history"}
-          tabindex={tab === "history" ? 0 : -1}
-          onclick={() => showTab("history")}
-          >{m.alarm_list_history({}, { locale: ui })}</button
-        >
+        {#each tabs as item (item.id)}
+          <button
+            type="button"
+            role="tab"
+            id={`alarm-list-tab-${item.id}`}
+            aria-controls={`alarm-list-panel-${item.panel}`}
+            aria-selected={tab === item.id}
+            tabindex={tab === item.id ? 0 : -1}
+            lang={item.lang}
+            onclick={() => showTab(item.id)}>{item.name}</button
+          >
+        {/each}
       </div>
+      {#if hiddenUnacked}
+        <button
+          type="button"
+          class="hidden-unacked"
+          data-alarm-hidden-unacked={hiddenUnacked}
+          onclick={() => showAll()}
+          >{m.alarm_list_hidden_unacked(
+            { count: hiddenUnacked },
+            { locale: ui },
+          )}</button
+        >
+      {/if}
 
       <div
         role="tabpanel"
         id="alarm-list-panel-current"
-        aria-labelledby="alarm-list-tab-current"
-        hidden={tab !== "current"}
+        aria-labelledby={`alarm-list-tab-${panel === "current" ? tab : "current"}`}
+        bind:this={currentPanel}
+        hidden={panel !== "current"}
       >
         {#if sharedProvisional}
           <p class="notice" role="status" data-alarm-shared-provisional>
@@ -400,6 +560,13 @@
                 ></select
               ></label
             >
+            <AlarmLabelFilter
+              fields={table ? areaFields : labelView.fields}
+              choice={labelChoice}
+              onchange={(next) => (labelChoice = next)}
+              locale={ui}
+              originalLang={currentLang}
+            />
             {#if ack.step !== "denied"}
               <button
                 type="button"
@@ -411,7 +578,10 @@
                 type="button"
                 disabled={!ack.canAck || !ack.allTargets.length}
                 onclick={() => ack.send(true)}
-                >{m.alarm_list_ack_all({}, { locale: ui })}</button
+                >{m.alarm_list_ack_shown(
+                  { count: ack.allTargets.length },
+                  { locale: ui },
+                )}</button
               >
             {:else}
               <span data-alarm-ack-denied
@@ -440,19 +610,29 @@
               {/each}
             </ul>
           {/if}
-          <AlarmCurrentTable {current} {ack} {currentLang} locale={ui} />
+          <AlarmCurrentTable
+            {current}
+            {ack}
+            {labelFields}
+            {currentLang}
+            locale={ui}
+          />
         {/if}
       </div>
 
       <div
         role="tabpanel"
         id="alarm-list-panel-history"
-        aria-labelledby="alarm-list-tab-history"
-        hidden={tab !== "history"}
+        aria-labelledby={`alarm-list-tab-${historyTable?.id ?? "history"}`}
+        hidden={panel !== "history"}
       >
         {#if !feed?.history}
           <p class="notice" role="status">
             {m.alarm_history_no_feed({}, { locale: ui })}
+          </p>
+        {:else if emptyTable}
+          <p class="notice" role="status" data-alarm-table-empty>
+            {m.alarm_table_empty({}, { locale: ui })}
           </p>
         {:else}
           <form
@@ -489,15 +669,26 @@
                 class="banto-field-control"
                 bind:value={history.filters.kind}
                 ><option value="">{m.alarm_list_all({}, { locale: ui })}</option
-                >{#each ALARM_EVENT_KINDS as [value] (value)}<option {value}
-                    >{alarmEventKindText(value, ui)}</option
+                >{#each ALARM_EVENT_KINDS.filter(([kind]) => !historyTable || ALARM_ROW_KINDS.includes(kind)) as [value] (value)}<option
+                    {value}>{alarmEventKindText(value, ui)}</option
                   >{/each}</select
               ></label
             >
+            <AlarmLabelFilter
+              history
+              fields={historyTable ? areaFields : labelView.fields}
+              choice={history.filters.labels}
+              onchange={(next) => (history.filters.labels = next)}
+              locale={ui}
+              originalLang={currentLang}
+            />
             <button type="submit" disabled={history.busy}
               >{m.alarm_history_search({}, { locale: ui })}</button
             >
           </form>
+          {#if labelView.fields.length}
+            <p class="note">{m.alarm_table_history_note({}, { locale: ui })}</p>
+          {/if}
           {#if locale && locale !== originalLocale}
             <p class="notice" role="status" data-history-original>
               {m.alarm_history_original({}, { locale: ui })}
@@ -532,6 +723,11 @@
             bind:scroller={historyScroller}
             onscroll={hold.scrolled}
             rows={historyRows}
+            {labelFields}
+            labelLang={currentLang}
+            unacked={historyPartial ? unackedIds : undefined}
+            currentTab={tabs[0].name}
+            onopencurrent={showAll}
             empty={history.loaded
               ? m.alarm_history_empty({}, { locale: ui })
               : ""}
@@ -581,6 +777,7 @@
   }
   [role="tablist"] {
     display: flex;
+    flex-wrap: wrap;
     border-bottom: 1px solid var(--banto-border);
   }
   [role="tab"] {
@@ -635,8 +832,17 @@
   .missed span {
     flex: 1 1 24rem;
   }
-  .fresh {
+  .fresh,
+  .hidden-unacked {
     justify-self: start;
+  }
+  .hidden-unacked {
+    font-weight: 700;
+  }
+  .note {
+    margin: 0;
+    font-size: 0.85em;
+    color: var(--banto-text-muted, inherit);
   }
   .results {
     margin: 0;
