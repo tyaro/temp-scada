@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { fileCommand, selectPanel } from "./helpers/designer";
 
 // The confirmation before the desktop window closes, over a mocked Tauri
 // IPC (product-owner design §6.1): the host holds the close and sends
@@ -232,4 +233,69 @@ test("a window that could not go to the tray stays and says why", async ({
   await expect(failed).toContainText(
     "窓を隠せなかったため、トレイに移しませんでした。server は提供を続けています。",
   );
+});
+
+// The webview's `beforeunload` does not hold a native window's close: the
+// host asks the Editor at every close, and only it knows of the changes.
+test("the Editor asks about unsaved changes and lets a saved one go", async ({
+  page,
+}) => {
+  await ready(page);
+  const unsaved = page.getByRole("dialog", {
+    name: "未保存の変更",
+    exact: true,
+  });
+  const last = async () => (await replies(page)).at(-1);
+  // Nothing to lose: answered without a question.
+  await expect
+    .poll(
+      async () => {
+        await emit(page, { id: 1, kind: "unsaved" });
+        return last();
+      },
+      { timeout: 30_000 },
+    )
+    .toEqual({ id: 1, reply: "saved" });
+  await expect(unsaved).toBeHidden();
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  await selectPanel(page, "部品");
+  await page
+    .getByRole("button", { name: "Rectangle を追加", exact: true })
+    .click();
+  await emit(page, { id: 2, kind: "unsaved" });
+  await expect(unsaved).toContainText("このまま終了すると失われます。");
+  await unsaved.getByRole("button", { name: "やめる", exact: true }).click();
+  await expect(unsaved).toBeHidden();
+  expect(await last()).toEqual({ id: 2, reply: "cancel" });
+  await emit(page, { id: 3, kind: "unsaved" });
+  await unsaved
+    .getByRole("button", { name: "保存せずに終了", exact: true })
+    .click();
+  await expect(unsaved).toBeHidden();
+  expect(await last()).toEqual({ id: 3, reply: "discard" });
+
+  await page.getByRole("button", { name: "元に戻す", exact: true }).click();
+  await emit(page, { id: 4, kind: "unsaved" });
+  await expect.poll(last).toEqual({ id: 4, reply: "saved" });
+  await expect(unsaved).toBeHidden();
+});
+
+// The close comes in the same task as the change, before any later report.
+test("a close right after a change asks about it", async ({ page }) => {
+  await ready(page);
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  await selectPanel(page, "部品");
+  const add = page.getByRole("button", {
+    name: "Rectangle を追加",
+    exact: true,
+  });
+  await add.evaluate(async (button: HTMLElement) => {
+    button.click();
+    await new Promise((done) => setTimeout(done, 0));
+    (window as any).__closeHost.emit({ id: 1, kind: "unsaved" });
+  });
+  await expect(
+    page.getByRole("dialog", { name: "未保存の変更", exact: true }),
+  ).toBeVisible();
+  expect((await replies(page)).at(-1)).toEqual({ id: 1, reply: "shown" });
 });

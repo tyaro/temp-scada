@@ -172,6 +172,7 @@ C5-3b2の実装で次を定めた。
 - 判定はgateの`close_check`で、registryの`owner_phase`と`quiescence()`を一つのlockの下で読む。終了手順と同じ分け方をする: rootがない・静止している・Pausedなら閉じる（`close`）、Candidateなら確認する（`candidate`）、それ以外は待つ（`waiting`）。移行lockは取らない（dialogのための観測で、終了手順は改めて判断する）。roleも見ない。
 - src-tauriは`CloseRequested`で判定し、`close`以外では閉じるのを止めて、そのwebviewへ`scada:close`（`{"id", "kind"}`）を送る。`candidate`ではUIの回答を待ち、`waiting`ではすぐに`app.exit(0)`で終了手順へ進む（UIは「記録の操作が終わるまで待って終了します」を示すだけで、閉じられない）。
 - UIは`app_close_reply(id, reply)`で答える。受け取ったらすぐ`shown`を返し、ボタンで`discard`（`app.exit(0)`で終了手順へ進み、手順が候補を破棄する）か`cancel`を返す。3秒以内に`shown`がなければUIの応答なしとみなし、確認なしに終了手順へ進む。確認中にもう一度閉じると新しいIDで聞き直し、古いIDの回答は`stale_prompt`で拒否する。
+- 記録の判定より先に、Editorの未保存の変更を確認する（`kind`は`unsaved`）。Editorでは閉じるたびに画面へ聞き、画面はその時点の状態で答える（事前の通知では、通知が届く前に閉じると変更を失う）。変更がなければ何も出さずに`saved`を返し、上の記録の判定へ進む。あれば「保存せずに終了」（`discard`。同じく記録の判定へ進む）か「やめる」（`cancel`）を選ぶ。webviewの`beforeunload`は窓を閉じる操作を止めないためである。3秒以内に`shown`も`saved`もなければ、その回は閉じずに残し、次の閉じる操作で先へ進む（一時的に固まった画面の変更を失わず、応答しない画面も閉じられる）。遅れても回答が届けば画面は復帰したとみなし、次の閉じる操作でまた聞く。遅れた回答そのものは`stale_prompt`で拒否し、画面はその窓を消す。
 - 終了手順が始まった後（`ExitRequested`、回答、応答なし）の`CloseRequested`は止める。手順の終わりにprocessが終了する。
 
 **試験**（C5-3b2）: gateの判定（scada-hostの`recording_gate/tests/shutdown.rs`、Candidate・Paused・rootなしと、段階と静止の組合せ）、確認の状態遷移と`app_close_reply`のIPC（src-tauriの`close.rs`・`control_tests.rs`）、UIの受信と回答（`src/native/close.test.ts`）、IPC mockのe2e（`e2e/native-close.spec.ts`）。`CloseRequested`そのものはmock runtimeのevent loopでしか起きないので、src-tauriの試験は判定と回答を分けて確かめる。

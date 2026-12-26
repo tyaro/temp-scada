@@ -46,6 +46,8 @@
   // svelte-ignore state_referenced_locally
   const authSession = new AuthSession(authClient);
   const projectFileService = nativeProjectFiles(invoke);
+  /** The Editor's changes in no file, read when the window closes. */
+  let unsaved = false;
   // host 1 of the scada-server (S9b-2b): Editor changes the connection setting.
   const serverHost = createServerHost(invoke, (event, handler) =>
     listen(event, () => handler()),
@@ -434,12 +436,13 @@
     nativeHistory.update(project);
     currentProject = project;
   }}
+  onunsavedchange={(next) => (unsaved = next)}
   {projectFileService}
   {liveTrend}
   headerExtension={hubControls}
   connectionStatus={hubBadge}
 />
-<CloseConfirm />
+<CloseConfirm unsaved={() => unsaved} />
 <HubApplyConfirm apply={hubApply} />
 
 <style>

@@ -10,21 +10,26 @@
 // (`exit`, then the questions above) or stay (`cancel`). Unacknowledged,
 // the host keeps serving from the tray.
 //
+// The Editor is asked at every close ("unsaved"): only it knows whether it
+// holds changes that are in no file. With none it answers `saved` and shows
+// nothing; otherwise exit without them (`discard`) or stay (`cancel`).
+//
 // #499: a `tray` the host could not carry out (no tray icon, or the window
 // would not hide) fails with the reason; the window stays, and the reason is
 // shown ("tray_failed") until dismissed.
 
 export const CLOSE_EVENT = "scada:close";
 
+type Question = "lan_serving" | "unsaved" | "candidate";
+
 export interface ClosePrompt {
   id: number;
-  kind: "lan_serving" | "candidate" | "waiting";
+  kind: Question | "waiting";
 }
 
 /** What the window shows: a question, the exit's wait, or nothing. */
 export type CloseView =
-  | { kind: "lan_serving"; id: number }
-  | { kind: "candidate"; id: number }
+  | { kind: Question; id: number }
   | { kind: "waiting" }
   | { kind: "discarding"; id: number }
   | { kind: "tray_failed"; message: string }
@@ -50,14 +55,16 @@ type Listen = <T>(
 export type CloseReply = "discard" | "tray" | "exit" | "cancel";
 
 /** The answers each question takes. */
-const ANSWERS: Record<"lan_serving" | "candidate", readonly CloseReply[]> = {
+const ANSWERS: Record<Question, readonly CloseReply[]> = {
   lan_serving: ["tray", "exit", "cancel"],
+  unsaved: ["discard", "cancel"],
   candidate: ["discard", "cancel"],
 };
 
 export interface CloseConfirmation {
   /**
-   * Answer the open question: to a Candidate discard and exit, or stay; to
+   * Answer the open question: to a Candidate or the unsaved changes discard
+   * and exit, or stay; to
    * the LAN question keep serving from the tray, go on to the exit, or stay.
    */
   answer(reply: CloseReply): Promise<void>;
@@ -70,6 +77,8 @@ export function createCloseConfirmation(
   invoke: Invoke,
   listen: Listen,
   onchange: (view: CloseView) => void,
+  /** Whether closing now would lose changes. */
+  unsaved: () => boolean = () => false,
 ): CloseConfirmation {
   let view: CloseView;
   let disposed = false;
@@ -80,13 +89,27 @@ export function createCloseConfirmation(
   };
   void listen<ClosePrompt>(CLOSE_EVENT, ({ payload }) => {
     if (
-      (payload?.kind === "candidate" || payload?.kind === "lan_serving") &&
+      payload &&
+      payload.kind !== "waiting" &&
+      payload.kind in ANSWERS &&
       typeof payload.id === "number"
     ) {
-      show({ kind: payload.kind, id: payload.id });
-      void invoke("app_close_reply", { id: payload.id, reply: "shown" }).catch(
-        () => {},
-      );
+      const { id, kind } = payload;
+      const asks = kind !== "unsaved" || unsaved();
+      show(asks ? { kind, id } : undefined);
+      void invoke("app_close_reply", {
+        id,
+        reply: asks ? "shown" : "saved",
+      }).catch((error) => {
+        // Too late: the host no longer takes an answer to this question.
+        if (
+          error === "stale_prompt" &&
+          view !== undefined &&
+          "id" in view &&
+          view.id === id
+        )
+          show(undefined);
+      });
     } else if (payload?.kind === "waiting") show({ kind: "waiting" });
   }).then(
     (stop) => {
@@ -99,12 +122,17 @@ export function createCloseConfirmation(
     async answer(reply) {
       const asked = view;
       if (
-        (asked?.kind !== "candidate" && asked?.kind !== "lan_serving") ||
+        (asked?.kind !== "candidate" &&
+          asked?.kind !== "unsaved" &&
+          asked?.kind !== "lan_serving") ||
         !ANSWERS[asked.kind].includes(reply)
       )
         return;
+      // Past the unsaved changes the host may still ask about a Candidate.
       show(
-        reply === "discard" ? { kind: "discarding", id: asked.id } : undefined,
+        reply === "discard" && asked.kind === "candidate"
+          ? { kind: "discarding", id: asked.id }
+          : undefined,
       );
       try {
         await invoke("app_close_reply", { id: asked.id, reply });
