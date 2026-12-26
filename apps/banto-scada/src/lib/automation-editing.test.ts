@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import sample from "../../../../examples/read-presentation.project.json";
-import { newAutomation, type Automation } from "./automations";
+import {
+  duplicateAutomation,
+  newAutomation,
+  type Automation,
+} from "./automations";
 import {
   automationFormCommand,
   automationFormValues,
@@ -125,6 +129,53 @@ describe("automation form", () => {
       },
     }),
   ];
+  const batch: Automation = {
+    ...handshake,
+    action: {
+      kind: "batchRecord",
+      command: "batch_log",
+      batchId: "PLC.BATCH",
+      values: [{ column: "speed", tag: "PLC.IN" }],
+    },
+  };
+  rows.unshift(batch);
+  it("holds 256 values in a batch record", () => {
+    const parse = (length: number) => {
+      const values = Array.from({ length }, (_, n) => ({
+        column: `v${n}`,
+        tag: `PLC.V${n}`,
+      }));
+      const automation = { ...batch, action: { ...batch.action, values } };
+      return parseProject(
+        JSON.stringify({ ...sample, automations: [automation] }),
+      );
+    };
+    expect(() => parse(256)).not.toThrow();
+    expect(() => parse(257)).toThrow();
+  });
+  it("copies a batch record twice into a Project that is still valid", () => {
+    const parsed = (automations: Automation[]) =>
+      parseProject(JSON.stringify({ ...sample, automations })).automations!;
+    const id = (n: number) => `0199f900-0000-7000-8000-0000000000${n}`;
+    const one = duplicateAutomation([batch], batch, id(71));
+    const two = duplicateAutomation([batch, one], batch, id(72));
+    expect(parsed([batch, one, two])).toHaveLength(3);
+    // 仮の名前は、別の処理の書込先とも重ねない。
+    const writers = ["TAG.REQUEST", "TAG.DONE"].map((target, n) =>
+      plain({
+        id: id(73 + n),
+        name: target,
+        action: { kind: "write", target, value: { constant: true } },
+      }),
+    );
+    const beside = duplicateAutomation([batch, ...writers], batch, id(75));
+    expect(parsed([batch, ...writers, beside])).toHaveLength(4);
+    expect(one).toMatchObject({ enabled: false, action: batch.action });
+    expect(one.handshake).toEqual({
+      done: "TAG.DONE",
+      requestOffTimeoutMs: batch.handshake!.requestOffTimeoutMs,
+    });
+  });
   it("round-trips the committed values", () => {
     for (const automation of rows)
       expect(

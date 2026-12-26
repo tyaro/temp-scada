@@ -186,6 +186,14 @@ pub(crate) async fn prepare(
         .map_err(|error| AutomationApplyError::Ledger { error })?;
     let project = scada_model::Project::from_json(project_json).map_err(invalid)?;
     let value = project.as_value();
+    // Until stage B3 nothing here can store a batch: such a definition is
+    // refused whole, even when that automation is off, so that no server
+    // answers a request without recording it.
+    if let Some(name) = scada_model::automations::first_batch_record(value) {
+        return Err(invalid(format!(
+            "バッチ記録の処理は、この版の server ではまだ適用できません: {name}"
+        )));
+    }
     let automations = value
         .get("automations")
         .cloned()

@@ -65,8 +65,14 @@ pub(crate) enum Trigger {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Action {
-    Write { target: String, value: Source },
+    Write {
+        target: String,
+        value: Source,
+    },
     ShowScreen {},
+    /// The apply refuses it until stage B3; one that is here all the same
+    /// fails its runs, so that no request is answered as recorded.
+    BatchRecord {},
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
