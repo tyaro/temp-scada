@@ -160,6 +160,16 @@ describe("automation form", () => {
     const one = duplicateAutomation([batch], batch, id(71));
     const two = duplicateAutomation([batch, one], batch, id(72));
     expect(parsed([batch, one, two])).toHaveLength(3);
+    // 仮の名前は、別の処理の書込先とも重ねない。
+    const writers = ["TAG.REQUEST", "TAG.DONE"].map((target, n) =>
+      plain({
+        id: id(73 + n),
+        name: target,
+        action: { kind: "write", target, value: { constant: true } },
+      }),
+    );
+    const beside = duplicateAutomation([batch, ...writers], batch, id(75));
+    expect(parsed([batch, ...writers, beside])).toHaveLength(4);
     expect(one).toMatchObject({ enabled: false, action: batch.action });
     expect(one.handshake).toEqual({
       done: "TAG.DONE",

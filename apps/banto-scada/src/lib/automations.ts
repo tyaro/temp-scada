@@ -83,10 +83,14 @@ export function newAutomation(
   };
 }
 const PLACEHOLDER_TRIGGER = "TAG.TRIGGER";
-/** どの処理の合図・ハンドシェイクにも使われていない仮の名前。 */
+/** どの処理の合図・ハンドシェイク・書込先にも使われていない仮の名前。 */
 function unusedTag(automations: readonly Automation[], base: string): string {
   const used = new Set(
-    automations.flatMap((row) => [triggerTag(row), ...handshakeTags(row)]),
+    automations.flatMap((row) => [
+      triggerTag(row),
+      writeTarget(row),
+      ...handshakeTags(row),
+    ]),
   );
   let tag = base;
   for (let n = 2; used.has(tag); n++) tag = `${base}${n}`;
