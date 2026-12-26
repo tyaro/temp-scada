@@ -184,6 +184,13 @@ async fn there_and_back(
     assert!(!database.with_extension("db-wal").exists(), "not closed");
     let kept = plant.dir.path().join("kept-before-update.db");
     std::fs::copy(&database, &kept).unwrap();
+    // For release.py: the same database for the released executables.
+    if let Some(keep) = std::env::var_os("I8_KEEP") {
+        let keep = std::path::PathBuf::from(keep);
+        std::fs::copy(&kept, keep.join("before.db")).unwrap();
+        let facts = json!({"hubId": plant.hub().hub_id, "key": key, "history": old});
+        std::fs::write(keep.join("before.json"), facts.to_string()).unwrap();
+    }
 
     // 2. The update: the first start of the next release moves the database.
     let (next, addr) = NextRelease::start(plant).await;
