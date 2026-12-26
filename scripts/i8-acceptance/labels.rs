@@ -69,6 +69,10 @@ async fn every_row(
         let Some(before) = page.next_before else {
             return rows;
         };
+        assert!(
+            query.before.is_none_or(|last| before < last),
+            "the page did not move"
+        );
         query.before = Some(before);
     }
 }
@@ -292,6 +296,15 @@ async fn classes(
     .expect("the mirror did not come back");
     assert_eq!(back.connection_id, cid);
     assert_eq!(back.history_id.as_deref(), Some(history_id.as_str()));
+    // Nothing of the time away is lost: every number the alarm server gave.
+    let missed: Vec<_> = every_row(terminal, AlarmHistoryQuery::default(), 1000)
+        .await
+        .iter()
+        .map(|e| e.seq)
+        .filter(|seq| (before + 1..=now).contains(seq))
+        .collect();
+    assert_eq!(missed, (before + 1..=now).rev().collect::<Vec<_>>());
+    let mut tables: Vec<_> = Vec::new();
     // Small pages of each table join without a gap or a repeat.
     let all = every_row(terminal, label_query(&[], false), 1000).await;
     for (labels, missing, id) in [
@@ -312,7 +325,16 @@ async fn classes(
         assert!(expected.len() >= 36, "{id}");
         assert_eq!(paged.iter().map(|e| e.seq).collect::<Vec<_>>(), expected);
         assert!(paged.iter().any(|e| e.alarm_id.as_deref() == Some(id)));
+        tables.extend(
+            paged
+                .iter()
+                .map(|e| e.seq)
+                .filter(|seq| missed.contains(seq)),
+        );
     }
+    // The three tables divide them.
+    tables.sort_by(|a, b| b.cmp(a));
+    assert_eq!(tables, missed);
 
     // The classes are applied again after the restart; one is changed while
     // its alarm is not acknowledged. The occurrence stays and is acknowledged.
