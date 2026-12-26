@@ -147,6 +147,53 @@ test("classes, tables and label keys are made, used, retired and undone", async 
   ).toHaveCount(1);
 });
 
+test("typed values are applied before another operation, and counted", async ({
+  page,
+}) => {
+  await open(page);
+  await labels(page).locator("summary").click();
+  await add(page, "種別", "工程", "process");
+  await add(page, "表", "記録");
+  // 名前を入れて Enter を押さずに、同じ行の別の欄を変える（#709 レビュー）。
+  await row(page, "process").getByLabel("種別の名前").fill("運転");
+  await row(page, "process")
+    .getByLabel(/ の重要度$/)
+    .selectOption({ label: "低" });
+  const table = labels(page).getByRole("table", { name: "警報の表" });
+  await table.getByLabel("表の名前").fill("運転の記録");
+  await table.getByLabel(/ の見せ方$/).selectOption("events");
+  await expect(table.getByLabel("運転の記録 の見せ方")).toHaveValue("events");
+  await table.getByLabel("表の名前").fill("日誌");
+  await table.getByLabel(/ に 運転 を載せる$/).check();
+  await expect(table.getByLabel("日誌 に 運転 を載せる")).toBeChecked();
+  expect(await saved(page)).toMatchObject({
+    classes: [{ key: "process", name: "運転", severity: "low" }],
+    tables: [{ name: "日誌", view: "events", classes: ["process"] }],
+  });
+
+  // 詳細で選んだだけの種別も、確認の件数に入る。
+  await page
+    .getByRole("table", { name: "警報の定義", exact: true })
+    .getByRole("button")
+    .nth(1)
+    .click();
+  const chosen = details(page).getByLabel("種別", { exact: true });
+  await chosen.selectOption("process");
+  await row(page, "process").getByRole("button", { name: "使わない…" }).click();
+  const confirm = labels(page).getByRole("group", {
+    name: "種別・区分の確認",
+  });
+  await expect(confirm).toContainText("1 件の警報と、表から外れます");
+  // 確かめている間に変えたら、新しい件数でもう一度聞く。
+  await chosen.selectOption("");
+  const retire = confirm.getByRole("button", { name: "使わないようにする" });
+  await retire.click();
+  await expect(confirm).toContainText("0 件の警報と、表から外れます");
+  await expect(confirm).toContainText("内容が変わりました");
+  await retire.click();
+  await expect(row(page, "process")).toContainText("（使わない）");
+});
+
 test("the definitions are filtered, also those imported from a CSV", async ({
   page,
 }) => {

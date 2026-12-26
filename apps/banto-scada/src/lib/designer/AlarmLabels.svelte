@@ -7,7 +7,11 @@
     type AlarmLabelEdit,
     type AlarmLabelTarget,
   } from "../alarm-labels";
-  import { ALARM_SEVERITIES, type AlarmTable } from "../alarms";
+  import {
+    ALARM_SEVERITIES,
+    type AlarmClass,
+    type AlarmTable,
+  } from "../alarms";
   import type { EditCommand } from "../editor";
   import type { Project } from "../project";
   import type { createDraftGuard } from "./drafts.svelte";
@@ -47,34 +51,48 @@
   const activeClasses = $derived(classes.filter((row) => !row.retired));
   let open = $state(false);
 
-  const edit = (value: AlarmLabelEdit) =>
-    settled(() => oncommand({ type: "edit-alarm-labels", edit: value }));
+  const run = (value: AlarmLabelEdit) =>
+    oncommand({ type: "edit-alarm-labels", edit: value });
+  const edit = (value: AlarmLabelEdit) => settled(() => run(value));
+  // 未適用の名前を確定した後の行に、変える欄だけを重ねる。先に行を写しておくと、
+  // 確定した名前を古い名前で上書きしてしまう（#709 レビュー）。
+  function patchClass(key: string, patch: Partial<AlarmClass>) {
+    settled(() => {
+      const row = classes.find((row) => row.key === key);
+      if (row) run({ op: "update-class", row: { ...row, ...patch } });
+    });
+  }
+  function patchTable(
+    id: string,
+    patch: (row: AlarmTable) => Partial<AlarmTable>,
+  ) {
+    settled(() => {
+      const row = tables.find((row) => row.id === id);
+      if (row) run({ op: "update-table", row: { ...row, ...patch(row) } });
+    });
+  }
   /** 選択欄は Project から描き直す。適用されなければ元の表示へ戻す。 */
   function choose(
     event: Event & { currentTarget: HTMLSelectElement },
     before: string,
-    make: (value: string) => AlarmLabelEdit,
+    change: (value: string) => void,
   ) {
     const value = event.currentTarget.value;
     event.currentTarget.value = before;
-    edit(make(value));
+    change(value);
   }
   function carry(
     event: Event & { currentTarget: HTMLInputElement },
-    table: AlarmTable,
+    id: string,
     key: string,
   ) {
     const on = event.currentTarget.checked;
     event.currentTarget.checked = !on;
-    edit({
-      op: "update-table",
-      row: {
-        ...table,
-        classes: activeClasses
-          .map((row) => row.key)
-          .filter((item) => (item === key ? on : table.classes.includes(item))),
-      },
-    });
+    patchTable(id, (row) => ({
+      classes: activeClasses
+        .map((item) => item.key)
+        .filter((item) => (item === key ? on : row.classes.includes(item))),
+    }));
   }
 
   /** 確かめてから行う操作。件数は、示している間の編集にも合わせる。 */
@@ -124,12 +142,29 @@
       }
     }
   });
+  /** 確かめている間に件数などが変わり、示した内容と違ったときの案内。 */
+  let changed = $state(false);
+  /** 未適用の入力を確定してから、その後の件数で聞く。 */
+  function ask(request: NonNullable<typeof asked>) {
+    settled(() => {
+      changed = false;
+      asked = request;
+    });
+  }
   function answer() {
-    const request = asked;
-    asked = null;
-    if (!request) return;
-    const { op, target, key } = request;
-    edit(op === "apply-class" ? { op, key } : { op, target, key });
+    const before = question?.text;
+    settled(() => {
+      const request = asked;
+      if (!request || !question) {
+        asked = null;
+        return;
+      }
+      changed = question.text !== before;
+      if (changed) return;
+      asked = null;
+      const { op, target, key } = request;
+      run(op === "apply-class" ? { op, key } : { op, target, key });
+    });
   }
 
   /** 長い一覧の下から聞いたときも、確認の欄を見せる。 */
@@ -162,6 +197,7 @@
         event.preventDefault();
         form.reset();
         drafts.submitted(form);
+        changed = false;
         asked = { op: "restore", target, key: old.key };
         return;
       }
@@ -244,15 +280,13 @@
     <button
       type="button"
       {disabled}
-      onclick={() => (asked = { op: "delete", target, key: id })}
-      >完全に消す…</button
+      onclick={() => ask({ op: "delete", target, key: id })}>完全に消す…</button
     >
   {:else}
     <button
       type="button"
       {disabled}
-      onclick={() => (asked = { op: "retire", target, key: id })}
-      >使わない…</button
+      onclick={() => ask({ op: "retire", target, key: id })}>使わない…</button
     >
   {/if}
 {/snippet}
@@ -267,6 +301,11 @@
   {#if question}
     <div class="confirm" role="group" aria-label="種別・区分の確認" use:shown>
       <p role="alert">{question.text}</p>
+      {#if changed}
+        <p role="status">
+          内容が変わりました。確かめて、もう一度押してください。
+        </p>
+      {/if}
       <button type="button" {disabled} onclick={answer}
         >{question.button}</button
       >
@@ -305,13 +344,11 @@
                     value={row.severity}
                     {disabled}
                     onchange={(event) =>
-                      choose(event, row.severity, (value) => ({
-                        op: "update-class",
-                        row: {
-                          ...row,
-                          severity: value as typeof row.severity,
-                        },
-                      }))}
+                      choose(event, row.severity, (value) =>
+                        patchClass(row.key, {
+                          severity: value as AlarmClass["severity"],
+                        }),
+                      )}
                     >{#each ALARM_SEVERITIES as [value, text] (value)}<option
                         {value}>{text}</option
                       >{/each}</select
@@ -323,10 +360,11 @@
                     value={row.ackMode}
                     {disabled}
                     onchange={(event) =>
-                      choose(event, row.ackMode, (value) => ({
-                        op: "update-class",
-                        row: { ...row, ackMode: value as typeof row.ackMode },
-                      }))}
+                      choose(event, row.ackMode, (value) =>
+                        patchClass(row.key, {
+                          ackMode: value as AlarmClass["ackMode"],
+                        }),
+                      )}
                     >{#each ALARM_CLASS_ACK_MODES as [value, text] (value)}<option
                         {value}>{text}</option
                       >{/each}</select
@@ -338,7 +376,7 @@
                       type="button"
                       {disabled}
                       onclick={() =>
-                        (asked = {
+                        ask({
                           op: "apply-class",
                           target: "class",
                           key: row.key,
@@ -417,10 +455,11 @@
                     value={row.view}
                     {disabled}
                     onchange={(event) =>
-                      choose(event, row.view, (value) => ({
-                        op: "update-table",
-                        row: { ...row, view: value as AlarmTable["view"] },
-                      }))}
+                      choose(event, row.view, (value) =>
+                        patchTable(row.id, () => ({
+                          view: value as AlarmTable["view"],
+                        })),
+                      )}
                     ><option value="current">今出ているもの</option><option
                       value="events">起きた順</option
                     ></select
@@ -435,7 +474,7 @@
                           aria-label={`${row.name} に ${item.name} を載せる`}
                           checked={row.classes.includes(item.key)}
                           {disabled}
-                          onchange={(event) => carry(event, row, item.key)}
+                          onchange={(event) => carry(event, row.id, item.key)}
                         />{item.name}</label
                       >
                     {/each}
