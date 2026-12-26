@@ -305,6 +305,7 @@ enum Scenario {
     Desktop,
     Definitions,
     Labels,
+    Rollback,
     Switching,
     Lan(std::net::Ipv4Addr, std::net::Ipv4Addr),
 }
@@ -416,7 +417,7 @@ async fn exercise(scenario: Scenario) {
         return;
     }
     let (address, target) = match scenario {
-        Scenario::Labels => same_address(plant.addr()).await,
+        Scenario::Labels | Scenario::Rollback => same_address(plant.addr()).await,
         _ => (plant.addr(), Arc::new(std::sync::Mutex::new(plant.addr()))),
     };
     let cid = core
@@ -450,6 +451,14 @@ async fn exercise(scenario: Scenario) {
     }
     if matches!(scenario, Scenario::Labels) {
         classes(&mut plant, &core, &client, cid, &target).await;
+        drop(listener);
+        core.stop();
+        issuer_task.abort();
+        plant.shutdown().await;
+        return;
+    }
+    if matches!(scenario, Scenario::Rollback) {
+        there_and_back(&mut plant, &core, &client, cid, &target).await;
         drop(listener);
         core.stop();
         issuer_task.abort();

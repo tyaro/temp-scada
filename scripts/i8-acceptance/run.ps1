@@ -45,7 +45,7 @@ try {
     $issuer = (Get-Content -Raw "$tests/issuer/mod.rs").Replace('../../banto-hub/core/migrations-sqlite',$migrations)
     Set-Content -Encoding utf8NoBOM "$dir/src/issuer.rs" $issuer
     $mirror = "#[path = `"$scada/apps/banto-scada/src-tauri/src/server_alarm.rs`"] #[allow(dead_code)] mod runtime_mirror;"
-    $parts = foreach ($name in 'acceptance','recovery','sessions','buzzer','restart','desktop','release_editor','definitions','labels','switching') {
+    $parts = foreach ($name in 'acceptance','recovery','sessions','buzzer','restart','desktop','release_editor','definitions','labels','rollback','switching') {
         Get-Content -Raw -LiteralPath "$PSScriptRoot/$name.rs"
     }
     Set-Content -Encoding utf8NoBOM "$dir/src/lib.rs" ("#![cfg(test)]`n" + $plant + "`n" + $mirror + "`n" + ($parts -join "`n"))
