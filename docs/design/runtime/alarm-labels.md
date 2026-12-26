@@ -1,6 +1,6 @@
 # 警報の種別・表・区分と、一覧の更新（#480 の追記）
 
-状態: **N1〜N4 はオーナーが推奨どおりに決定（2026-12-26）。L1〜L5 は実装済みで、残りは受入の L6（§7）。** 上流（banto-industrial の警報サーバー）は [banto-industrial#1659](https://github.com/tyaro/banto-industrial/issues/1659) に 2026-12-25 に回答し、同じ日に実装も main に入った（[#1672](https://github.com/tyaro/banto-industrial/pull/1672)）。公開版にはまだ無い（最新の `v0.3.0-alpha.11` より後）。
+状態: **N1〜N4 はオーナーが推奨どおりに決定（2026-12-26）。L1〜L5 は実装済みで、残りは受入の L6（§7）。** 上流（banto-industrial の警報サーバー）は [banto-industrial#1659](https://github.com/tyaro/banto-industrial/issues/1659) に 2026-12-25 に回答し、同じ日に実装も main に入った（[#1672](https://github.com/tyaro/banto-industrial/pull/1672)）。2026-12-27 に `v0.3.0-alpha.12` で公開された。
 
 警報の定義に「種別」（重故障・保守・工程など）と「区分」（エリア・工程など）を付け、利用者が一覧の表を作れるようにする。表は、開いている間は届いた出来事を足していく。最初の要望は、数百点の CSV を取り込み、区分「工程＝前処理」で一覧を絞れること（#480 の LEAPS の追記）。
 
