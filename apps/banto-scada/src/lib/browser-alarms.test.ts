@@ -94,6 +94,16 @@ describe("browser alarm display", () => {
     expect(kind(false)).toBe("none");
     expect(kind()).toBe("alarm");
   });
+  it("tells whether the alarm server keeps the labels", () => {
+    const value = display();
+    expect(browserAlarmView(value).snapshot.server?.history).toBeUndefined();
+    const history = { id: "h", seq: 3 };
+    const { snapshot } = browserAlarmView({
+      ...value,
+      mirror: { ...value.mirror!, history },
+    });
+    expect(snapshot.server?.history).toEqual(history);
+  });
   it("shows no alarm only while the mirror is current", () => {
     expect(banner(display({}, "normal")).kind).toBe("none");
     expect(banner(display({ state: "stale", mirror: null }))).toMatchObject({

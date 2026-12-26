@@ -68,31 +68,39 @@ export function browserAlarmView(display: BrowserAlarmDisplay | undefined): {
   override: AlarmOverride | null;
 } {
   const mirror = display?.mirror ?? null;
+  const snapshot = snapshotOf({
+    source: display?.source ?? null,
+    connected: true,
+    current: mirror !== null,
+    awaiting: display ? null : "connecting",
+    error: null,
+    status: display
+      ? {
+          instanceId: "",
+          mirrorGeneration: 0,
+          connectionId: null,
+          state: display.state,
+          hasMirror: mirror !== null,
+          current: mirror !== null,
+          lastReceivedMs: display.lastReceivedMs,
+          reason: null,
+          alarmSource: display.source,
+        }
+      : null,
+    mirror,
+    texts: textsOf(mirror),
+    buzzer: "quiet",
+    buzzerSound: null,
+  });
   return {
-    snapshot: snapshotOf({
-      source: display?.source ?? null,
-      connected: true,
-      current: mirror !== null,
-      awaiting: display ? null : "connecting",
-      error: null,
-      status: display
+    // 対応版の印（履歴の位置）を渡す。種別の表に分けるかどうかを、本体と同じに決めるため。
+    snapshot:
+      snapshot.server && mirror?.history
         ? {
-            instanceId: "",
-            mirrorGeneration: 0,
-            connectionId: null,
-            state: display.state,
-            hasMirror: mirror !== null,
-            current: mirror !== null,
-            lastReceivedMs: display.lastReceivedMs,
-            reason: null,
-            alarmSource: display.source,
+            ...snapshot,
+            server: { ...snapshot.server, history: mirror.history },
           }
-        : null,
-      mirror,
-      texts: textsOf(mirror),
-      buzzer: "quiet",
-      buzzerSound: null,
-    }),
+        : snapshot,
     override:
       provisionalGateView(display?.provisionalGate, { shared: true })?.kind ??
       (display?.source === "provisional" ? "sharedProvisional" : null),

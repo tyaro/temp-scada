@@ -13,9 +13,12 @@
     NO_ALARM_SESSION,
   } from "./alarm-ack-host";
   import { alarmServerAckRefusalText } from "../alarm-server-session";
+  import { inAlarmTable } from "../alarm-tables";
   import {
     alarmCurrentListOf,
+    alarmLabelViewOf,
     alarmOriginalLang,
+    alarmTableName,
     alarmViewProjectId,
     alarmViewBlink,
   } from "../alarm-view-state.svelte";
@@ -46,18 +49,50 @@
   const displayLocale = getDisplayLocale();
   const locale = $derived(displayLocale?.() ?? null);
   const ui = $derived<DisplayLocale>(locale ?? "ja");
-  const current: AlarmListCurrent = $derived(
+  const all: AlarmListCurrent = $derived(
     sample ? sampleAlarmList() : alarmCurrentListOf(locale),
+  );
+  // 出す表（docs/design/runtime/alarm-labels.md の L5）。
+  const tables = $derived(
+    shape.table && !sample ? alarmLabelViewOf(locale).tables : [],
+  );
+  const table = $derived(tables.find(({ id }) => id === shape.table));
+  /** 種別が分からず表に分けられない。黙って隠さず、すべての警報を出す。 */
+  const unsplit = $derived(!!shape.table && !sample && !table);
+  const current: AlarmListCurrent = $derived({
+    ...all,
+    notices:
+      unsplit && all.rows.length
+        ? [...all.notices, m.event_list_unsplit({}, { locale: ui })]
+        : all.notices,
+    rows: table
+      ? all.rows.filter((row) => inAlarmTable(row.labels, table, tables))
+      : all.rows,
+  });
+  const title = $derived(
+    table
+      ? { text: table.name, lang: table.lang }
+      : {
+          text:
+            (sample && shape.table && alarmTableName(shape.table)) ||
+            m.event_list_alarm_current({}, { locale: ui }),
+          lang: ui,
+        },
   );
   /**
    * 件数を言えるか。監視できていないときや、理由だけがあって行の無いとき（停止中など）は、
    * 0 件と読ませない。履歴に書けないなどの注意だけなら、行のとおりに数える。
    */
   const counted = $derived(
-    !current.engineRow && (!current.notices.length || current.rows.length > 0),
+    !all.engineRow && (!all.notices.length || all.rows.length > 0),
   );
   const alarms = $derived(current.rows.filter((row) => row.state !== "normal"));
   const unacked = $derived(alarms.filter((row) => row.unacked).length);
+  /** この表に出していない未確認の数。 */
+  const elsewhere = $derived(
+    all.rows.filter((row) => row.unacked).length -
+      current.rows.filter((row) => row.unacked).length,
+  );
   const unevaluated = $derived(
     current.rows.filter((row) => row.unavailable !== null).length,
   );
@@ -119,6 +154,7 @@
     if (!counted) return m.event_list_brief_unmonitored({}, { locale: ui });
     if (unacked) return m.event_list_brief_unacked({}, { locale: ui });
     if (unevaluated) return m.event_list_brief_unevaluated({}, { locale: ui });
+    if (elsewhere) return m.event_list_brief_elsewhere({}, { locale: ui });
     if (current.notices.length)
       return m.event_list_brief_notice({}, { locale: ui });
     if (alarms.length) return m.event_list_brief_active({}, { locale: ui });
@@ -160,14 +196,17 @@
   {#if counted}<span data-event-list-count
       >{m.banner_count({ count: alarms.length, unacked }, { locale: ui })}</span
     >{/if}
-  {#if current.engineRow && (unevaluated || outside)}<span data-event-list-last
-      >{m.event_list_last({}, { locale: ui })}</span
+  {#if current.engineRow && (unevaluated || outside || elsewhere)}<span
+      data-event-list-last>{m.event_list_last({}, { locale: ui })}</span
     >{/if}
   {#if unevaluated}<span class="outside" data-event-list-unevaluated
       >{m.event_list_unevaluated({ count: unevaluated }, { locale: ui })}</span
     >{/if}
   {#if outside && !sample}<span class="outside" data-event-list-outside
       >{m.event_list_outside({ count: outside }, { locale: ui })}</span
+    >{/if}
+  {#if elsewhere}<span class="outside" data-event-list-elsewhere
+      >{m.event_list_elsewhere({ count: elsewhere }, { locale: ui })}</span
     >{/if}
 {/snippet}
 {#snippet actions()}
@@ -219,12 +258,13 @@
   {height}
   {sample}
   {ui}
-  title={m.event_list_alarm_current({}, { locale: ui })}
+  title={title.text}
+  titleLang={title.lang}
   {brief}
   engineRow={current.engineRow}
   notices={current.notices}
   changed={current}
-  tab="current"
+  tab={table?.view === "current" ? table.id : "current"}
   {counts}
   actions={selection || ackable ? actions : undefined}
   results={ackable && (issueText || ack.results.size) ? results : undefined}

@@ -15,6 +15,8 @@ import {
 // 時刻はローカル時刻で出すので、タイムゾーンを固定する。
 test.use({ timezoneId: "Asia/Tokyo" });
 
+const TABLE = "0199f6ab-0000-7000-8000-00000000a001";
+
 test("the list is added with sample rows, and its title, columns and size are edited", async ({
   page,
 }) => {
@@ -81,6 +83,33 @@ test("the list is added with sample rows, and its title, columns and size are ed
   await mainCanvas(page).press("Escape");
   await list.click({ force: true });
   await expect(columns).toBeVisible();
+});
+
+test("the table of the list is chosen in the Inspector", async ({ page }) => {
+  const value = withList();
+  delete value.screens
+    .find((s: { id: string }) => s.id === START)
+    .objects.at(-1).shape.title;
+  value.alarms.tables = [
+    { id: TABLE, name: "故障", classes: [], view: "current" },
+  ];
+  await mockAlarmEntry(page);
+  await openSample(page, value);
+  const list = mainCanvas(page).locator("[data-event-list]");
+  await list.click({ force: true });
+  const choose = page.getByRole("combobox", { name: "出す表", exact: true });
+  await expect(choose.locator("option")).toHaveText(["すべての警報", "故障"]);
+  const title = list.locator("[data-event-list-title]");
+  await expect(title).toHaveText("警報の一覧");
+  await choose.selectOption(TABLE);
+  await expect(title).toHaveText("故障");
+  // その場で確定するので、未適用の入力は残らない。
+  await expect(page.locator(".apply-state")).toHaveCount(0);
+  await expect(list.locator("[data-alarm-row]")).toHaveCount(3);
+  await page.keyboard.press("Control+z");
+  await expect(title).toHaveText("警報の一覧");
+  await expect(choose).toHaveValue("");
+  await expect(page.locator(".apply-state")).toHaveCount(0);
 });
 
 test("the preview lists the live alarms, tells what is outside the frame and opens the list", async ({

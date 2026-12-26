@@ -2351,6 +2351,71 @@ test("the tables split the current alarms, and the unacknowledged ones not shown
   await expect.poll(() => shownRows(page)).toHaveLength(5);
 });
 
+test("a list on the screen shows its table, counts the unacknowledged ones elsewhere, and is not split without the classes", async ({
+  page,
+}) => {
+  const value = labelledProject();
+  value.screens
+    .find((screen: { id: string }) => screen.id === START)
+    .objects.push({
+      id: "0199f6aa-0000-7000-8000-00000000e009",
+      order: 995,
+      x: 40,
+      y: 40,
+      width: 720,
+      height: 240,
+      rotation: 0,
+      shape: {
+        type: "eventList",
+        source: "alarmCurrent",
+        ack: true,
+        table: value.alarms.tables[0].id,
+        columns: ["state", "name"],
+        style: { fontSize: 16 },
+      },
+    });
+  await openPreview(page, value);
+  const conditions = [
+    labelled("m1", "active_unacked", 5, { class: "major" }),
+    labelled("p1", "active_unacked", 4, { class: "process" }),
+    labelled("p2", "active_acked", 3, { class: "process" }),
+    labelled("n1", "active_acked", 2, null),
+  ];
+  await setSnapshot(page, labelledSnapshot(conditions));
+  const part = page.locator("[data-event-list]");
+  const names = () =>
+    part
+      .locator("[data-alarm-row]")
+      .evaluateAll((rows) => rows.map((r) => r.getAttribute("data-alarm-row")));
+  // 最初の表なので、種別の無い警報も出る。
+  await expect.poll(names).toEqual(["m1", "n1"]);
+  await expect(part.locator("[data-event-list-title]")).toHaveText("故障");
+  await expect(part.locator("[data-event-list-count]")).toHaveText(
+    "警報 2 件（未確認 1 件）",
+  );
+  await expect(part.locator("[data-event-list-elsewhere]")).toHaveText(
+    "ほかの表に未確認 1 件",
+  );
+  await expect(part.locator("[data-event-list-notice]")).toHaveCount(0);
+
+  // 「一覧を開く」は同じ表のタブを開く。
+  await part.getByRole("button", { name: "一覧を開く" }).click();
+  await expect(tabOf(page, "故障")).toHaveAttribute("aria-selected", "true");
+  expect(await shownRows(page)).toEqual(["m1", "n1"]);
+  await page.keyboard.press("Escape");
+
+  // 種別を持たない版へ戻ったら、隠さずに全部を出して知らせる。
+  await setSnapshot(page, snapshot(conditions));
+  await expect.poll(names).toEqual(["m1", "p1", "p2", "n1"]);
+  await expect(part.locator("[data-event-list-title]")).toHaveText(
+    "警報の一覧",
+  );
+  await expect(part.locator("[data-event-list-elsewhere]")).toHaveCount(0);
+  await expect(
+    part.getByText("表に分けずにすべての警報を出しています"),
+  ).toBeVisible();
+});
+
 test("a table of events asks for its classes, follows them, and leads to the unacknowledged alarm", async ({
   page,
 }) => {

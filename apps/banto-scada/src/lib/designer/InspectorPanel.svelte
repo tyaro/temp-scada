@@ -1906,7 +1906,10 @@
                     name="eventListTitle"
                     aria-label="警報の一覧の見出し"
                     maxlength="200"
-                    placeholder={`空なら「${EVENT_LIST_SOURCES[selected.shape.source].title}」`}
+                    placeholder={selected.shape.source === "alarmCurrent" &&
+                    selected.shape.table
+                      ? "空なら出す表の名前"
+                      : `空なら「${EVENT_LIST_SOURCES[selected.shape.source].title}」`}
                   /></label
                 >
                 <label class="full-width banto-field banto-field--stacked"
@@ -2180,6 +2183,7 @@
                 screenId={screen.id}
                 objectId={selected.id}
                 shape={selected.shape}
+                tables={project.alarms?.tables ?? []}
                 disabled={selectionLocked}
                 {edit}
               />

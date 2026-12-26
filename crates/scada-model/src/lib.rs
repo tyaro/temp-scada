@@ -1114,18 +1114,29 @@ fn validate_page_lists(project: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// 警報・履歴の一覧は 1 画面に 8 個まで。形は schema が検査する。
+/// 警報・履歴の一覧は 1 画面に 8 個まで。出す表は Project にあること。形は schema が検査する。
 /// 仕様: docs/design/graphics/event-list-part.md
 fn validate_event_lists(project: &Value) -> Result<(), String> {
+    let tables = project["alarms"]["tables"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
     for screen in project["screens"].as_array().unwrap() {
-        let count = screen["objects"]
+        let lists: Vec<&Value> = screen["objects"]
             .as_array()
             .unwrap()
             .iter()
-            .filter(|object| object["shape"]["type"] == "eventList")
-            .count();
-        if count > 8 {
+            .map(|object| &object["shape"])
+            .filter(|shape| shape["type"] == "eventList")
+            .collect();
+        if lists.len() > 8 {
             return Err("警報の一覧は1つの画面に8個まで置けます".into());
+        }
+        if lists
+            .iter()
+            .filter_map(|shape| shape.get("table"))
+            .any(|id| !tables.iter().any(|table| &table["id"] == id))
+        {
+            return Err("警報の一覧に出す警報の表が見つかりません".into());
         }
     }
     Ok(())
@@ -1511,6 +1522,9 @@ mod tests {
             let mut input = base.clone();
             if case.get("alarms").is_some_and(Value::is_null) {
                 input.as_object_mut().unwrap().remove("alarms");
+            }
+            if let Some(tables) = case.get("tables") {
+                input["alarms"]["tables"] = tables.clone();
             }
             if let Some(localization) = case.get("localization") {
                 input["localization"] = localization.clone();

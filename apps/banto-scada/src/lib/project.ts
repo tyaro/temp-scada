@@ -431,6 +431,8 @@ export interface AlarmCurrentShape extends EventListBase {
   source: "alarmCurrent";
   /** 選んだ警報を ACK できる。無ければ見るだけ。 */
   ack?: true;
+  /** 出す警報の表（`alarms.tables` の id）。無ければすべての警報。 */
+  table?: string;
   columns: AlarmCurrentColumn[];
 }
 export interface AlarmHistoryShape extends EventListBase {

@@ -27,6 +27,7 @@ it.each(cases)("event list contract: $name", (item) => {
     };
   const value = structuredClone(sample) as any;
   if ("alarms" in item) delete value.alarms;
+  if ("tables" in item) value.alarms.tables = item.tables;
   if (localization) {
     value.localization = localization;
     value.manifest.schemaVersion = value.manifest.minRuntimeVersion = "0.38.0";
@@ -115,6 +116,59 @@ describe("event list editing", () => {
     expect(last(update(off, { eventListAck: true })).shape).toEqual(
       last(next).shape,
     );
+  });
+
+  it("chooses a table, which cannot be removed or missing where it is pasted", () => {
+    const TABLE = "0199f6aa-0000-7000-8000-0000000000a1";
+    const row = { id: TABLE, name: "故障", classes: [], view: "current" };
+    const base = parseProject(JSON.stringify(sample));
+    const tabled = applyCommand(
+      base,
+      { type: "edit-alarm-labels", edit: { op: "add-table", row } } as never,
+      "edit",
+    );
+    const next = update(added(tabled), { eventListTable: TABLE });
+    expect(last(next).shape).toMatchObject({ table: TABLE, ack: true });
+    expect(() => update(added(), { eventListTable: TABLE })).toThrow(
+      "警報の一覧に出す警報の表が見つかりません",
+    );
+    const remove = (project: Project) =>
+      applyCommand(
+        project,
+        {
+          type: "edit-alarm-labels",
+          edit: { op: "remove-table", id: TABLE },
+        } as never,
+        "edit",
+      );
+    expect(() => remove(next)).toThrow("この表は警報の一覧で使用中です");
+    const all = update(next, { eventListTable: null });
+    expect(last(all).shape).not.toHaveProperty("table");
+    expect(remove(all).alarms?.tables).toBeUndefined();
+    // 出すものを替えると外れる。
+    expect(
+      last(update(next, { eventListSource: "alarmHistory" })).shape,
+    ).not.toHaveProperty("table");
+
+    const text = copyObjects(next, screenId, [last(next).id], "origin");
+    expect(parseClipboard(text).project.alarms).toEqual({
+      definitions: [],
+      tables: [row],
+    });
+    const paste = (project: Project) =>
+      applyCommand(
+        project,
+        {
+          type: "paste",
+          screenId,
+          text,
+          origin: "origin",
+          center: { x: 100, y: 100 },
+        } as never,
+        "edit",
+      );
+    expect(last(paste(next)).shape).toEqual(last(next).shape);
+    expect(() => paste(base)).toThrow("警報の一覧に出す表「故障」がありません");
   });
 
   it("switches to the history and back with the defaults, keeping the title", () => {

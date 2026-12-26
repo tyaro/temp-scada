@@ -783,5 +783,154 @@
         "ack": true
       }
     }
+  },
+  {
+    "name": "the current alarms of a table",
+    "target": "/screens/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c401",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "style": {
+          "fontSize": 14
+        },
+        "source": "alarmCurrent",
+        "columns": ["state", "name"],
+        "table": "0199f6aa-0000-7000-8000-0000000000a1"
+      }
+    },
+    "tables": [
+      {
+        "id": "0199f6aa-0000-7000-8000-0000000000a1",
+        "name": "故障",
+        "classes": [],
+        "view": "current"
+      }
+    ]
+  },
+  {
+    "name": "the current alarms of a table of events",
+    "target": "/screens/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c402",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "style": {
+          "fontSize": 14
+        },
+        "source": "alarmCurrent",
+        "columns": ["state", "name"],
+        "table": "0199f6aa-0000-7000-8000-0000000000a1"
+      }
+    },
+    "tables": [
+      {
+        "id": "0199f6aa-0000-7000-8000-0000000000a1",
+        "name": "故障",
+        "classes": [],
+        "view": "events"
+      }
+    ]
+  },
+  {
+    "name": "a table that is not there",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c403",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "style": {
+          "fontSize": 14
+        },
+        "source": "alarmCurrent",
+        "columns": ["state", "name"],
+        "table": "0199f6aa-0000-7000-8000-0000000000a1"
+      }
+    },
+    "tables": [
+      {
+        "id": "0199f6aa-0000-7000-8000-0000000000a2",
+        "name": "故障",
+        "classes": [],
+        "view": "current"
+      }
+    ],
+    "error": "警報の一覧に出す警報の表が見つかりません"
+  },
+  {
+    "name": "a table without any tables",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c404",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "style": {
+          "fontSize": 14
+        },
+        "source": "alarmCurrent",
+        "columns": ["state", "name"],
+        "table": "0199f6aa-0000-7000-8000-0000000000a1"
+      }
+    },
+    "error": "警報の一覧に出す警報の表が見つかりません"
+  },
+  {
+    "name": "operations have no table",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c405",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "style": {
+          "fontSize": 14
+        },
+        "source": "operationHistory",
+        "columns": ["time", "equipment", "operation", "outcome"],
+        "table": "0199f6aa-0000-7000-8000-0000000000a1"
+      }
+    },
+    "tables": [
+      {
+        "id": "0199f6aa-0000-7000-8000-0000000000a1",
+        "name": "故障",
+        "classes": [],
+        "view": "events"
+      }
+    ]
   }
 ]

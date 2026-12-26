@@ -1,4 +1,5 @@
 /** 画面に置く警報の一覧の形。仕様: docs/design/graphics/event-list-part.md */
+import type { AlarmTable } from "./alarms";
 import type {
   AlarmCurrentShape,
   AlarmHistoryShape,
@@ -116,13 +117,49 @@ export function newEventListShape(): EventListShape {
   };
 }
 
-export function validateEventLists(project: Pick<Project, "screens">): void {
-  for (const screen of project.screens)
+/** 一覧の部品が出す警報の表の id。すべての警報を出すものと、ほかの部品は undefined。 */
+export const eventListTableId = (shape: {
+  type: string;
+}): string | undefined =>
+  shape.type === "eventList" ? (shape as AlarmCurrentShape).table : undefined;
+
+/** 配置が指す警報の表の id（同じ表は 1 件）。 */
+export const referencedAlarmTableIds = (
+  objects: readonly { shape: { type: string } }[],
+): Set<string> =>
+  new Set(objects.flatMap(({ shape }) => eventListTableId(shape) ?? []));
+
+export function validateEventLists(
+  project: Pick<Project, "screens" | "alarms">,
+): void {
+  const tables = new Set((project.alarms?.tables ?? []).map(({ id }) => id));
+  for (const { objects } of project.screens) {
     if (
-      screen.objects.filter((object) => object.shape.type === "eventList")
-        .length > EVENT_LIST_LIMIT
+      objects.filter((object) => object.shape.type === "eventList").length >
+      EVENT_LIST_LIMIT
     )
       throw new Error("警報の一覧は1つの画面に8個まで置けます");
+    for (const id of referencedAlarmTableIds(objects))
+      if (!tables.has(id))
+        throw new Error("警報の一覧に出す警報の表が見つかりません");
+  }
+}
+
+/**
+ * 貼り付ける一覧が指す表が、貼付け先にあるか。表は id で照合し、clipboard の表は
+ * 取り込まない（名前は文言にだけ使う）。無ければ Error。
+ */
+export function assertEventListPasteTarget(
+  shape: { type: string },
+  copied: readonly AlarmTable[],
+  destination: readonly AlarmTable[],
+): void {
+  const id = eventListTableId(shape);
+  if (id === undefined || destination.some((table) => table.id === id)) return;
+  const name = copied.find((table) => table.id === id)?.name ?? id;
+  throw new Error(
+    `貼り付け先の Project に、警報の一覧に出す表「${name}」がありません。表は id で照合します。コピー元の Project か、その表を引き継いだ Project へ貼り付けるか、「出す表」を「すべての警報」にしてからコピーしてください。`,
+  );
 }
 
 /** 行の位置（表の上端から）。 */

@@ -1,12 +1,14 @@
 import { tick, untrack } from "svelte";
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+/** `data-immediate` の欄は、変えたときにその場で確定するので、未適用の入力に数えない。 */
 function controls(form: HTMLFormElement): Control[] {
   return [...form.elements].filter(
     (element): element is Control =>
-      element instanceof HTMLTextAreaElement ||
-      element instanceof HTMLSelectElement ||
-      (element instanceof HTMLInputElement &&
-        !["button", "submit", "reset", "file"].includes(element.type)),
+      !element.hasAttribute("data-immediate") &&
+      (element instanceof HTMLTextAreaElement ||
+        element instanceof HTMLSelectElement ||
+        (element instanceof HTMLInputElement &&
+          !["button", "submit", "reset", "file"].includes(element.type))),
   );
 }
 /** 入力の保護だけを担当する。Project の適用と検証は既存 submit/command 経路へ戻す。 */

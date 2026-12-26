@@ -129,6 +129,8 @@ export interface ObjectPatch {
   eventListColumns?: EventListColumn[];
   /** 警報の一覧から ACK できるか。 */
   eventListAck?: boolean;
+  /** 出す警報の表の id。null はすべての警報。 */
+  eventListTable?: string | null;
   /** Whole content of a nav button; a missing target or current color clears it. */
   navButton?: Omit<NavButtonShape, "type">;
   /** Layout and colors of a page list; a missing current color clears it. */

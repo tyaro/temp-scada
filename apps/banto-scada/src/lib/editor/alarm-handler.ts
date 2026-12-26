@@ -8,6 +8,7 @@ import { applyAlarmLabelEdit } from "../alarm-labels";
 import { enableProjectTranslation } from "../screen-localization";
 import type { Project } from "../project";
 import { validateAlarmBadgeTarget } from "../alarm-badge";
+import { eventListTableId } from "../event-list";
 import { alarmReferences, validateAlarmColorTarget } from "../alarm-references";
 import type { ProjectCommand } from "./commands";
 import { newId } from "./model-helpers";
@@ -121,11 +122,24 @@ export function applyAlarmCommand(next: Project, command: AlarmCommand): void {
       }
     }),
   );
-  const list = (rows: typeof broken) =>
+  const list = (rows: readonly { label: string }[]) =>
     `${rows
       .slice(0, 5)
       .map((row) => row.label)
       .join("、")}${rows.length > 5 ? " ほか" : ""}`;
+  const tables = new Set((next.alarms?.tables ?? []).map(({ id }) => id));
+  const lists = next.screens.flatMap((screen) =>
+    screen.objects.flatMap(({ shape, name }) => {
+      const id = eventListTableId(shape);
+      return id === undefined || tables.has(id)
+        ? []
+        : [{ label: `${screen.name}／${name ?? "警報の一覧"}` }];
+    }),
+  );
+  if (lists.length)
+    throw new Error(
+      `この表は警報の一覧で使用中です：${list(lists)}。先に一覧を削除するか、一覧の「出す表」を変えてください。`,
+    );
   if (broken.some((row) => row.kind === "valueColor"))
     throw new Error(
       `この警報は使用中です：${list(broken)}。先に小札・数値の文字から外すか、指す警報を変えてください。`,

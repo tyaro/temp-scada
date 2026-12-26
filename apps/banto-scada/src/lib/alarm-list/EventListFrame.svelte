@@ -20,6 +20,7 @@
     sample,
     ui,
     title,
+    titleLang = ui,
     brief,
     engineRow,
     notices,
@@ -42,14 +43,16 @@
     ui: DisplayLocale;
     /** 見出しが空のときの文。 */
     title: string;
+    /** その言語。分からなければ空。 */
+    titleLang?: DisplayLocale | "";
     /** 理由と件数も入らない枠で、代わりに出す一言（重いものを先に）。 */
     brief: string;
     engineRow: string | null;
     notices: readonly string[];
     /** 変わったら大きさを決め直すもの（行など）。 */
     changed: unknown;
-    /** 「一覧を開く」で見せる表（アラーム一覧の窓の表か、操作履歴の窓）。 */
-    tab: "current" | "history" | "operations";
+    /** 「一覧を開く」で見せるもの。`operations` は操作履歴の窓、ほかはアラーム一覧のタブ。 */
+    tab: string;
     counts?: Snippet;
     /** 見出しの右、「一覧を開く」の左。 */
     actions?: Snippet;
@@ -157,7 +160,7 @@
             ? shape.title.textTranslations?.[ui]
               ? ui
               : alarmOriginalLang() || undefined
-            : ui}>{shape.title?.text || title}</strong
+            : titleLang}>{shape.title?.text || title}</strong
         >
         {#if sample}<span class="sample" data-event-list-sample>見本</span>{/if}
         {@render counts?.()}
