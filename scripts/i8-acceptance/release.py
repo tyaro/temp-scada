@@ -24,6 +24,8 @@ from hosts import LOOPBACK, ROOT, console_pids
 # banto-alarm-server-v0.3.0-alpha.12-windows-x86_64.exe of the release
 NEW_SHA256 = "f158a4c33bca031d9d75b582d8ab57fa2bf6f8164dcfe0eb01a8b91e80d6ba75"
 OLD, NEW = "0.3.0-alpha.11", "0.3.0-alpha.12"
+# The reason for a refusal while a server uses the data folder.
+BUSY = "別の警報サーバーが使っています（所有者: PID {}・"
 ENV = {k: v for k, v in os.environ.items() if not k.upper().startswith("BANTO_")}
 
 
@@ -148,15 +150,24 @@ def exercise(root, old, new):
     first = facts["history"]
     place = Place(root, facts)
 
-    with Running(place, old, OLD):
+    with Running(place, old, OLD) as server:
         history_id, before = place.history()
         expect(history_id == first["history_id"], "another history")
         expect(kept(before, {e["seq"]: e for e in first["events"]}), "events lost")
-        # The check of the installer runs beside the server and changes nothing.
+        # Beside the running server: the check of the installer passes, the
+        # others are refused because it runs, and none of them changes a thing.
+        def untouched(what):
+            now_id, events = place.history()
+            expect(now_id == history_id and kept(events, before), f"{what} changed it")
+
         _, keys = place.command(new, "check")
         expect(keys["db-migration"].startswith("apply"), f"check: {keys}")
+        untouched("check")
         for refused in (["backup"], ["restore", "--from", root / "before.db"]):
-            place.command(new, *refused, code=1)
+            text, _ = place.command(new, *refused, code=1)
+            expect(BUSY.format(server.proc.pid) in text, f"refused for another reason: {text}")
+            untouched(refused[0])
+        # What happened meanwhile is kept too.
         _, before = place.history()
     print("PASS check beside the running server; backup and restore are refused", flush=True)
 
