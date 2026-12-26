@@ -48,7 +48,7 @@ function delay(data: Fields, key: string, label: string) {
   return value;
 }
 
-/** 詳細フォームの値を、検査を通る形の定義のコマンドにする。種類と有効は `base` のまま。 */
+/** 詳細フォームの値を、検査を通る形の定義のコマンドにする。種類・有効・種別と区分は `base` のまま。 */
 export function alarmDefinitionFormCommand(
   data: Fields,
   base: AlarmDefinition,
@@ -126,6 +126,7 @@ export function alarmDefinitionFormCommand(
     if (text(data, "autoReturn") === "yes") definition.ackMode = "autoOnReturn";
     if (text(data, "ackOnSilence") === "yes") definition.ackOnSilence = true;
   }
+  if (base.labels) definition.labels = { ...base.labels };
   if (tags) validateAlarmTagType(definition, tags);
   return { type: "update-alarm-definition", definition };
 }

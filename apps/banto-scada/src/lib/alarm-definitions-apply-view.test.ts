@@ -128,6 +128,34 @@ describe("alarmApplyErrorMessage", () => {
     expect(message.text).toContain("行の分からない誤り 1 件");
   });
 
+  it("tells once that a server refusing labels is too old", () => {
+    const refused = (field: string, code: string) =>
+      alarmApplyErrorMessage(
+        {
+          code: "alarm_rejected",
+          upstream: {
+            status: 400,
+            body: {
+              kind: "invalid_definitions",
+              problems: [0, 1].map((index) => ({
+                index,
+                field,
+                code,
+                message: "?",
+              })),
+            },
+          },
+        },
+        SENDING,
+      );
+    const old = refused("labels", "unknown_field");
+    expect(old.text).toContain("種別と区分に対応していません");
+    expect(old.problems.size).toBe(0);
+    // 対応版が値を断ったときは、今までどおり行に付ける。
+    expect(refused("labels", "out_of_range").problems.size).toBe(2);
+    expect(refused("onDelayMs", "unknown_field").problems.size).toBe(2);
+  });
+
   it("reads 412, 409, 503 and the session codes per the response table", () => {
     const rejected = (status: number, kind: string) =>
       alarmApplyErrorMessage(
@@ -190,6 +218,13 @@ describe("alarmApplyOutcomeMessage", () => {
         translations: { status: "unchanged" },
       }).text,
     ).toBe("revision 3 を適用しました（追加 1・変更 0・削除 1・終えた回 1）。");
+    expect(
+      alarmApplyOutcomeMessage({
+        status: "applied",
+        answer: { ...answer, displayChanged: ["b", "c"], unchanged: false },
+        translations: { status: "unchanged" },
+      }).text,
+    ).toContain("変更 0・削除 1・終えた回 1・表示だけの変更 2）");
     expect(
       alarmApplyOutcomeMessage({
         status: "applied",

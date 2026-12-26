@@ -39,11 +39,44 @@ export interface AlarmDefinition {
   offDelayMs?: number;
   ackMode?: AlarmAckMode;
   ackOnSilence?: boolean;
+  /** 種別（キー `class`）と区分の値。仕様: docs/design/runtime/alarm-labels.md §4 */
+  labels?: Record<string, string>;
+}
+/** 種別。`severity` と `ackMode` は、選んだときに警報へ入れる初めの値。 */
+export interface AlarmClass {
+  /** 履歴に残るので、後から変えない。 */
+  key: string;
+  name: string;
+  severity: AlarmSeverity;
+  ackMode: AlarmAckMode;
+  /** false なら帯と件数に出さない。 */
+  banner?: boolean;
+  /** 使わない。定義と表からは指せない。 */
+  retired?: boolean;
+}
+/** 一覧の表。`current` は今出ているもの、`events` は起きた順。 */
+export interface AlarmTable {
+  id: string;
+  name: string;
+  classes: string[];
+  view: "current" | "events";
+}
+/** 区分の項目。 */
+export interface AlarmLabelKey {
+  key: string;
+  name: string;
+  retired?: boolean;
 }
 export interface AlarmSettings {
   blinkUnacked?: boolean;
   definitions: AlarmDefinition[];
+  classes?: AlarmClass[];
+  tables?: AlarmTable[];
+  labelKeys?: AlarmLabelKey[];
 }
+
+/** 使っている区分の項目の上限。種別と合わせて、警報サーバーが受ける 16 個。 */
+export const MAX_ACTIVE_ALARM_LABEL_KEYS = 15;
 
 /** `scada-alarm` の `MAX_DELAY_MS` と同じ。 */
 export const MAX_ALARM_DELAY_MS = 600_000;
@@ -60,20 +93,25 @@ export const ALARM_ACK_MODES: readonly [AlarmAckMode, string][] = [
 ];
 const NUMERIC_TYPES = ["i16", "u16", "i32", "u32", "f32", "i64", "u64", "f64"];
 
-/** 定義が空で点滅も既定なら undefined（`alarms` ごと保存しない）。 */
+/** 定義・種別・表・区分が空で点滅も既定なら undefined（`alarms` ごと保存しない）。 */
 export function normalizeAlarms(
   alarms: AlarmSettings | undefined,
 ): AlarmSettings | undefined {
   if (!alarms) return undefined;
-  if (!alarms.definitions.length && !alarms.blinkUnacked) return undefined;
   const out: AlarmSettings = { definitions: alarms.definitions };
   if (alarms.blinkUnacked) out.blinkUnacked = true;
-  return out;
+  if (alarms.classes?.length) out.classes = alarms.classes;
+  if (alarms.tables?.length) out.tables = alarms.tables;
+  if (alarms.labelKeys?.length) out.labelKeys = alarms.labelKeys;
+  return out.definitions.length || Object.keys(out).length > 1
+    ? out
+    : undefined;
 }
 
 /** 構造と値の検査（Rust と同じ規則）。違反は Error。 */
 export function validateAlarms(alarms: AlarmSettings | undefined): void {
   if (!alarms) return;
+  validateLabels(alarms);
   const ids = new Set<string>(),
     names = new Set<string>();
   for (const definition of alarms.definitions) {
@@ -86,6 +124,59 @@ export function validateAlarms(alarms: AlarmSettings | undefined): void {
     if (definition.source.kind === "threshold")
       validateLimits(definition.source);
   }
+}
+
+function unique(values: readonly string[], what: string) {
+  const seen = new Set<string>();
+  for (const value of values) {
+    if (seen.has(value)) throw new Error(`${what}が重複しています`);
+    seen.add(value);
+  }
+}
+
+/** 種別・表・区分の項目と、定義の `labels`。キーは大文字と小文字だけの違いも重複とする。 */
+function validateLabels({
+  classes = [],
+  tables = [],
+  labelKeys = [],
+  definitions,
+}: AlarmSettings) {
+  const lower = (rows: readonly { key: string }[]) =>
+    rows.map(({ key }) => key.toLowerCase());
+  const names = (rows: readonly { name: string }[]) =>
+    rows.map(({ name }) => name);
+  unique(lower(classes), "警報の種別のキー");
+  unique(names(classes), "警報の種別の名前");
+  unique(lower(labelKeys), "警報の区分のキー");
+  unique(names(labelKeys), "警報の区分の名前");
+  unique(
+    tables.map(({ id }) => id),
+    "警報の表の id",
+  );
+  unique(names(tables), "警報の表の名前");
+  if (lower(labelKeys).includes("class"))
+    throw new Error(
+      "「class」は警報の種別のキーなので、区分のキーには使えません",
+    );
+  const active = (rows: readonly { key: string; retired?: boolean }[]) =>
+    new Set(rows.filter((row) => !row.retired).map(({ key }) => key));
+  const usedClasses = active(classes),
+    usedKeys = active(labelKeys);
+  if (usedKeys.size > MAX_ACTIVE_ALARM_LABEL_KEYS)
+    throw new Error(
+      `警報の区分の項目は ${MAX_ACTIVE_ALARM_LABEL_KEYS} 個までです（「使わない」ものを除く）`,
+    );
+  const knownClass = (key: string) => {
+    if (!usedClasses.has(key))
+      throw new Error(`警報の種別「${key}」がないか、使わない種別です`);
+  };
+  tables.forEach((table) => table.classes.forEach(knownClass));
+  for (const { labels } of definitions)
+    for (const [key, value] of Object.entries(labels ?? {})) {
+      if (key === "class") knownClass(value);
+      else if (!usedKeys.has(key))
+        throw new Error(`警報の区分「${key}」がないか、使わない区分です`);
+    }
 }
 
 function validateLimits(source: Extract<AlarmSource, { kind: "threshold" }>) {

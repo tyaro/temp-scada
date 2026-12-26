@@ -303,6 +303,19 @@ describe("alarm badge editing", () => {
       "警報の小札が指す警報「T-01 温度 HH」の定義がありません",
     );
   });
+  it("copies a labelled definition without its labels", () => {
+    const { next, object } = added();
+    const definition = next.alarms!.definitions.find((d) => d.id === TEMP)!;
+    const labelled = structuredClone(next);
+    labelled.alarms!.labelKeys = [{ key: "area", name: "エリア" }];
+    labelled.alarms!.definitions.find((d) => d.id === TEMP)!.labels = {
+      area: "A棟",
+    };
+    const text = copyObjects(labelled, screenId, [object.id], "a");
+    expect(parseClipboard(text).project.alarms).toEqual({
+      definitions: [definition],
+    });
+  });
   it("rejects clipboard definitions no badge points at", () => {
     const { next, object } = added();
     const value = JSON.parse(copyObjects(next, screenId, [object.id], "a"));

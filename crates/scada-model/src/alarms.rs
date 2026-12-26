@@ -1,7 +1,7 @@
 //! Project 直下の `alarms`（警報の定義）の検査。仕様: docs/design/runtime/alarm-stage3-design.md §3
 //!
 //! 形（必須の欄・値の範囲・タグの外部名の形式・delay の上限）は schema が受け持ち、ここでは
-//! 限界の順序、deadband と限界の差、id と名前の重複を確かめる。タグの型はタグ一覧が要るので
+//! 限界の順序、deadband と限界の差、id と名前の重複、種別・表・区分の参照を確かめる。タグの型はタグ一覧が要るので
 //! Designer（TS）の編集のときだけ確かめる。
 //!
 //! delay の上限 600000 ms は `scada-alarm` の `MAX_DELAY_MS` と同じ値を schema に置く。
@@ -81,6 +81,7 @@ fn translations(definition: &Value, field: &str) -> Vec<(String, String)> {
 
 pub(crate) fn validate(project: &Value) -> Result<(), String> {
     validate_badges(project)?;
+    validate_labels(&project["alarms"])?;
     let Some(definitions) = project["alarms"]["definitions"].as_array() else {
         return Ok(());
     };
@@ -96,6 +97,79 @@ pub(crate) fn validate(project: &Value) -> Result<(), String> {
         let source = &definition["source"];
         if source["kind"] == "threshold" {
             validate_limits(source)?;
+        }
+    }
+    Ok(())
+}
+
+/// 使っている区分の項目の上限。種別（`class`）と合わせて、警報サーバーが受ける 16 個。
+const MAX_ACTIVE_LABEL_KEYS: usize = 15;
+
+/// 種別・表・区分の項目と、定義の `labels`。キーは大文字と小文字だけの違いも重複とする。
+/// 「使わない」（`retired`）ものは、定義と表から指せない。
+/// 仕様: docs/design/runtime/alarm-labels.md §4
+fn validate_labels(alarms: &Value) -> Result<(), String> {
+    let rows = |field: &str| alarms[field].as_array().map_or(&[][..], Vec::as_slice);
+    let text = |row: &Value, field: &str| row[field].as_str().unwrap_or_default().to_owned();
+    let unique = |rows: &[Value], field: &str, what: &str| {
+        let mut seen = HashSet::new();
+        let fresh = rows.iter().all(|row| {
+            let value = text(row, field);
+            seen.insert(match field {
+                "key" => value.to_ascii_lowercase(),
+                _ => value,
+            })
+        });
+        match fresh {
+            true => Ok(()),
+            false => Err(format!("{what}が重複しています")),
+        }
+    };
+    let active = |rows: &[Value]| -> HashSet<String> {
+        rows.iter()
+            .filter(|row| row["retired"] != true)
+            .map(|row| text(row, "key"))
+            .collect()
+    };
+    let (classes, tables, keys) = (rows("classes"), rows("tables"), rows("labelKeys"));
+    unique(classes, "key", "警報の種別のキー")?;
+    unique(classes, "name", "警報の種別の名前")?;
+    unique(keys, "key", "警報の区分のキー")?;
+    unique(keys, "name", "警報の区分の名前")?;
+    unique(tables, "id", "警報の表の id")?;
+    unique(tables, "name", "警報の表の名前")?;
+    if keys
+        .iter()
+        .any(|row| text(row, "key").eq_ignore_ascii_case("class"))
+    {
+        return Err("「class」は警報の種別のキーなので、区分のキーには使えません".into());
+    }
+    let (classes, keys) = (active(classes), active(keys));
+    if keys.len() > MAX_ACTIVE_LABEL_KEYS {
+        return Err(format!(
+            "警報の区分の項目は {MAX_ACTIVE_LABEL_KEYS} 個までです（「使わない」ものを除く）"
+        ));
+    }
+    let known_class = |key: &str| match classes.contains(key) {
+        true => Ok(()),
+        false => Err(format!("警報の種別「{key}」がないか、使わない種別です")),
+    };
+    for class in tables
+        .iter()
+        .filter_map(|table| table["classes"].as_array())
+        .flatten()
+    {
+        known_class(class.as_str().unwrap_or_default())?;
+    }
+    for (key, value) in rows("definitions")
+        .iter()
+        .filter_map(|definition| definition["labels"].as_object())
+        .flatten()
+    {
+        if key == "class" {
+            known_class(value.as_str().unwrap_or_default())?;
+        } else if !keys.contains(key) {
+            return Err(format!("警報の区分「{key}」がないか、使わない区分です"));
         }
     }
     Ok(())

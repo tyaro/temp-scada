@@ -260,7 +260,11 @@ export function alarmApplyOutcomeMessage(
           ? { tone: "info", text: "適用済みと同じです。", problems: none }
           : {
               tone: "success",
-              text: `revision ${answer.applied.revision} を適用しました（追加 ${answer.added.length}・変更 ${answer.changed.length}・削除 ${answer.removed.length}・終えた回 ${answer.ended.length}）。`,
+              text: `revision ${answer.applied.revision} を適用しました（追加 ${answer.added.length}・変更 ${answer.changed.length}・削除 ${answer.removed.length}・終えた回 ${answer.ended.length}${
+                answer.displayChanged.length
+                  ? `・表示だけの変更 ${answer.displayChanged.length}`
+                  : ""
+              }）。`,
               problems: none,
             },
         outcome.translations,
@@ -338,7 +342,7 @@ export function alarmApplyErrorCodeText(code: string): string {
     case "alarm_source_provisional":
       return "警報の元が暫定 Engine のため適用できません。server の設定で警報の元を「警報サーバー」へ切り替えてから適用してください。";
     case "alarm_labels_unsupported":
-      return "この警報サーバーの版は種別と区分に対応していません。更新してください。何も送っていません。";
+      return "この警報サーバーの版は種別と区分に対応していません。更新してください。定義は適用していません。";
     case "alarm_labels_unconfirmed":
       return "警報サーバーが種別と区分に対応した版か確かめられなかったため、送っていません。接続を確かめてから、もう一度押してください。";
     case "hub_mismatch":
@@ -388,6 +392,17 @@ export function alarmApplyErrorMessage(
       problems: none,
     };
   if (rejection.status === 400 && rejection.kind === "invalid_definitions") {
+    // 種別と区分を知らない版は、付いた定義の全部を断る。1 つの文にまとめる。
+    if (
+      rejection.problems.some(
+        ({ field, code }) => field === "labels" && code === "unknown_field",
+      )
+    )
+      return {
+        tone: "error",
+        text: alarmApplyErrorCodeText("alarm_labels_unsupported"),
+        problems: none,
+      };
     const problems = new Map<string, string[]>();
     let unplaced = 0;
     for (const problem of rejection.problems) {

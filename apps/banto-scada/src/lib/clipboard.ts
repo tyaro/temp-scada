@@ -91,7 +91,7 @@ export function parseClipboard(text: string): ObjectClipboard {
       project.screens.flatMap((s) => s.objects),
     );
     if (
-      project.alarms.blinkUnacked !== undefined ||
+      Object.keys(project.alarms).length !== 1 ||
       project.alarms.definitions.length !== badgeAlarmIds.size ||
       project.alarms.definitions.some((d) => !badgeAlarmIds.has(d.id))
     )
@@ -418,9 +418,10 @@ export function copyObjectSnapshot(
     ...(badgeAlarmIds.size
       ? {
           alarms: {
-            definitions: (project.alarms?.definitions ?? []).filter(
-              (definition) => badgeAlarmIds.has(definition.id),
-            ),
+            // 種別と区分の項目は添えないので、その値も外す（照合には使わない）。
+            definitions: (project.alarms?.definitions ?? [])
+              .filter((definition) => badgeAlarmIds.has(definition.id))
+              .map(({ labels: _labels, ...definition }) => definition),
           },
         }
       : {}),

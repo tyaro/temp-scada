@@ -536,6 +536,24 @@ it("ignores the translations, which are never sent to the alarm server", async (
   ).toBe("a49738f4fe953633a60d2ecf783e51a32b582c9897398070a71e9e2ae9affef7");
 });
 
+it("covers the labels, as the list sent to the alarm server does", async () => {
+  // scada-server の `sending.rs` の試験と同じ値（ずれると自動 ACK が止まる。#702）。
+  expect(
+    await alarmDefinitionsFingerprint([
+      {
+        id: "a1",
+        name: "炉",
+        enabled: true,
+        onDelayMs: 1000,
+        severity: "high",
+        source: { kind: "bit", tag: "T1", activeWhen: true },
+        labels: { class: "major", area: "A棟" },
+        ackOnSilence: true,
+      },
+    ]),
+  ).toBe("76712b6ab9ef93558806bd746348de1fa101b75931ae36e521b5aca561fd083b");
+});
+
 describe("the alarm texts in the language shown (#607)", () => {
   const base = snapshot({
     pump: condition({ active: true, acked: false, seq: 1 }),
