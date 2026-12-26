@@ -20,7 +20,7 @@ LEAPS との Project 連携では、[#609](https://github.com/tyaro/temp-scada/i
 
 [#607 の多言語対応設計案](../design/runtime/project-localization.md)では Banto v14 の固定文言の仕組みと Project の保存文言を扱う。日英のアプリ辞書、Project の原文と任意の訳、旧日本語 Project の読込、端末・個人の表示言語と警報適用版の照合を工程に分けて検討する。
 
-Hub SDK は banto-industrial の PR #1543 の統合コミット `8021908a` を参照する。SCADA の Editor は明示的な接続操作でのみキーを発行・再発行し、発行前に公開済みの書込可能なタグにも使えることを表示する。Editor と Runtime の起動時は保存済みキーを照合する。新規発行の互換性が変わるため、配布前に対応する Hub と SCADA を組み合わせ、隔離した旧データからの更新と新規設定を確認する。[上流の段 4 の申し送り](https://github.com/tyaro/banto-industrial/blob/8021908af0ad7b73a0f013c9854aff4f8330987f/docs/hub/hub-access-simplification-design.md#12-段-4-の申し送り)
+Hub SDK は banto-industrial の `v0.3.0-alpha.12`（`e9429228`）を参照する（2026-12-27。それまでは PR #1543 の統合コミット `8021908a`）。SCADA の Editor は明示的な接続操作でのみキーを発行・再発行し、発行前に公開済みの書込可能なタグにも使えることを表示する。Editor と Runtime の起動時は保存済みキーを照合する。新規発行の互換性が変わるため、配布前に対応する Hub と SCADA を組み合わせ、隔離した旧データからの更新と新規設定を確認する。[上流の段 4 の申し送り](https://github.com/tyaro/banto-industrial/blob/8021908af0ad7b73a0f013c9854aff4f8330987f/docs/hub/hub-access-simplification-design.md#12-段-4-の申し送り)
 
 2026-12-13 I8ap で上流の端末別許可から変更。共通認証に参加した Runtime はサーバー機と有効な登録クライアント全台で、未ログインでも端末名を残して 1 回で ACK できる。[I8aq](i8-service-acceptance.md) で新版の VM と MSI-A13 の双方向の個別消音、復帰後の未ログイン ACK、端末名の履歴照合に合格。[ブラウザ運転端末](../design/runtime/access-policy.md) は本体 Editor のログイン方式の保存と HTTPS の [登録画面と端末セッション](../design/runtime/scada-server-terminal-connection.md#6-ブラウザの端末の違い) を実装。既定は個人ログインで、承認済みブラウザのログインなし全運転操作も選べる。ブラウザで共通認証による個人ログイン、権限表示、Hub の接続状態と警報サーバーの現在警報の閲覧まで実装。本体 Runtime の工程図と Faceplate を ReadOnly でも閲覧できる。機器操作と警報 ACK は別々に認可する。操作可能な場合は Faceplate からの単体操作・設定値変更と機器操作履歴の照会、ACK 可能な場合は監視一覧からの個別 ACK に対応。ACK 履歴は ReadOnly でも参照できる。運用向け TLS 配備と実環境でのブラウザ受入は未完了。編集は対象外。
 

@@ -286,6 +286,7 @@ mod tests {
                 configured_simulation: false,
                 effective_simulation: false,
                 value_source: ValueSource::Real,
+                write_together: false,
             }],
         }
     }

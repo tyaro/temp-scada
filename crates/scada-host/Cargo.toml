@@ -11,7 +11,7 @@ banto-collect = { git = "https://github.com/tyaro/banto-industrial.git", rev = "
 banto-tstore = { git = "https://github.com/tyaro/banto-industrial.git", rev = "cbd5ea3f0c1340d8ee6da002d32b586e948740a4", optional = true }
 same-file = "1"
 base64 = "0.22"
-banto-hub-bootstrap = { git = "https://github.com/tyaro/banto-industrial.git", rev = "8021908af0ad7b73a0f013c9854aff4f8330987f" }
+banto-hub-bootstrap = { git = "https://github.com/tyaro/banto-industrial.git", rev = "e9429228c5a0dcf433c9955a5a1474aba5cbbc2c" }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 banto-tagclient.workspace = true

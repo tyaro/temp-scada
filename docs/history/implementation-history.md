@@ -4,6 +4,10 @@
 
 開発計画から日付付き記録を移した。元ファイルには従来の見出しanchorと、折りたたみ式の移動先案内を残している。
 
+## Hub SDK を alpha.12 へ（S10b B0、2026-12-27）
+
+`banto-tagclient` と `banto-hub-bootstrap` を `8021908a` から `v0.3.0-alpha.12`（`e9429228`）へ上げた。バッチ記録で使う `read_tags_now` のため。アプリの動きは変えていない。`CatalogTag` に増えた `write_together` は、欄の無い古い Hub では `false` になる。ワークスペースとデスクトップの試験・clippy、警報サーバー alpha.12 との結合の試験 8 件、Hub と警報サーバーの実行ファイルの試験（`hosts.py`）が合格。入れてある Hub（alpha.8）や実 PLC とつないだ確認はしていない。
+
 ## industrial #1209 の共通部品更新（2026-12-20）
 
 Host の任意依存 banto-collect・banto-tstore を industrial PR #1612 のマージコミット c7042205 に更新。Host の有効構成のビルド検査と、デスクトップ有効構成のロック済み依存解決を確認した。
