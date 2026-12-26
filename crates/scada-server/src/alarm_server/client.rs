@@ -22,6 +22,8 @@
 //! ([`AlarmServerClient::send_session`], P6b-1b-2b) carries the session
 //! token instead of the key, with the same care.
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -359,6 +361,10 @@ impl AlarmClientError {
     }
 }
 
+/// The most `label.` and `label_missing` conditions of one history query
+/// (upstream #1620, #1672).
+const MAX_LABEL_CONDITIONS: usize = 64;
+
 /// The filters of `GET /api/v1/alarms/history`: only the fields upstream
 /// accepts (an unknown field is a 400 there). The server's own route
 /// (`/api/v1/alarms/history`, #480 P6b-1b-2b) takes the same names.
@@ -382,11 +388,56 @@ pub struct HistoryQuery {
     pub before: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    /// `label.<key>=<value>`: any of the values of a key, all of the keys.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, Vec<String>>,
+    /// `label_missing=<key>`: also the rows without the key (upstream
+    /// #1672; an older alarm server refuses it).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub label_missing: Vec<String>,
+}
+
+/// A classification key: an ASCII letter, then letters, digits, `_`, `-`;
+/// at most 32.
+fn is_label_key(key: &str) -> bool {
+    key.len() <= 32
+        && key.starts_with(|c: char| c.is_ascii_alphabetic())
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 impl HistoryQuery {
-    /// Reads a URL query (`from=…&limit=…`). An unknown, repeated or
-    /// unparsable field is refused with a message (the range rules, such
+    /// The upstream rules of the label conditions: the form of a key, a
+    /// value of 1 to 64 characters, at most 64 conditions.
+    pub(crate) fn check_labels(&self) -> Result<(), String> {
+        let values = self.labels.values().map(Vec::len).sum::<usize>();
+        if values + self.label_missing.len() > MAX_LABEL_CONDITIONS {
+            return Err(format!(
+                "more than {MAX_LABEL_CONDITIONS} label conditions are given"
+            ));
+        }
+        if let Some(key) = self
+            .labels
+            .keys()
+            .chain(&self.label_missing)
+            .find(|key| !is_label_key(key))
+        {
+            return Err(format!("{key:?} is not a label key"));
+        }
+        for (key, values) in &self.labels {
+            if values
+                .iter()
+                .any(|value| !(1..=64).contains(&value.chars().count()))
+            {
+                return Err(format!("a value of label.{key} is not 1 to 64 characters"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads a URL query (`from=…&limit=…`). An unknown, repeated (but the
+    /// label conditions, which may repeat) or unparsable field is refused with a message (the range rules, such
     /// as `limit` 0, are left to the alarm server's 400).
     pub(crate) fn parse(query: &str) -> Result<Self, String> {
         let mut out = Self::default();
@@ -414,17 +465,26 @@ impl HistoryQuery {
                 "project" => set(&mut out.project, &name, &value)?,
                 "before" => set(&mut out.before, &name, &value)?,
                 "limit" => set(&mut out.limit, &name, &value)?,
-                other => return Err(format!("unknown query parameter {other:?}")),
+                "label_missing" => out.label_missing.push(value.into_owned()),
+                other => match other.strip_prefix("label.") {
+                    Some(key) => out
+                        .labels
+                        .entry(key.to_owned())
+                        .or_default()
+                        .push(value.into_owned()),
+                    None => return Err(format!("unknown query parameter {other:?}")),
+                },
             }
         }
+        out.check_labels()?;
         Ok(out)
     }
 
-    pub(crate) fn pairs(&self) -> Vec<(&'static str, String)> {
+    pub(crate) fn pairs(&self) -> Vec<(Cow<'static, str>, String)> {
         let mut pairs = Vec::new();
-        let mut put = |name, value: Option<String>| {
+        let mut put = |name: &'static str, value: Option<String>| {
             if let Some(value) = value {
-                pairs.push((name, value));
+                pairs.push((Cow::Borrowed(name), value));
             }
         };
         put("from", self.from.map(|v| v.to_string()));
@@ -434,6 +494,19 @@ impl HistoryQuery {
         put("project", self.project.clone());
         put("before", self.before.map(|v| v.to_string()));
         put("limit", self.limit.map(|v| v.to_string()));
+        for (key, values) in &self.labels {
+            let name = format!("label.{key}");
+            pairs.extend(
+                values
+                    .iter()
+                    .map(|value| (Cow::Owned(name.clone()), value.clone())),
+            );
+        }
+        pairs.extend(
+            self.label_missing
+                .iter()
+                .map(|key| (Cow::Borrowed("label_missing"), key.clone())),
+        );
         pairs
     }
 }

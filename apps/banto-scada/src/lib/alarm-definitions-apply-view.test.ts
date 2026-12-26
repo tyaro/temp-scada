@@ -152,6 +152,14 @@ describe("alarmApplyErrorMessage", () => {
       alarmApplyErrorMessage({ code: "alarm_source_provisional" }, SENDING)
         .text,
     ).toContain("警報の元");
+    expect(
+      alarmApplyErrorMessage({ code: "alarm_labels_unsupported" }, SENDING)
+        .text,
+    ).toContain("種別と区分に対応していません");
+    expect(
+      alarmApplyErrorMessage({ code: "alarm_labels_unconfirmed" }, SENDING)
+        .text,
+    ).toContain("確かめられなかった");
   });
 });
 

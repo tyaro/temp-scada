@@ -255,6 +255,7 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         ErrorCode::AlarmConnectionChanged
         | ErrorCode::AlarmSessionChanged
         | ErrorCode::AlarmSourceProvisional
+        | ErrorCode::AlarmLabelsUnsupported
         | ErrorCode::AlarmDefinitionsChanged
         | ErrorCode::AlarmTranslationsChanged
         | ErrorCode::ProvisionalUnackedRemain
@@ -262,6 +263,7 @@ pub fn status_code(code: ErrorCode) -> StatusCode {
         ErrorCode::AlarmKeyInvalid
         | ErrorCode::AlarmNotConfigured
         | ErrorCode::AlarmUnreachable
+        | ErrorCode::AlarmLabelsUnconfirmed
         | ErrorCode::AlarmCertificateMismatch => StatusCode::SERVICE_UNAVAILABLE,
         // The upstream status when it is carried ([`ApiError`]).
         ErrorCode::AlarmRejected => StatusCode::BAD_GATEWAY,

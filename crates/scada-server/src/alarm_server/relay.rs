@@ -262,6 +262,9 @@ pub(crate) async fn history(
     query: &HistoryQuery,
 ) -> Result<AlarmHistory, ServerError> {
     let (connection, client) = current(shared)?;
+    query
+        .check_labels()
+        .map_err(|message| ServerError::new(ErrorCode::InvalidRequest, message))?;
     let page = client
         .history(query)
         .await

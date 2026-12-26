@@ -501,6 +501,125 @@ async fn a_switch_to_provisional_while_the_detail_is_read_sends_nothing() {
     );
 }
 
+const SNAPSHOT_PATH: &str = "/api/v1/alarms/snapshot";
+
+/// The REST snapshot of `hub`, of a version with the history's position or
+/// of an older one.
+fn rest_snapshot(hub: &str, position: bool) -> Value {
+    let mut body = json!({ "generation": 1, "session_id": "s1", "seq": 5, "version": 1,
+                           "hub_id": hub, "engine": { "state": "running" }, "conditions": [] });
+    if position {
+        body["history_id"] = json!("hist-1");
+        body["history_seq"] = json!(40);
+    }
+    body
+}
+
+fn labeled(id: &str) -> Value {
+    let mut definition = bit(id);
+    definition["labels"] = json!({ "class": "major" });
+    definition
+}
+
+#[tokio::test]
+async fn labels_go_only_to_an_alarm_server_that_supports_them_now() {
+    let fake = FakeAlarmServer::default();
+    let (_profile, core, _hub, connection) = configured(&fake).await;
+    let client = TerminalClient::Embedded(core.client());
+    fake.answer(&definitions_path(), 200, applied_body(false));
+    fake.answer(&takeover_path(), 200, applied_body(false));
+    let mut put = put_of(connection, if_match("\"e\""));
+    // One of the list is enough.
+    put.definitions = vec![bit("a1"), labeled("a2")];
+    let mut over = takeover_of(connection);
+    over.definitions = vec![labeled("a1")];
+
+    let sent = || {
+        (
+            fake.relayed_to(&definitions_path()).len(),
+            fake.relayed_to(&takeover_path()).len(),
+        )
+    };
+    let refused = |snapshot: (u16, Value), code: ErrorCode| {
+        fake.answer(SNAPSHOT_PATH, snapshot.0, snapshot.1);
+        let (client, put, over) = (&client, &put, &over);
+        async move {
+            let error = client
+                .alarm_definitions_put(put, &token())
+                .await
+                .expect_err("the PUT");
+            assert_eq!(error.code, code);
+            tells_no_token(&error);
+            let error = client
+                .alarm_definitions_takeover(over, &token())
+                .await
+                .expect_err("the takeover");
+            assert_eq!(error.code, code);
+        }
+    };
+
+    refused(
+        (200, rest_snapshot(HUB_A, false)),
+        ErrorCode::AlarmLabelsUnsupported,
+    )
+    .await;
+    assert_eq!(sent(), (0, 0));
+
+    // Supported: both go, with the labels as given.
+    fake.answer(SNAPSHOT_PATH, 200, rest_snapshot(HUB_A, true));
+    client
+        .alarm_definitions_put(&put, &token())
+        .await
+        .expect("applied");
+    client
+        .alarm_definitions_takeover(&over, &token())
+        .await
+        .expect("taken over");
+    assert_eq!(sent(), (1, 1));
+    let body: Value =
+        serde_json::from_slice(&fake.relayed_to(&definitions_path())[0].body).unwrap();
+    assert_eq!(body["definitions"], json!([bit("a1"), labeled("a2")]));
+
+    // Put back to the older version under the same setting: the answer of
+    // the apply before is not used again. Nor is one that cannot be read.
+    for (snapshot, code) in [
+        (
+            (200, rest_snapshot(HUB_A, false)),
+            ErrorCode::AlarmLabelsUnsupported,
+        ),
+        (
+            (503, json!({ "kind": "engine_stopped" })),
+            ErrorCode::AlarmLabelsUnconfirmed,
+        ),
+        ((200, json!({})), ErrorCode::AlarmLabelsUnconfirmed),
+        (
+            (200, rest_snapshot("hub-other", true)),
+            ErrorCode::AlarmLabelsUnconfirmed,
+        ),
+        (
+            (401, json!({ "kind": "unauthorized" })),
+            ErrorCode::AlarmKeyInvalid,
+        ),
+    ] {
+        refused(snapshot, code).await;
+        assert_eq!(sent(), (1, 1), "nothing sent");
+    }
+}
+
+#[tokio::test]
+async fn definitions_without_labels_are_applied_without_reading_the_snapshot() {
+    let fake = FakeAlarmServer::default();
+    let (_profile, core, _hub, connection) = configured(&fake).await;
+    let client = TerminalClient::Embedded(core.client());
+    fake.answer(&definitions_path(), 200, applied_body(false));
+    fake.answer(SNAPSHOT_PATH, 200, rest_snapshot(HUB_A, false));
+    client
+        .alarm_definitions_put(&put_of(connection, if_match("\"e\"")), &token())
+        .await
+        .expect("applied to an older alarm server");
+    assert!(fake.relayed_to(SNAPSHOT_PATH).is_empty());
+}
+
 #[tokio::test]
 async fn a_shared_terminal_cannot_apply() {
     let fake = FakeAlarmServer::default();

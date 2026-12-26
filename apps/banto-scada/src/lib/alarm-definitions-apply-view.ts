@@ -337,6 +337,10 @@ export function alarmApplyErrorCodeText(code: string): string {
       return "scada-server が保存できませんでした。前の翻訳のままです。";
     case "alarm_source_provisional":
       return "警報の元が暫定 Engine のため適用できません。server の設定で警報の元を「警報サーバー」へ切り替えてから適用してください。";
+    case "alarm_labels_unsupported":
+      return "この警報サーバーの版は種別と区分に対応していません。更新してください。何も送っていません。";
+    case "alarm_labels_unconfirmed":
+      return "警報サーバーが種別と区分に対応した版か確かめられなかったため、送っていません。接続を確かめてから、もう一度押してください。";
     case "hub_mismatch":
       return "警報サーバーの Hub が、scada-server の中継している Hub と違うため適用しません。";
     case "hub_unidentified":

@@ -560,6 +560,8 @@ fn full_query() -> AlarmHistoryQuery {
         project: Some("p1".into()),
         before: Some(99),
         limit: Some(50),
+        labels: [("class".to_owned(), vec!["major".into(), "minor".into()])].into(),
+        label_missing: vec!["class".into()],
     }
 }
 
@@ -585,6 +587,7 @@ async fn the_history_reaches_the_terminal_with_its_ids_and_section_2_fields(way:
     );
     assert_eq!(row.project_id.as_deref(), Some("p1"));
     assert_eq!(row.detail, json!({ "note": "n" }));
+    assert_eq!(row.labels, Some(json!({ "class": "major" })));
     let encoded = serde_json::to_string(&page).unwrap();
     assert!(!encoded.contains("upstream_only"), "{encoded}");
     assert!(!encoded.contains("unknown_top"), "{encoded}");
@@ -598,6 +601,9 @@ async fn the_history_reaches_the_terminal_with_its_ids_and_section_2_fields(way:
         "project=p1",
         "before=99",
         "limit=50",
+        "label.class=major",
+        "label.class=minor",
+        "label_missing=class",
     ] {
         assert!(queries[0].split('&').any(|p| p == pair), "{queries:?}");
     }
@@ -665,6 +671,25 @@ async fn the_history_route_keeps_the_upstream_status_and_refuses_unknown_fields(
         .await
         .expect("answer");
     assert_eq!(response.status().as_u16(), 401);
+}
+
+two_ways!(label_conditions_that_break_the_rules_are_not_sent);
+async fn label_conditions_that_break_the_rules_are_not_sent(way: Way) {
+    let fake = FakeAlarmServer::default();
+    let alarm_url = fake.serve().await;
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).expect("start");
+    core.set_alarm_server(&alarm_url, None, READ_KEY)
+        .expect("set");
+    let client = terminal(way, &core).await;
+
+    let query = AlarmHistoryQuery {
+        labels: [("class".to_owned(), vec!["major".to_owned(); 65])].into(),
+        ..AlarmHistoryQuery::default()
+    };
+    let error = client.alarm_history(&query).await.expect_err("too many");
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    assert!(fake.history_queries().is_empty(), "nothing sent");
 }
 
 two_ways!(a_refused_read_key_is_alarm_key_invalid);
