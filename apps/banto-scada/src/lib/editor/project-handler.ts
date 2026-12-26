@@ -43,6 +43,7 @@ export function applyProjectCommand(
     case "remove-alarm-definition":
     case "import-alarm-definitions":
     case "set-alarm-blink":
+    case "edit-alarm-labels":
       applyAlarmCommand(next, command);
       return;
     case "add-automation":

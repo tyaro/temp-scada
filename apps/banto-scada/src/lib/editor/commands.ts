@@ -6,6 +6,7 @@ import type { EquipmentSlot, EquipmentBinding, SlotType } from "../equipment";
 import type { BindingTableChange } from "../equipment-binding-table";
 import type { TrendDefinition } from "../trend-definitions";
 import type { AlarmDefinition } from "../alarms";
+import type { AlarmLabelEdit } from "../alarm-labels";
 import type { Automation } from "../automations";
 import type { DesiredRecordingPlan } from "../recording-plan";
 import type { ImageFit } from "../image-fit";
@@ -587,6 +588,8 @@ export type ProjectCommand =
   /** CSV の取込（#480）。id が空の定義は新しい id で末尾に足し、ほかは同じ id を置き換える。 */
   | { type: "import-alarm-definitions"; definitions: AlarmDefinition[] }
   | { type: "set-alarm-blink"; blinkUnacked: boolean }
+  /** 警報の種別・表・区分の項目（#480 L3）。 */
+  | { type: "edit-alarm-labels"; edit: AlarmLabelEdit }
   /** server の自動の処理（S10b A3-3）。追加・複製は呼び出し側で id を決める。 */
   | { type: "add-automation"; automation: Automation }
   | { type: "update-automation"; automation: Automation }
@@ -755,6 +758,7 @@ const commandScopes = {
   "remove-alarm-definition": "project",
   "import-alarm-definitions": "project",
   "set-alarm-blink": "project",
+  "edit-alarm-labels": "project",
   "add-automation": "project",
   "update-automation": "project",
   "duplicate-automation": "project",
