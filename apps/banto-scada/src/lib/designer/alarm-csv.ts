@@ -6,6 +6,11 @@ import {
   validateAlarmTagType,
   type AlarmDefinition,
 } from "../alarms";
+import {
+  activeLabelKeys,
+  ALARM_CLASS_LABEL,
+  sameAlarmKey,
+} from "../alarm-labels";
 import { serializeHubCsv } from "../hub-tag-csv";
 import type { Project, ProjectLocale } from "../project";
 import {
@@ -31,11 +36,39 @@ interface Column {
   choices?: readonly Choice[];
   /** この種類の定義だけの欄。 */
   only?: "threshold" | "bit";
+  /** 種別。セルはキーで、名前は読む人のための添え書き。 */
+  alarmClass?: true;
 }
 
 const SEVERITIES: readonly Choice[] = ALARM_SEVERITIES;
 const yes = ["true", "1", "yes", "はい"],
   no = ["false", "0", "no", "いいえ"];
+
+const CLASS_COLUMN: Column = {
+  key: `labels.${ALARM_CLASS_LABEL}`,
+  label: "種別",
+  alarmClass: true,
+};
+/** キーに、読む人のための名前を添える。照合はキーだけで行う。 */
+const named = ({ key, name }: { key: string; name: string }) =>
+  `${key}（${name}）`;
+const KEY_COLUMN = "区分:";
+/** `キー（名前）` を分ける。全角と半角の違いは見ない。 */
+function splitNamed(text: string): { key: string; name?: string } {
+  const [, key, name] = /^([^(]*)(?:\((.*)\))?$/su.exec(
+    text.normalize("NFKC").trim(),
+  ) ?? [, text];
+  return { key: (key ?? "").trim(), name };
+}
+/** 使っている種別と区分の列。種別を作っていない Project の書き出しには、種別の列を出さない。 */
+const labelColumns = (alarms: Project["alarms"]): Column[] => [
+  ...(alarms?.classes?.some((row) => !row.retired) ? [CLASS_COLUMN] : []),
+  ...activeLabelKeys(alarms).map((row) => ({
+    key: `labels.${row.key}`,
+    label: `${KEY_COLUMN}${named(row)}`,
+    maxLength: 64,
+  })),
+];
 
 function csvColumns(locale: ProjectLocale): Column[] {
   return [
@@ -134,9 +167,15 @@ type Values = Record<string, string>;
 const noAck = (mode: string | undefined) =>
   mode === "none" || mode === "noneWithSound";
 
-function csvValues(definition: AlarmDefinition): Values {
+function csvValues(
+  definition: AlarmDefinition,
+  alarms: Project["alarms"],
+): Values {
   const values: Values = {
-    ...alarmDefinitionFormValues(definition),
+    ...alarmDefinitionFormValues(
+      definition,
+      activeLabelKeys(alarms).map(({ key }) => key),
+    ),
     id: definition.id,
     kind: definition.source.kind,
     enabled: String(definition.enabled),
@@ -161,8 +200,17 @@ const DEFAULTS: Values = {
   ),
 };
 
-const shown = (column: Column, value: string | undefined) =>
-  column.choices?.find(([key]) => key === value)?.[1] ?? value ?? "";
+const shown = (
+  column: Column,
+  value: string | undefined,
+  alarms: Project["alarms"],
+) => {
+  if (column.alarmClass) {
+    const row = alarms?.classes?.find(({ key }) => key === value);
+    return row ? named(row) : (value ?? "");
+  }
+  return column.choices?.find(([key]) => key === value)?.[1] ?? value ?? "";
+};
 
 const translationLocale = (
   project: Pick<Project, "localization">,
@@ -172,13 +220,17 @@ const translationLocale = (
 export function alarmCsv(
   project: Pick<Project, "alarms" | "localization">,
 ): string {
-  const columns = csvColumns(translationLocale(project));
+  const { alarms } = project;
+  const columns = [
+    ...csvColumns(translationLocale(project)),
+    ...labelColumns(alarms),
+  ];
   return serializeHubCsv([
     columns.map(({ label }) => label),
-    ...(project.alarms?.definitions ?? []).map((definition) => {
-      const values = csvValues(definition);
+    ...(alarms?.definitions ?? []).map((definition) => {
+      const values = csvValues(definition, alarms);
       return columns.map((column) => {
-        const text = shown(column, values[column.key]);
+        const text = shown(column, values[column.key], alarms);
         return column.maxLength ? escapeCell(text) : text;
       });
     }),
@@ -200,6 +252,8 @@ export interface AlarmCsvPlan {
   kept: number;
   /** 使わなかった列の見出し。 */
   ignored: string[];
+  /** 種別・区分に添えた名前が、今の名前と違うところ。取り込みは止めない。 */
+  notes: string[];
   /** 取り込めない理由。1 件でもあれば適用しない。 */
   problems: string[];
 }
@@ -212,12 +266,47 @@ export function planAlarmCsv(
   tags?: readonly { externalName: string; type: string }[],
 ): AlarmCsvPlan {
   const locale = translationLocale(project);
-  const all = csvColumns(locale);
+  const { alarms } = project;
+  const all = [
+    ...csvColumns(locale),
+    CLASS_COLUMN,
+    ...labelColumns(alarms).filter((column) => column !== CLASS_COLUMN),
+  ];
   // 既定の言語が違う Project の CSV は、原文と訳が逆になる（#678 レビュー）。
   const swapped = csvColumns(locale === "en" ? "ja" : "en").filter(
     ({ label }) => label.includes("@"),
   );
-  const current = project.alarms?.definitions ?? [];
+  const current = alarms?.definitions ?? [];
+  const notes = new Set<string>();
+  /** 添えた名前が今の名前と違えば知らせる。 */
+  const compare = (
+    written: { name?: string },
+    row: { key: string; name: string },
+    what: string,
+  ) => {
+    if (
+      written.name !== undefined &&
+      normalize(written.name) !== normalize(row.name)
+    )
+      notes.add(
+        `${what}「${row.key}」の名前は、CSV では「${written.name}」、今は「${row.name}」です`,
+      );
+  };
+  const labelHeader = (raw: string): Column | null => {
+    const text = raw.normalize("NFKC").trim();
+    const written = splitNamed(text.slice(KEY_COLUMN.length));
+    const row = sameAlarmKey(alarms?.labelKeys, written.key);
+    if (row && !row.retired) {
+      compare(written, row, "区分");
+      return all.find(({ key }) => key === `labels.${row.key}`)!;
+    }
+    plan.problems.push(
+      row
+        ? `見出し「${raw.trim()}」の区分「${row.name}」は、使わない区分です。「種別・表・区分」で戻すか、列を消してください`
+        : `見出し「${raw.trim()}」のキーの区分がありません。先に「種別・表・区分」で足してください（名前でなくキーで照合します）`,
+    );
+    return null;
+  };
   const plan: AlarmCsvPlan = {
     definitions: [],
     added: [],
@@ -225,11 +314,14 @@ export function planAlarmCsv(
     unchanged: 0,
     kept: 0,
     ignored: [],
+    notes: [],
     problems: [],
   };
   const reversed: string[] = [];
   const columns = header.map((raw) => {
     if (!raw.trim()) return null;
+    if (raw.normalize("NFKC").trim().startsWith(KEY_COLUMN))
+      return labelHeader(raw);
     const column = all.find(({ label }) => normalize(label) === normalize(raw));
     if (
       !column &&
@@ -276,6 +368,20 @@ export function planAlarmCsv(
       if (!column || index >= fields.length) return;
       const { key, label, choices, maxLength } = column;
       const text = unescapeCell(fields[index]);
+      if (column.alarmClass && text.trim()) {
+        const written = splitNamed(text);
+        const row = sameAlarmKey(alarms?.classes, written.key);
+        if (row && !row.retired) {
+          cells[key] = row.key;
+          compare(written, row, "種別");
+        } else
+          problems.push(
+            row
+              ? `「種別」の「${text.trim()}」は、使わない種別です`
+              : `「種別」の「${text.trim()}」のキーの種別がありません。先に「種別・表・区分」で足してください（名前でなくキーで照合します）`,
+          );
+        return;
+      }
       if (choices && text.trim()) {
         const choice = choices.find((words) =>
           words.some((word) => normalize(word) === normalize(text)),
@@ -308,7 +414,7 @@ export function planAlarmCsv(
         problems.push(`警報「${existing.name}」の行が 2 つあります`);
       seen.add(existing.id);
     }
-    const saved = existing && csvValues(existing);
+    const saved = existing && csvValues(existing, alarms);
     const kind = cells.kind || (!has("kind") && saved?.kind) || "";
     if (!kind && !problems.some((text) => text.startsWith("「種類」")))
       problems.push("「種類」（bit・しきい値）を入れてください");
@@ -342,13 +448,24 @@ export function planAlarmCsv(
           problems.push(
             `${limit.toUpperCase()} のメッセージがありますが、値がありません`,
           );
-    if (cells.ackOnSilence === "yes" && noAck(cells.ackMode ?? saved?.ackMode))
+    // 足す警報で省いた重要度と ACK は、画面で種別を選んだときと同じく種別の標準。
+    const chosen =
+      !existing &&
+      alarms?.classes?.find((row) => row.key === cells[CLASS_COLUMN.key]);
+    const standard = chosen
+      ? { severity: chosen.severity, ackMode: chosen.ackMode }
+      : undefined;
+    // 空のセルは「必要」。列が無ければ、今の値か種別の標準で確かめる。
+    if (
+      cells.ackOnSilence === "yes" &&
+      noAck(cells.ackMode ?? (saved ?? standard)?.ackMode)
+    )
       problems.push(
         "「ブザー停止で自動 ACK」は、ACK が要る警報だけで「する」にできます",
       );
     if (!problems.length) {
       const values: Values = { ...DEFAULTS };
-      for (const source of [saved, cells])
+      for (const source of [standard, saved, cells])
         for (const [key, value] of Object.entries(source ?? {}))
           // 空の選択肢は既定（使わない限界の重要度、ACK）。
           if (value || !all.find((column) => column.key === key)?.choices)
@@ -370,20 +487,20 @@ export function planAlarmCsv(
             name: "",
             enabled,
             source,
-            // 種別と区分の列はまだ無い（L3）。取り込んでも今の値を残す。
+            // 列の無い種別と区分は、今の値のまま。
             ...(existing?.labels ? { labels: existing.labels } : {}),
           },
           undefined,
           locale,
+          activeLabelKeys(alarms).map(({ key }) => key),
         );
         if (command.type !== "update-alarm-definition") throw new Error();
         const { definition } = command;
-        // 種別と区分は今の値のままで、項目は Project の側にある。
-        validateAlarms({ ...project.alarms, definitions: [definition] });
-        const next = csvValues(definition);
+        validateAlarms({ ...alarms, definitions: [definition] });
+        const next = csvValues(definition, alarms);
         const changes = all.flatMap((column) => {
-          const from = shown(column, saved?.[column.key]);
-          const to = shown(column, next[column.key]);
+          const from = shown(column, saved?.[column.key], alarms);
+          const to = shown(column, next[column.key], alarms);
           return from === to ? [] : [{ label: column.label, from, to }];
         });
         if (existing && !changes.length) plan.unchanged++;
@@ -402,6 +519,7 @@ export function planAlarmCsv(
     }
     plan.problems.push(...problems.map((text) => `${line} 行目: ${text}`));
   }
+  plan.notes = [...notes];
   plan.definitions = planned.map(({ definition }) => definition);
   plan.kept = current.filter(({ id }) => !seen.has(id)).length;
   // 名前の重なりは、取り込んだ後の一覧で見る（2 つの名前の入れ替えは通す）。
