@@ -1,6 +1,7 @@
 import type { AlarmSnapshot } from "./alarm-mirror";
 import { alarmTextOf, type AlarmText } from "./alarm-text";
-import type { AlarmSeverity } from "./alarms";
+import { hiddenFromBanner } from "./alarm-labels";
+import type { AlarmClass, AlarmSeverity } from "./alarms";
 import type { DisplayLocale } from "./localization.svelte";
 import { conditionDisplay } from "./alarm-view";
 import type { AlarmBannerShape } from "./project";
@@ -261,6 +262,8 @@ export function alarmBannerView(
   override: AlarmOverride | null = null,
   /** 選んだ 1 件の名前とメッセージの言語。null なら原文で、固定の文は日本語。 */
   locale: DisplayLocale | null = null,
+  /** Project の種別。「帯と件数に出さない」ものを外す。 */
+  classes: readonly AlarmClass[] = [],
 ): AlarmBannerView {
   const words = locale ?? "ja";
   const say = { locale: words };
@@ -319,6 +322,7 @@ export function alarmBannerView(
       );
     const state = conditionDisplay(condition);
     if (state === "normal" || state === "pending") continue;
+    if (hiddenFromBanner(condition, classes)) continue;
     candidates.push({
       ...alarmOrderOf(id, condition),
       state,

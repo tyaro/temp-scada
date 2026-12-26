@@ -219,6 +219,7 @@
   "alarm_list_unmonitored": "Not monitored ({reason})",
   "alarm_list_not_running": "The alarm Engine is not running ({reason})",
   "alarm_list_history_error": "The history cannot be written (not recorded: {count}). ACK is not possible until it can be written.",
+  "alarm_list_labels_unsupported": "This version of the alarm server does not support alarm classes and labels. Update the alarm server.",
   "alarm_list_other_project": "Another Project is monitored. The list uses the names of the applied definitions.",
   "alarm_list_other_revision": "The open Project (revision {project}) differs from the applied definitions (revision {applied}). The list uses the applied definitions.",
   "alarm_list_changed_mark": "changed while not monitored",

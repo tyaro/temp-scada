@@ -37,6 +37,7 @@
 - 時刻は `occurredAtMs` の端末のローカル時刻 `M/D HH:mm:ss`、無ければ「—」。名前とメッセージは `applied.displays[condition id]`、表示情報が無ければ名前に condition id を出す。運転表示の中では、適用済みの訳（`applied.texts`）が表示の言語にあればそれを出す（[警報の文言の翻訳](../runtime/alarm-translation.md) §5.3。編集の画面は原文）。
 - 固定の文は運転表示の言語で出す（英語は「Alarms: n (unacked: k)」など）。編集の画面は日本語。
 - 件数「警報 n 件（未確認 k 件）」: n は候補の数、k はそのうち未確認（`activeUnacked`・`returnedUnacked`）の数（下の c の絞り込みの前に数える）。
+- 種別の「帯と件数に出さない」（[種別と区分](../runtime/alarm-labels.md) §6.1）にした、ACK 不要（無音）で確認済みの警報は、候補にも件数にも入れない。評価不能なら入れる。
 - 評価不能「評価不能 n 件（主な理由）」: Engine が動いて監視中（`alarm`・`none`）なら、`unavailable` が null でない condition（初期値待ちも数える）が 1 件以上のとき常に添える。主な理由は最多の理由、同数なら enum 順（initialValue・stale・bad・unresolved・noValue・typeMismatch・nonFinite、未知の理由はその後）。ラベル: 初期値待ち・更新停止・不良・未解決・値なし・型不一致・非有限。
 
 ### 1 件の選び方

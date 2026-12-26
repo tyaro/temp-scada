@@ -59,7 +59,11 @@
   function patchClass(key: string, patch: Partial<AlarmClass>) {
     settled(() => {
       const row = classes.find((row) => row.key === key);
-      if (row) run({ op: "update-class", row: { ...row, ...patch } });
+      if (!row) return;
+      const next = { ...row, ...patch };
+      // 出すのが既定で、そのときは欄を持たない。
+      if (next.banner !== false) delete next.banner;
+      run({ op: "update-class", row: next });
     });
   }
   function patchTable(
@@ -326,7 +330,8 @@
     <p class="hint">
       重故障・保守・工程など、警報の扱いを分けるものです。重要度と ACK
       は、警報で種別を選んだときに入る初めの値で、警報ごとに変えられます。起きたことを残すだけの種別は、ACK
-      を「不要（無音）」にします。
+      を「不要（無音）」にします。「帯と件数」の「出さない」は、ACK
+      が「不要（無音）」の警報にだけ効きます。ほかの警報と評価不能は、いつも帯に出ます。
     </p>
     {#if classes.length}
       <div class="scroll">
@@ -335,7 +340,9 @@
             ><tr
               ><th scope="col">キー</th><th scope="col">名前</th><th scope="col"
                 >重要度</th
-              ><th scope="col">ACK</th><th scope="col">操作</th></tr
+              ><th scope="col">ACK</th><th scope="col">帯と件数</th><th
+                scope="col">操作</th
+              ></tr
             ></thead
           >
           <tbody>
@@ -376,6 +383,21 @@
                     >{#each ALARM_CLASS_ACK_MODES as [value, text] (value)}<option
                         {value}>{text}</option
                       >{/each}</select
+                  ></td
+                >
+                <td
+                  ><label
+                    ><input
+                      type="checkbox"
+                      aria-label={`${row.name} を帯と件数に出さない`}
+                      checked={row.banner === false}
+                      {disabled}
+                      onchange={(event) => {
+                        const hide = event.currentTarget.checked;
+                        event.currentTarget.checked = !hide;
+                        patchClass(row.key, { banner: !hide });
+                      }}
+                    /> 出さない</label
                   ></td
                 >
                 <td class="row-actions">

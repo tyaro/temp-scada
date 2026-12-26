@@ -66,6 +66,34 @@ describe("browser alarm display", () => {
       alarmConditionView(null, "p", "a"),
     );
   });
+  it("leaves the classes that are not for the banner out of it", () => {
+    const value = display({}, "active_acked");
+    const mirror = value.mirror!;
+    const quiet = {
+      ...value,
+      mirror: {
+        ...mirror,
+        conditions: [
+          {
+            ...mirror.conditions[0],
+            ackMode: "none",
+            labels: { class: "process" },
+          },
+        ],
+      },
+    };
+    const { snapshot, override } = browserAlarmView(quiet);
+    const row = {
+      key: "process",
+      name: "工程",
+      severity: "low",
+      ackMode: "none",
+    } as const;
+    const kind = (banner?: boolean) =>
+      alarmBannerView(snapshot, "p", override, null, [{ ...row, banner }]).kind;
+    expect(kind(false)).toBe("none");
+    expect(kind()).toBe("alarm");
+  });
   it("shows no alarm only while the mirror is current", () => {
     expect(banner(display({}, "normal")).kind).toBe("none");
     expect(banner(display({ state: "stale", mirror: null }))).toMatchObject({

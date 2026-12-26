@@ -1,3 +1,4 @@
+import type { AlarmConditionState, AlarmSnapshot } from "./alarm-mirror";
 import type {
   AlarmAckMode,
   AlarmClass,
@@ -90,6 +91,43 @@ export const classDefaultsPending = (
       usesAlarmLabel(definition, "class", row.key) &&
       withClassDefaults(definition, row) !== definition,
   ).length;
+
+/**
+ * 帯と件数に出さない警報か（§6.1、N2）。種別の `banner: false` だけでは外さず、
+ * 適用中の定義が ACK 不要（無音）で、確認済みで、評価できているときだけ外す。
+ * `classes` は、適用中と同じ Project のものを渡す。
+ */
+export function hiddenFromBanner(
+  condition: Pick<
+    AlarmConditionState,
+    "ackMode" | "labels" | "acked" | "unavailable"
+  >,
+  classes: readonly AlarmClass[],
+): boolean {
+  const key = condition.labels?.[ALARM_CLASS_LABEL];
+  return (
+    key !== undefined &&
+    condition.ackMode === "none" &&
+    condition.acked &&
+    condition.unavailable === null &&
+    classes.some((row) => row.key === key && row.banner === false)
+  );
+}
+
+/**
+ * 適用中の定義に種別・区分があるのに、警報サーバーが対応版でない（適用した後に古い版へ
+ * 戻された）。対応版は写しに履歴の位置を持つ。
+ */
+export const alarmLabelsUnsupported = (
+  snapshot: AlarmSnapshot | null,
+): boolean =>
+  !!snapshot?.server &&
+  snapshot.server.current &&
+  snapshot.server.connectionId !== null &&
+  !snapshot.server.history &&
+  Object.values(snapshot.engine?.conditions ?? {}).some(
+    ({ labels }) => !!labels && Object.keys(labels).length > 0,
+  );
 
 /** 使っている区分の項目。 */
 export const activeLabelKeys = (
