@@ -527,3 +527,74 @@ describe("alarm banner view: the language shown (#607)", () => {
       );
   });
 });
+
+describe("帯と件数に出さない種別（#480 N2）", () => {
+  const classes = [
+    {
+      key: "process",
+      name: "工程",
+      severity: "low",
+      ackMode: "none",
+      banner: false,
+    },
+    { key: "major", name: "重故障", severity: "high", ackMode: "manual" },
+  ] as const;
+  const running = (patch: Partial<AlarmConditionState> = {}) =>
+    raised(2, {
+      acked: true,
+      ackMode: "none",
+      labels: { class: "process" },
+      ...patch,
+    });
+  const view = (state: AlarmConditionState, patch = {}) =>
+    alarmBannerView(
+      snapshot({ a: state }, { a: display("A") }, patch),
+      PROJECT,
+      null,
+      null,
+      classes,
+    );
+
+  it("ACK 不要（無音）の警報だけを外し、ほかの警報の件数は変えない", () => {
+    expect(view(running()).kind).toBe("none");
+    const both = alarmBannerView(
+      snapshot(
+        { a: running(), b: raised(1) },
+        { a: display("A"), b: display("B") },
+      ),
+      PROJECT,
+      null,
+      null,
+      classes,
+    );
+    expect(both.selected?.conditionId).toBe("b");
+    expect(both.count).toBe("警報 1 件（未確認 1 件）");
+  });
+
+  it.each([
+    ["ACK の要る定義", { ackMode: "manual" }],
+    ["発生時に鳴らす定義", { ackMode: "noneWithSound" }],
+    ["ACK の要否の分からない定義", { ackMode: undefined }],
+    ["未確認", { acked: false }],
+    ["評価不能", { unavailable: "stale" }],
+    ["別の種別", { labels: { class: "major" } }],
+    ["Project に無い種別", { labels: { class: "other" } }],
+    ["種別なし", { labels: null }],
+  ])("%s は外さない", (_, patch) => {
+    expect(view(running(patch)).kind).toBe("alarm");
+  });
+
+  it("別の Project の適用中は、種別を当てない", () => {
+    expect(
+      view(running(), {
+        monitored: { projectId: "other" },
+        applied: {
+          projectId: "other",
+          projectRevision: 1,
+          appliedAtMs: 1,
+          displays: {},
+        },
+      }).kind,
+    ).toBe("otherProject");
+  });
+});

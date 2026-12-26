@@ -58,6 +58,11 @@ test("classes, tables and label keys are made, used, retired and undone", async 
   await row(page, "process-event")
     .getByLabel("工程 の ACK")
     .selectOption({ label: "不要（無音）" });
+  const quiet = row(page, "process-event").getByLabel(
+    "工程 を帯と件数に出さない",
+  );
+  await quiet.check();
+  await expect(quiet).toBeChecked();
   await add(page, "区分", "エリア", "area");
   await add(page, "表", "運転の記録");
   const table = labels(page).getByRole("table", { name: "警報の表" });

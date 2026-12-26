@@ -1,5 +1,5 @@
 import type { AlarmSnapshot } from "./alarm-mirror";
-import type { AlarmDefinition } from "./alarms";
+import type { AlarmClass, AlarmDefinition } from "./alarms";
 import type { DisplayLocale } from "./localization.svelte";
 import type { AlarmOverride } from "./provisional-gate";
 import { alarmConditionView, type AlarmView } from "./alarm-view";
@@ -25,6 +25,7 @@ let projectRevision = $state.raw(0);
 let originalLocale = $state.raw<DisplayLocale>("ja");
 let blinkUnacked = $state.raw(false);
 let definitions = $state.raw<readonly AlarmDefinition[]>([]);
+let classes = $state.raw<readonly AlarmClass[]>([]);
 /** Engine の状態の代わりに帯へ出すもの（切替の保留など、#480 P6b-5b）。 */
 let override = $state.raw<AlarmOverride | null>(null);
 
@@ -43,13 +44,18 @@ export function setAlarmViewReadError(next: string | null): void {
 export function setAlarmViewProject(project: {
   manifest: { projectId: string; projectRevision: number };
   localization?: { defaultLocale: DisplayLocale };
-  alarms?: { blinkUnacked?: boolean; definitions: readonly AlarmDefinition[] };
+  alarms?: {
+    blinkUnacked?: boolean;
+    definitions: readonly AlarmDefinition[];
+    classes?: readonly AlarmClass[];
+  };
 }): void {
   projectId = project.manifest.projectId;
   projectRevision = project.manifest.projectRevision;
   originalLocale = project.localization?.defaultLocale ?? "ja";
   blinkUnacked = project.alarms?.blinkUnacked === true;
   definitions = project.alarms?.definitions ?? [];
+  classes = project.alarms?.classes ?? [];
 }
 
 /** condition の表示状態。$derived・テンプレートの中で読むと snapshot の更新で再評価される。 */
@@ -61,7 +67,7 @@ export function alarmViewOf(conditionId: string): AlarmView {
 export function alarmBannerViewOf(
   locale: DisplayLocale | null = null,
 ): AlarmBannerView {
-  return alarmBannerView(snapshot, projectId ?? "", override, locale);
+  return alarmBannerView(snapshot, projectId ?? "", override, locale, classes);
 }
 
 /**

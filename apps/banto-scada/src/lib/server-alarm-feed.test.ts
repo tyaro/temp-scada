@@ -117,6 +117,51 @@ describe("conditionStateOf", () => {
 });
 
 describe("snapshotOf", () => {
+  it("種別・区分と ACK の要否を通し、対応版でなくなれば一覧で知らせる", () => {
+    const labelled = raw([
+      condition("a", "active_acked", {
+        ackMode: "none",
+        labels: { class: "process" },
+      }),
+      condition("b", "active_acked", { labels: null }),
+      condition("c", "active_acked"),
+    ]);
+    const old = snapshotOf(labelled);
+    expect(old.engine?.conditions.a).toMatchObject({
+      ackMode: "none",
+      labels: { class: "process" },
+    });
+    expect(old.engine?.conditions.b.labels).toBeNull();
+    expect(old.engine?.conditions.c).not.toHaveProperty("labels");
+
+    const notices = (value: ServerAlarmSnapshot) =>
+      alarmListCurrent(snapshotOf(value), {
+        feed: true,
+        projectId: PROJECT,
+        projectRevision: 4,
+      }).notices;
+    const told = [
+      "この警報サーバーの版は種別と区分に対応していません。警報サーバーを更新してください。",
+    ];
+    expect(notices(labelled)).toEqual(told);
+    const placed = {
+      ...labelled,
+      mirror: { ...labelled.mirror!, history: { id: "h", seq: 1 } },
+    };
+    expect(notices(placed)).toEqual([]);
+    // 切断中と、種別の無い適用では言わない。ブラウザの運転端末は接続の id を持たない。
+    expect(notices({ ...labelled, connected: false })).toEqual([]);
+    expect(
+      notices(raw([condition("a", "active_acked", { labels: {} })])),
+    ).toEqual([]);
+    expect(
+      notices({
+        ...labelled,
+        status: { ...labelled.status!, connectionId: null },
+      }),
+    ).toEqual([]);
+  });
+
   it("feeds the badges, the list and the display texts by the condition id", () => {
     const snapshot = snapshotOf(
       raw([

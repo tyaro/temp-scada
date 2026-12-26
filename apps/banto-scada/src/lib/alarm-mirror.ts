@@ -23,6 +23,10 @@ export interface AlarmConditionState {
   /** scada-server の写し（#480 P6b-2b）: この change の events が評価不能の間に変わった
    * 印を付けた（`detail.changedWhileUnavailable`）。一覧の行に印を出す（P6b-2c）。 */
   readonly changedWhileUnavailable?: boolean;
+  /** scada-server の写しだけ: 適用中の定義の ACK の要否。 */
+  readonly ackMode?: string;
+  /** scada-server の写しだけ: 適用中の定義の種別と区分（`{}`・null は無し）。 */
+  readonly labels?: Readonly<Record<string, string>> | null;
 }
 
 /** Display information of an applied condition (`alarm_db::ConditionDisplay`). */

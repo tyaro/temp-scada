@@ -26,6 +26,7 @@
     type AlarmSessionPort,
   } from "../alarm-server-session";
   import type { AlarmSourceName } from "../server-alarm-feed";
+  import * as m from "../paraglide/messages.js";
   import AlarmServerLogin from "../alarm-list/AlarmServerLogin.svelte";
   import { trackAlarmSession } from "../alarm-list/alarm-session-view.svelte";
 
@@ -42,6 +43,7 @@
     saves,
     unsaved,
     alarmSource,
+    labelsUnsupported = false,
     viewer,
     onproblems,
   }: {
@@ -54,6 +56,8 @@
     /** 保存していない変更がある。 */
     unsaved: boolean;
     alarmSource: AlarmSourceName | null;
+    /** 種別のある定義を適用した後に、警報サーバーが対応していない版へ戻された。 */
+    labelsUnsupported?: boolean;
     /** 見ている利用者とログインの印。替わればログインの小窓を閉じる。 */
     viewer: string;
     /** `invalid_definitions` の保存済みの Project の行（0 始まり）。 */
@@ -347,6 +351,11 @@
         onclick={() => sessionView.logout()}>ログアウト</button
       >
     </div>
+  {/if}
+  {#if labelsUnsupported}
+    <p class="notice" role="status" data-alarm-labels-unsupported>
+      {m.alarm_list_labels_unsupported({}, { locale: "ja" })}
+    </p>
   {/if}
   {#if unsaved}
     <p class="hint" data-alarm-apply-unsaved>

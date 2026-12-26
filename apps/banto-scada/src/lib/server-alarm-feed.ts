@@ -59,6 +59,8 @@ export interface ServerMirrorCondition {
   readonly message?: string | null;
   readonly severity?: string | null;
   readonly ackMode: string;
+  /** 種別と区分。無い版の警報サーバーでは欠ける。 */
+  readonly labels?: Readonly<Record<string, string>> | null;
   readonly changedWhileUnavailable?: boolean;
 }
 
@@ -283,6 +285,8 @@ export function conditionStateOf(
     orderKey: condition.order_key ?? null,
     occurredAtMs: condition.occurred_at_ms ?? null,
     observation: null,
+    ackMode: condition.ackMode,
+    ...(condition.labels === undefined ? {} : { labels: condition.labels }),
   };
 }
 

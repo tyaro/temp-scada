@@ -219,6 +219,7 @@
   "alarm_list_unmonitored": "監視できていません（{reason}）",
   "alarm_list_not_running": "警報の Engine が動いていません（{reason}）",
   "alarm_list_history_error": "履歴に書けません（未記録 {count} 件）。書けるようになるまで ACK できません。",
+  "alarm_list_labels_unsupported": "この警報サーバーの版は種別と区分に対応していません。警報サーバーを更新してください。",
   "alarm_list_other_project": "別の Project を監視中です。一覧は適用中の定義の名前で出します。",
   "alarm_list_other_revision": "編集中の Project（revision {project}）と適用中の定義（revision {applied}）が違います。一覧は適用中の定義で出します。",
   "alarm_list_changed_mark": "監視できない間に変化",

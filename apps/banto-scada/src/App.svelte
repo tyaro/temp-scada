@@ -82,6 +82,7 @@
     ProjectFileService,
   } from "./lib/project-file-service";
   import { setAlarmViewProject } from "./lib/alarm-view-state.svelte";
+  import { alarmLabelsUnsupported } from "./lib/alarm-labels";
   import { createAlarmFeedController } from "./lib/alarm-list/alarm-feed-controller.svelte";
   import { provideAlarmAckHost } from "./lib/alarm-list/alarm-ack-host";
   import { provideAlarmHistory } from "./lib/alarm-list/alarm-history-source.svelte";
@@ -3937,6 +3938,7 @@
                     saves={projectFiles.fileSaves}
                     unsaved={projectChanged || drafts.dirty}
                     {alarmSource}
+                    labelsUnsupported={alarmLabelsUnsupported(alarmSnapshot)}
                     viewer={viewerKey}
                     onproblems={(rows) => (alarmProblemRows = rows)}
                   />

@@ -1,5 +1,6 @@
 import type { AlarmSnapshot } from "./alarm-mirror";
 import { alarmTextOf, type AlarmText } from "./alarm-text";
+import { alarmLabelsUnsupported } from "./alarm-labels";
 import type { AlarmSeverity } from "./alarms";
 import { alarmStateText, conditionDisplay } from "./alarm-view";
 import {
@@ -131,6 +132,8 @@ export function alarmListCurrent(
     );
 
   const notices: string[] = [...serverEngineNotices(snapshot, locale)];
+  if (alarmLabelsUnsupported(snapshot))
+    notices.push(m.alarm_list_labels_unsupported({}, { locale }));
   if (snapshot.historyWriteFailure)
     notices.push(
       m.alarm_list_history_error(
