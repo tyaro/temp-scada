@@ -1971,5 +1971,198 @@
       "classes": [{ "key": "major", "name": "重故障", "severity": "high" }],
       "definitions": []
     }
+  },
+  {
+    "name": "種別・区分・表の名前の訳（同じ訳も使える）",
+    "valid": true,
+    "localization": { "defaultLocale": "ja", "locales": ["ja", "en"] },
+    "alarms": {
+      "definitions": [],
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual",
+          "nameTranslations": { "en": "Fault" }
+        }
+      ],
+      "labelKeys": [
+        {
+          "key": "area",
+          "name": "エリア",
+          "nameTranslations": { "en": "Area" }
+        }
+      ],
+      "tables": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000c1",
+          "name": "故障",
+          "classes": ["major"],
+          "view": "current",
+          "nameTranslations": { "en": "Fault" }
+        }
+      ]
+    }
+  },
+  {
+    "name": "種別の名前の訳は、使う言語に無いと拒む",
+    "valid": false,
+    "localization": { "defaultLocale": "ja", "locales": ["ja"] },
+    "alarms": {
+      "definitions": [],
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual",
+          "nameTranslations": { "en": "X" }
+        }
+      ],
+      "labelKeys": [{ "key": "area", "name": "エリア" }],
+      "tables": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000c1",
+          "name": "故障",
+          "classes": ["major"],
+          "view": "current"
+        }
+      ]
+    }
+  },
+  {
+    "name": "区分の名前の訳は、使う言語に無いと拒む",
+    "valid": false,
+    "localization": { "defaultLocale": "ja", "locales": ["ja"] },
+    "alarms": {
+      "definitions": [],
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual"
+        }
+      ],
+      "labelKeys": [
+        { "key": "area", "name": "エリア", "nameTranslations": { "en": "X" } }
+      ],
+      "tables": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000c1",
+          "name": "故障",
+          "classes": ["major"],
+          "view": "current"
+        }
+      ]
+    }
+  },
+  {
+    "name": "表の名前の訳は、使う言語に無いと拒む",
+    "valid": false,
+    "localization": { "defaultLocale": "ja", "locales": ["ja"] },
+    "alarms": {
+      "definitions": [],
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual"
+        }
+      ],
+      "labelKeys": [{ "key": "area", "name": "エリア" }],
+      "tables": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000c1",
+          "name": "故障",
+          "classes": ["major"],
+          "view": "current",
+          "nameTranslations": { "en": "X" }
+        }
+      ]
+    }
+  },
+  {
+    "name": "種別の名前の訳に既定の言語は使えない",
+    "valid": false,
+    "localization": { "defaultLocale": "en", "locales": ["en", "ja"] },
+    "alarms": {
+      "definitions": [],
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual",
+          "nameTranslations": { "en": "X" }
+        }
+      ],
+      "labelKeys": [{ "key": "area", "name": "エリア" }],
+      "tables": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000c1",
+          "name": "故障",
+          "classes": ["major"],
+          "view": "current"
+        }
+      ]
+    }
+  },
+  {
+    "name": "種別の名前の訳は 64 文字まで",
+    "valid": false,
+    "localization": { "defaultLocale": "ja", "locales": ["ja", "en"] },
+    "alarms": {
+      "definitions": [],
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual",
+          "nameTranslations": {
+            "en": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ],
+      "labelKeys": [{ "key": "area", "name": "エリア" }],
+      "tables": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000c1",
+          "name": "故障",
+          "classes": ["major"],
+          "view": "current"
+        }
+      ]
+    }
+  },
+  {
+    "name": "区分の名前の空の訳は拒む",
+    "valid": false,
+    "localization": { "defaultLocale": "ja", "locales": ["ja", "en"] },
+    "alarms": {
+      "definitions": [],
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual"
+        }
+      ],
+      "labelKeys": [
+        { "key": "area", "name": "エリア", "nameTranslations": { "en": " " } }
+      ],
+      "tables": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000c1",
+          "name": "故障",
+          "classes": ["major"],
+          "view": "current"
+        }
+      ]
+    }
   }
 ]

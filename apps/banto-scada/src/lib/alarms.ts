@@ -47,6 +47,7 @@ export interface AlarmClass {
   /** 履歴に残るので、後から変えない。 */
   key: string;
   name: string;
+  nameTranslations?: ProjectTranslations;
   severity: AlarmSeverity;
   ackMode: AlarmAckMode;
   /** false なら帯と件数に出さない。 */
@@ -58,6 +59,7 @@ export interface AlarmClass {
 export interface AlarmTable {
   id: string;
   name: string;
+  nameTranslations?: ProjectTranslations;
   classes: string[];
   view: "current" | "events";
 }
@@ -65,6 +67,7 @@ export interface AlarmTable {
 export interface AlarmLabelKey {
   key: string;
   name: string;
+  nameTranslations?: ProjectTranslations;
   retired?: boolean;
 }
 export interface AlarmSettings {

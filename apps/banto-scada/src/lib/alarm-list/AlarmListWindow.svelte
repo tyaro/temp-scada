@@ -147,7 +147,9 @@
   );
 
   // 表のタブと、種別・区分の列（#480 L4b、docs/design/runtime/alarm-labels.md §6.1）。
-  const labelView = $derived(alarmLabelView(snapshot, projectId, alarms));
+  const labelView = $derived(
+    alarmLabelView(snapshot, projectId, alarms, locale, originalLocale),
+  );
   const tables = $derived(labelView.tables);
   const labelFields = $derived(
     labelView.fields.filter((field) => !field.retired),
@@ -178,7 +180,7 @@
       id: item.id,
       panel: item.view === "events" ? "history" : "current",
       name: item.name,
-      lang: originalLocale,
+      lang: item.lang,
     })),
     {
       id: "history",
@@ -565,7 +567,6 @@
               choice={labelChoice}
               onchange={(next) => (labelChoice = next)}
               locale={ui}
-              originalLang={currentLang}
             />
             {#if ack.step !== "denied"}
               <button
@@ -680,7 +681,6 @@
               choice={history.filters.labels}
               onchange={(next) => (history.filters.labels = next)}
               locale={ui}
-              originalLang={currentLang}
             />
             <button type="submit" disabled={history.busy}
               >{m.alarm_history_search({}, { locale: ui })}</button
@@ -724,7 +724,6 @@
             onscroll={hold.scrolled}
             rows={historyRows}
             {labelFields}
-            labelLang={currentLang}
             unacked={historyPartial ? unackedIds : undefined}
             currentTab={tabs[0].name}
             onopencurrent={showAll}

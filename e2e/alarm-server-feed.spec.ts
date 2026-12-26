@@ -2529,3 +2529,59 @@ test("an answer to a filter that is gone meanwhile is not shown", async ({
     .toEqual([500, 499]);
   expect((await historyCalls(page))[2].labels ?? {}).toEqual({});
 });
+
+test("the tables and the fields are named in the operating language, without reading the history again", async ({
+  page,
+}) => {
+  const value = labelledProject();
+  value.localization = { defaultLocale: "ja", locales: ["ja", "en"] };
+  value.alarms.classes[0].nameTranslations = { en: "Major fault" };
+  value.alarms.labelKeys[0].nameTranslations = { en: "Area" };
+  value.alarms.tables[0].nameTranslations = { en: "Faults" };
+  value.alarms.tables[1].nameTranslations = { en: "Operation log" };
+  await openPreview(page, value);
+  await setHistory(page, [
+    labelledEvent(40, "occurred", "p1", { class: "process", area: "A棟" }),
+  ]);
+  await setSnapshot(
+    page,
+    labelledSnapshot([
+      labelled("m1", "active_unacked", 5, { class: "major", area: "A棟" }),
+      labelled("c1", "active_unacked", 3, { class: "care" }),
+    ]),
+  );
+  await page.getByRole("button", { name: "運転表示", exact: true }).click();
+  await page.getByLabel("表示言語").selectOption("en");
+  await page
+    .getByRole("button", { name: /^(アラーム一覧|Alarm list)$/ })
+    .last()
+    .click();
+  await expect(dialog(page).getByRole("tab")).toHaveText([
+    "Current (all)",
+    "Faults",
+    "Operation log",
+    "History (all)",
+  ]);
+  await expect(tabOf(page, "Faults")).toHaveAttribute("lang", "en");
+  const cell = (id: string, key: string) =>
+    row(page, id).locator(`[data-alarm-label="${key}"]`);
+  await expect(cell("m1", "class")).toHaveText("Major fault");
+  await expect(cell("m1", "class")).toHaveAttribute("lang", "en");
+  // 訳の無い名前と、区分の値は原文のまま。
+  await expect(cell("c1", "class")).toHaveText("保守");
+  await expect(cell("c1", "class")).toHaveAttribute("lang", "ja");
+  await expect(cell("m1", "area")).toHaveText("A棟");
+  await expect(cell("m1", "area")).toHaveAttribute("lang", "ja");
+  await expect(
+    dialog(page).locator("#alarm-list-panel-current [data-label-filter=area]"),
+  ).toContainText("Area");
+  expect(await japaneseIn(dialog(page))).toEqual([]);
+
+  await tabOf(page, "Operation log").click();
+  await expect.poll(() => shownSeqs(page)).toEqual([40]);
+  await expect(hiddenUnacked(page)).toHaveText(
+    "2 unacknowledged alarms are not shown here. Show all",
+  );
+  expect(await japaneseIn(dialog(page))).toEqual([]);
+  expect(await historyCalls(page)).toHaveLength(1);
+});

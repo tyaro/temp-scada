@@ -1530,6 +1530,16 @@
         "maxLength": 100
       }
     },
+    "alarmItemNameTranslations": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "propertyNames": { "enum": ["ja", "en"] },
+      "additionalProperties": {
+        "$ref": "#/$defs/placementName",
+        "maxLength": 64
+      }
+    },
     "alarmKey": {
       "type": "string",
       "maxLength": 32,
@@ -1540,6 +1550,7 @@
       "properties": {
         "key": { "$ref": "#/$defs/alarmKey" },
         "name": { "$ref": "#/$defs/placementName", "maxLength": 64 },
+        "nameTranslations": { "$ref": "#/$defs/alarmItemNameTranslations" },
         "severity": { "$ref": "#/$defs/alarmSeverity" },
         "ackMode": { "$ref": "#/$defs/alarmAckMode" },
         "banner": { "type": "boolean" },
@@ -1553,6 +1564,7 @@
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "name": { "$ref": "#/$defs/placementName", "maxLength": 64 },
+        "nameTranslations": { "$ref": "#/$defs/alarmItemNameTranslations" },
         "classes": {
           "type": "array",
           "maxItems": 40,
@@ -1569,6 +1581,7 @@
       "properties": {
         "key": { "$ref": "#/$defs/alarmKey" },
         "name": { "$ref": "#/$defs/placementName", "maxLength": 64 },
+        "nameTranslations": { "$ref": "#/$defs/alarmItemNameTranslations" },
         "retired": { "type": "boolean" }
       },
       "required": ["key", "name"],

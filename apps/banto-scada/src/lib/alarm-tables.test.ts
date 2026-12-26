@@ -113,10 +113,49 @@ describe("表と列", () => {
       alarms,
     );
     expect(other.tables).toEqual([]);
-    expect(alarmLabelText(other.fields[0], { class: "major" })).toBe("major");
+    expect(alarmLabelText(other.fields[0], { class: "major" })).toEqual({
+      text: "major",
+      lang: "",
+    });
     const own = view({ class: "major" }).fields[0];
-    expect(alarmLabelText(own, { class: "major" })).toBe("重故障");
-    expect(alarmLabelText(own, { class: "major" }, true)).toBe("major");
+    expect(alarmLabelText(own, { class: "major" })).toEqual({
+      text: "重故障",
+      lang: "ja",
+    });
+    expect(alarmLabelText(own, { class: "major" }, true).text).toBe("major");
+  });
+
+  it("名前は訳で出し、訳の無い名前と区分の値は原文のまま出す", () => {
+    const translated = structuredClone(alarms) as AlarmSettings;
+    translated.classes![0].nameTranslations = { en: "Major" };
+    translated.labelKeys![0].nameTranslations = { en: "Area" };
+    translated.tables![0].nameTranslations = { en: "Faults" };
+    const at = (locale: "ja" | "en" | null) =>
+      alarmLabelView(
+        snapshot([{ class: "major", area: "A棟" }]),
+        PROJECT,
+        translated,
+        locale,
+        "ja",
+      );
+    const { tables, fields } = at("en");
+    expect(tables.map(({ name, lang }) => [name, lang])).toEqual([
+      ["Faults", "en"],
+      ["記録", "ja"],
+      ["空", "ja"],
+    ]);
+    expect([fields[1].name, fields[1].lang]).toEqual(["Area", "en"]);
+    expect(alarmLabelText(fields[0], { class: "major" })).toEqual({
+      text: "Major",
+      lang: "en",
+    });
+    expect(alarmLabelText(fields[0], { class: "process" }).text).toBe("工程");
+    expect(alarmLabelText(fields[1], { area: "A棟" })).toEqual({
+      text: "A棟",
+      lang: "ja",
+    });
+    for (const locale of ["ja", null] as const)
+      expect(at(locale).tables[0].name).toBe("故障");
   });
 
   it("対応版の写しでなければ、何も出さない", () => {

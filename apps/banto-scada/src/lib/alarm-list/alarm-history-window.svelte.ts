@@ -127,7 +127,11 @@ export function createAlarmHistoryWindow(options: {
     options.snapshot()?.server?.connectionId ?? null,
   );
   // 写しのたびに作り直されるので、中身が同じ間は同じ表とみなす。
-  const tableKey = $derived(JSON.stringify(options.table?.() ?? null));
+  // 名前（言語の切替でも変わる）は照会に関わらない。
+  const tableKey = $derived.by(() => {
+    const shown = options.table?.();
+    return JSON.stringify(shown ? { ...shown, name: "", lang: "" } : null);
+  });
   const table = $derived(JSON.parse(tableKey) as AlarmTableTab | null);
   // 古い版へ戻るか項目が消えると、欄も消えて条件を解けなくなる。その項目の条件を外し、
   // 使った行・カーソル・遅れて届く応答も捨てて取り直す。同期が済むまでは決めない。

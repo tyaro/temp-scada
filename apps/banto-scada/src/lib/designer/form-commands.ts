@@ -405,6 +405,7 @@ export const FORM_COMMANDS: Record<CommandFormKind, FormCommandHandler> = {
       form.dataset.target,
       form.dataset.key,
       c.project.alarms,
+      c.project.localization?.defaultLocale === "en" ? "ja" : "en",
     ),
   automation: (form, data, c) => {
     const base = c.project.automations?.find(

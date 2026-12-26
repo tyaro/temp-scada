@@ -28,7 +28,6 @@
     empty,
     columns = ALL_COLUMNS,
     labelFields = [],
-    labelLang = "",
     unacked,
     onopencurrent,
     currentTab = "",
@@ -41,9 +40,8 @@
     /** 行が無いときの文。空なら出さない（読み終えていないなど）。 */
     empty: string;
     columns?: readonly AlarmHistoryColumn[];
-    /** 種別と区分の列と、その名前の言語。 */
+    /** 種別と区分の列。 */
     labelFields?: readonly AlarmLabelField[];
-    labelLang?: DisplayLocale | "";
     /** 今も未確認の警報の id。その行に「現在（すべて）で開く」を出す。 */
     unacked?: ReadonlySet<string>;
     onopencurrent?: (alarmId: string) => void;
@@ -90,7 +88,7 @@
         >{/each}
       {#each labelFields as field (field.key)}<th
           scope="col"
-          lang={field.name === null ? locale : labelLang}
+          lang={field.name === null ? locale : field.lang}
           >{field.name ?? m.alarm_label_class({}, { locale })}</th
         >{/each}
     </tr>
@@ -121,9 +119,8 @@
           {/if}
         {/each}
         {#each labelFields as field (field.key)}
-          <td lang={labelLang} data-alarm-label={field.key}
-            >{alarmLabelText(field, row.labels, row.otherProject)}</td
-          >
+          {@const shown = alarmLabelText(field, row.labels, row.otherProject)}
+          <td lang={shown.lang} data-alarm-label={field.key}>{shown.text}</td>
         {/each}
       </tr>
     {:else}

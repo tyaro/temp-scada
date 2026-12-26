@@ -15,15 +15,12 @@
     onchange,
     history = false,
     locale,
-    originalLang,
   }: {
     fields: readonly AlarmLabelField[];
     choice: AlarmLabelChoice;
     onchange: (choice: AlarmLabelChoice) => void;
     history?: boolean;
     locale: DisplayLocale;
-    /** 項目の名前の言語。分からなければ空。 */
-    originalLang: DisplayLocale | "";
   } = $props();
   const uid = $props.id();
 
@@ -45,7 +42,10 @@
     // 選んだ後に候補から消えても、絞り込んだままなのが見えるようにする。
     return typeof chosen === "string" &&
       !values.some(({ value }) => value === chosen)
-      ? [...values, { value: chosen, name: chosen, retired: false }]
+      ? [
+          ...values,
+          { value: chosen, name: chosen, lang: field.lang, retired: false },
+        ]
       : values;
   };
 </script>
@@ -57,7 +57,7 @@
       >{#if field.name === null}{m.alarm_label_class(
           {},
           { locale },
-        )}{:else}<span lang={originalLang}>{field.name}</span>{/if}{unused(
+        )}{:else}<span lang={field.lang}>{field.name}</span>{/if}{unused(
         field.retired,
       )}</span
     >{#if history && !isClass}<input
@@ -80,7 +80,7 @@
         ><option value="">{m.alarm_list_all({}, { locale })}</option
         >{#each optionsOf(field) as item (item.value)}<option
             value={optionOf(item.value)}
-            lang={originalLang}>{item.name}{unused(item.retired)}</option
+            lang={item.lang}>{item.name}{unused(item.retired)}</option
           >{/each}<option value="-">{m.alarm_label_none({}, { locale })}</option
         ></select
       >{/if}</label

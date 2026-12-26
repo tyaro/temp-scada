@@ -138,7 +138,7 @@
         >{/each}
       {#each labelFields as field (field.key)}<th
           scope="col"
-          lang={field.name === null ? locale : currentLang}
+          lang={field.name === null ? locale : field.lang}
           >{field.name ?? m.alarm_label_class({}, { locale })}</th
         >{/each}
       {#if resultColumn}<th scope="col"
@@ -207,9 +207,8 @@
           {/if}
         {/each}
         {#each labelFields as field (field.key)}
-          <td lang={currentLang} data-alarm-label={field.key}
-            >{alarmLabelText(field, row.labels)}</td
-          >
+          {@const shown = alarmLabelText(field, row.labels)}
+          <td lang={shown.lang} data-alarm-label={field.key}>{shown.text}</td>
         {/each}
         {#if ack && resultColumn}<td data-alarm-row-result
             >{ack.results.has(row.conditionId)
