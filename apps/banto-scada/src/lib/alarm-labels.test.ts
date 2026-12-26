@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import sample from "../../../../examples/read-presentation.project.json";
-import { classDefaultsPending, type AlarmLabelEdit } from "./alarm-labels";
+import {
+  alarmLabelValues,
+  classDefaultsPending,
+  matchesAlarmLabels,
+  type AlarmLabelEdit,
+  type AlarmLabelFilter,
+} from "./alarm-labels";
 import type { AlarmDefinition } from "./alarms";
 import {
   alarmDefinitionFormCommand,
@@ -229,6 +235,20 @@ describe("警報の種別・表・区分の編集", () => {
     ).toEqual({ class: "process", area: "C棟" });
     expect(submit({ "labels.class": "" })).toEqual({ area: "A棟" });
     expect(submit({ "labels.class": "", "labels.area": "" })).toBeUndefined();
+  });
+
+  it("一覧を種別と区分で絞る", () => {
+    const { definitions } = base().alarms!;
+    const shown = (filter: AlarmLabelFilter) =>
+      definitions
+        .filter((row) => matchesAlarmLabels(row, filter))
+        .map((row) => row.name.slice(-1))
+        .join("");
+    expect(shown({})).toBe("1234");
+    expect(shown({ class: "process" })).toBe("23");
+    expect(shown({ class: "process", area: "B棟" })).toBe("3");
+    expect(shown({ area: null })).toBe("24");
+    expect(alarmLabelValues(definitions, "area")).toEqual(["A棟", "B棟"]);
   });
 
   it("全部消すと、alarms に空の一覧を残さない", () => {

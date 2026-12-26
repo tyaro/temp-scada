@@ -164,6 +164,11 @@
           </details>
         {/if}
       {/if}
+      {#if plan.notes.length}
+        <ul aria-label="CSV の名前の違い">
+          {#each plan.notes as note (note)}<li>{note}</li>{/each}
+        </ul>
+      {/if}
       {#if plan.ignored.length}
         <p>使わない列: {plan.ignored.join("、")}</p>
       {/if}

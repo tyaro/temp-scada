@@ -27,6 +27,117 @@ const run = (project: Project, text: string) => {
   );
 };
 
+const labelled: Project = {
+  ...base,
+  alarms: {
+    classes: [
+      { key: "major", name: "重故障", severity: "high", ackMode: "manual" },
+      { key: "process", name: "工程", severity: "low", ackMode: "none" },
+      {
+        key: "old",
+        name: "旧",
+        severity: "low",
+        ackMode: "none",
+        retired: true,
+      },
+    ],
+    labelKeys: [
+      { key: "area", name: "エリア" },
+      { key: "line", name: "area" },
+      { key: "gone", name: "廃止", retired: true },
+    ],
+    definitions: [{ ...p01, labels: { class: "major", area: "=A棟" } }, t01],
+  },
+};
+
+describe("種別と区分の列（#480 L3b）", () => {
+  it("キーに名前を添えて書き出し、そのまま取り込むと同じになる", () => {
+    const text = alarmCsv(labelled);
+    const [header, first, second] = parseIoCsv(text.replace(/^\uFEFF/, ""));
+    expect(header.fields.slice(-3)).toEqual([
+      "種別",
+      "区分:area（エリア）",
+      "区分:line（area）",
+    ]);
+    expect(first.fields.slice(-3)).toEqual(["major（重故障）", "'=A棟", ""]);
+    expect(second.fields.slice(-3)).toEqual(["", "", ""]);
+    expect(plan(labelled, text)).toMatchObject({
+      unchanged: 2,
+      changed: [],
+      notes: [],
+      problems: [],
+    });
+    // 作っていない Project の書き出しには、列が無い。
+    expect(alarmCsv(base)).not.toMatch(/種別|区分/);
+  });
+
+  it("キーだけで照合し、空のセルは値を外し、差分はキーと名前で示す", () => {
+    const text = `id,種別,区分：AREA,区分:line(area)\n${p01.id},process,,L1\n`;
+    const result = plan(labelled, text);
+    expect(result.problems).toEqual([]);
+    expect(result.changed).toEqual([
+      {
+        name: p01.name,
+        fields: [
+          { label: "種別", from: "major（重故障）", to: "process（工程）" },
+          { label: "区分:area（エリア）", from: "=A棟", to: "" },
+          { label: "区分:line（area）", from: "", to: "L1" },
+        ],
+      },
+    ]);
+    // 直す警報の重要度と ACK は、種別を変えても今の値のまま。
+    expect(run(labelled, text).alarms!.definitions[0]).toEqual({
+      ...p01,
+      labels: { class: "process", line: "L1" },
+    });
+    expect(
+      run(labelled, `id,種別,区分:area\n${p01.id},,\n`).alarms!.definitions[0],
+    ).toEqual(p01);
+  });
+
+  it("足す警報で省いた重要度と ACK は、種別の標準になる", () => {
+    const add = (head: string, cells: string) =>
+      plan(labelled, `名前,種類,タグ,種別${head}\n新規,bit,X,process${cells}\n`)
+        .definitions[0];
+    expect(add("", "")).toMatchObject({ severity: "low", ackMode: "none" });
+    expect(add(",重要度,ACK", ",中,必要")).toMatchObject({
+      severity: "medium",
+    });
+    expect(add(",重要度,ACK", ",中,必要")).not.toHaveProperty("ackMode");
+  });
+
+  it("添えた名前が今と違えば知らせ、取り込みは止めない", () => {
+    const result = plan(
+      labelled,
+      `id,種別,区分:area（棟）\n${p01.id},major（故障）,B\n${t01.id},major（故障）,B\n`,
+    );
+    expect(result.problems).toEqual([]);
+    expect(result.notes).toEqual([
+      "区分「area」の名前は、CSV では「棟」、今は「エリア」です",
+      "種別「major」の名前は、CSV では「故障」、今は「重故障」です",
+    ]);
+  });
+
+  it("名前だけ・無いキー・使わない項目は誤りにする", () => {
+    const heading = (text: string) =>
+      plan(labelled, `id,${text}\n${p01.id},x\n`).problems;
+    expect(heading("区分:エリア")[0]).toContain("キーの区分がありません");
+    expect(heading("区分:gone")[0]).toContain("使わない区分です");
+    expect(heading("区分:area,区分:area（エリア）")).toEqual([
+      "見出し「区分:area（エリア）」が重複しています",
+    ]);
+    const cell = (text: string, project = labelled) =>
+      plan(project, `id,種別\n${p01.id},${text}\n`).problems;
+    expect(cell("重故障")[0]).toContain("2 行目: 「種別」の「重故障」のキー");
+    expect(cell("old")).toEqual([
+      "2 行目: 「種別」の「old」は、使わない種別です",
+    ]);
+    // 種別を作っていない Project でも、値があれば黙って捨てない。
+    expect(cell("major", base)[0]).toContain("先に「種別・表・区分」で足して");
+    expect(cell("", base)).toEqual([]);
+  });
+});
+
 describe("警報の定義の CSV", () => {
   it("種別と区分の列が無くても、取り込みで今の値を残す", () => {
     const labels = { class: "major", area: "A棟" };
@@ -92,6 +203,7 @@ describe("警報の定義の CSV", () => {
       unchanged: 4,
       kept: 0,
       ignored: [],
+      notes: [],
       problems: [],
     });
     // 別の Project へは、id を空にすれば同じ内容で足せる。

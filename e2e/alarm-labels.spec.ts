@@ -147,6 +147,53 @@ test("classes, tables and label keys are made, used, retired and undone", async 
   ).toHaveCount(1);
 });
 
+test("the definitions are filtered, also those imported from a CSV", async ({
+  page,
+}) => {
+  await open(page);
+  const filters = page.getByRole("group", { name: "警報の定義の絞り込み" });
+  await expect(filters).toHaveCount(0);
+  await labels(page).locator("summary").click();
+  await add(page, "種別", "工程", "process");
+  await add(page, "区分", "エリア", "area");
+  const many = Array.from(
+    { length: 30 },
+    (_, n) => `点 ${n + 1},bit,L.P${n + 1},process,${n < 10 ? "A" : "B"}棟`,
+  );
+  await page.getByLabel("警報の定義の CSV", { exact: true }).setInputFiles({
+    name: "alarms.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      `名前,種類,タグ,種別,区分:area（棟）\n${many.join("\n")}\n`,
+    ),
+  });
+  const confirm = page.getByRole("group", { name: "CSV の取り込みの確認" });
+  await expect(confirm).toContainText("CSV では「棟」、今は「エリア」です");
+  await confirm.getByRole("button", { name: "取り込む", exact: true }).click();
+  const rows = page
+    .getByRole("table", { name: "警報の定義", exact: true })
+    .locator("tbody tr");
+  await expect(rows).toHaveCount(32);
+  await filters.getByLabel("エリアで絞る").selectOption({ label: "A棟" });
+  await expect(rows).toHaveCount(10);
+  await expect(filters).toContainText("10 / 32 件");
+  await filters.getByLabel("エリアで絞る").selectOption({ label: "（なし）" });
+  await expect(rows).toHaveCount(2);
+  await filters.getByLabel("種別で絞る").selectOption({ label: "工程" });
+  await expect(rows).toHaveCount(0);
+  // 足した警報は、絞り込みを外して見せる。
+  await page.getByRole("button", { name: "bit の警報を追加" }).click();
+  await expect(rows).toHaveCount(33);
+  // 絞っていた値を使わなくすると、その絞り込みは外れる。
+  await filters.getByLabel("種別で絞る").selectOption({ label: "工程" });
+  await expect(rows).toHaveCount(30);
+  await row(page, "process").getByRole("button", { name: "使わない…" }).click();
+  await labels(page)
+    .getByRole("button", { name: "使わないようにする" })
+    .click();
+  await expect(rows).toHaveCount(33);
+});
+
 test("a typed name is kept by the save, and a duplicate is refused", async ({
   page,
 }) => {

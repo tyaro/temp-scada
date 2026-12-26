@@ -96,6 +96,24 @@ export const activeLabelKeys = (
   alarms: Pick<AlarmSettings, "labelKeys"> | undefined,
 ): AlarmLabelKey[] => (alarms?.labelKeys ?? []).filter((row) => !row.retired);
 
+/** 警報の定義の一覧の絞り込み。キーごとの値で、`null` はその値の無いもの。 */
+export type AlarmLabelFilter = Readonly<Record<string, string | null>>;
+
+export const matchesAlarmLabels = (
+  { labels }: Pick<AlarmDefinition, "labels">,
+  filter: AlarmLabelFilter,
+): boolean =>
+  Object.entries(filter).every(
+    ([key, value]) => (labels?.[key] ?? null) === value,
+  );
+
+/** その区分に入っている値（重なりを除き、並べる）。 */
+export const alarmLabelValues = (
+  definitions: readonly AlarmDefinition[],
+  key: string,
+): string[] =>
+  [...new Set(definitions.flatMap((row) => row.labels?.[key] ?? []))].sort();
+
 /** 同じキー（大文字と小文字だけの違いも同じ）の項目。 */
 export const sameAlarmKey = <T extends { key: string }>(
   rows: readonly T[] | undefined,

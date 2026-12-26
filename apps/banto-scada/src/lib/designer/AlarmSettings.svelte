@@ -7,7 +7,13 @@
     newAlarmDefinition,
     type AlarmDefinition,
   } from "../alarms";
-  import { activeLabelKeys } from "../alarm-labels";
+  import {
+    activeLabelKeys,
+    ALARM_CLASS_LABEL,
+    alarmLabelValues,
+    matchesAlarmLabels,
+    type AlarmLabelFilter,
+  } from "../alarm-labels";
   import AlarmCsv from "./AlarmCsv.svelte";
   import AlarmLabels from "./AlarmLabels.svelte";
   import { alarmDefinitionFormValues } from "./forms/alarm-definition-form";
@@ -78,8 +84,11 @@
     guard(() => {
       const id = newId();
       const definition = newAlarmDefinition(project, kind, id);
-      if (oncommand({ type: "add-alarm-definition", definition }))
+      if (oncommand({ type: "add-alarm-definition", definition })) {
         selectedId = id;
+        // 足した警報は種別も区分も無いので、絞ったままだと一覧に出ない。
+        chosenFilter = {};
+      }
     });
   }
   function duplicate(id: string) {
@@ -98,9 +107,9 @@
   function remove(id: string) {
     guard(() => {
       // 次に選ぶ行は削除の前の一覧から決める（直後の props はまだ更新前のことがある）。
-      const at = definitions.findIndex((row) => row.id === id);
-      const rest = definitions.filter((row) => row.id !== id);
-      const next = rest[Math.min(at, rest.length - 1)]?.id ?? null;
+      const at = shownDefinitions.findIndex((row) => row.id === id);
+      const rest = shownDefinitions.filter((row) => row.id !== id);
+      const next = rest[Math.min(Math.max(at, 0), rest.length - 1)]?.id ?? null;
       if (!oncommand({ type: "remove-alarm-definition", definitionId: id }))
         return;
       selectedId = next;
@@ -144,8 +153,49 @@
   );
   const labelKeys = $derived(activeLabelKeys(project.alarms));
   /** ほかの警報で使っている、その区分の値。 */
-  const labelValues = (key: string) =>
-    [...new Set(definitions.flatMap((row) => row.labels?.[key] ?? []))].sort();
+  const labelValues = (key: string) => alarmLabelValues(definitions, key);
+  /** 一覧の絞り込みの選択肢。先頭は種別。 */
+  const filters = $derived([
+    ...(classes.length
+      ? [
+          {
+            key: ALARM_CLASS_LABEL,
+            name: "種別",
+            options: classes.map(({ key, name }) => [key, name]),
+          },
+        ]
+      : []),
+    ...labelKeys.map(({ key, name }) => ({
+      key,
+      name,
+      options: labelValues(key).map((value) => [value, value]),
+    })),
+  ]);
+  let chosenFilter = $state.raw<AlarmLabelFilter>({});
+  /** 無くなった項目と値の絞り込みは効かせない。 */
+  const filter = $derived(
+    Object.fromEntries(
+      filters.flatMap(({ key, options }) => {
+        const value = chosenFilter[key];
+        return value === null || options.some(([option]) => option === value)
+          ? [[key, value]]
+          : [];
+      }),
+    ) as AlarmLabelFilter,
+  );
+  /** 警報サーバーが受け付けなかった行は、絞り込んでいても見せる。 */
+  const shownDefinitions = $derived(
+    definitions.filter(
+      (row) => problemRows.has(row.id) || matchesAlarmLabels(row, filter),
+    ),
+  );
+  function chooseFilter(key: string, value: string) {
+    const { [key]: _, ...rest } = chosenFilter;
+    chosenFilter =
+      value === ""
+        ? rest
+        : { ...rest, [key]: value === "-" ? null : value.slice(1) };
+  }
   /** 種別を選んだとき、その種別の標準を欄に入れる。警報ごとに変えてよい。 */
   function chooseClass(
     event: Event & { currentTarget: HTMLSelectElement },
@@ -201,6 +251,32 @@
       {onsubmit}
     />
     <AlarmCsv {project} {disabled} {tags} settled={guard} edit={oncommand} />
+    {#if definitions.length && filters.length}
+      <div class="actions" role="group" aria-label="警報の定義の絞り込み">
+        {#each filters as { key, name, options } (key)}
+          {@const value = filter[key]}
+          <label
+            >{name}
+            <select
+              aria-label={`${name}で絞る`}
+              value={value === undefined
+                ? ""
+                : value === null
+                  ? "-"
+                  : `=${value}`}
+              onchange={(event) => chooseFilter(key, event.currentTarget.value)}
+              ><option value="">すべて</option
+              >{#each options as [option, text] (option)}<option
+                  value={`=${option}`}>{text}</option
+                >{/each}<option value="-">（なし）</option></select
+            ></label
+          >
+        {/each}
+        <span class="hint" data-alarm-filter-count
+          >{shownDefinitions.length} / {definitions.length} 件</span
+        >
+      </div>
+    {/if}
     {#if definitions.length}
       <div class="scroll">
         <table aria-label="警報の定義">
@@ -212,7 +288,7 @@
             ></thead
           >
           <tbody>
-            {#each definitions as row, index (row.id)}
+            {#each shownDefinitions as row (row.id)}
               {@const problems = problemRows.get(row.id)}
               <tr
                 data-alarm-id={row.id}
