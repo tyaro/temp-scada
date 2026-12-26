@@ -246,7 +246,8 @@ async fn history(
                      "observed_time_ms": 999, "source": "engine", "hub_id": "hub-x",
                      "kind": "acked", "alarm_id": "a1", "occurrence": "o1",
                      "recurrence": 2, "actor": "op1", "project_id": PROJECT,
-                     "project_revision": 1, "detail": { "note": "n" },
+                     "project_revision": 1, "labels": { "class": "major" },
+                     "detail": { "note": "n" },
                      "upstream_only": "dropped" }],
         "next_before": 12,
         "unknown_top": true

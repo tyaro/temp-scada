@@ -336,6 +336,12 @@ async fn the_history_query_passes_only_the_allowed_fields() {
         project: Some("p1".into()),
         before: Some(42),
         limit: Some(50),
+        labels: [
+            ("area".to_owned(), vec!["A 棟&1".to_owned()]),
+            ("class".to_owned(), vec!["major".into(), "minor".into()]),
+        ]
+        .into(),
+        label_missing: vec!["class".into()],
     };
     client.history(&query).await.unwrap();
     let seen = fake.seen();
@@ -351,11 +357,16 @@ async fn the_history_query_passes_only_the_allowed_fields() {
         ("project", "p1"),
         ("before", "42"),
         ("limit", "50"),
+        ("label.area", "A 棟&1"),
+        ("label.class", "major"),
+        ("label.class", "minor"),
+        ("label_missing", "class"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
     .collect();
     assert_eq!(pairs, expected);
+    assert_eq!(HistoryQuery::parse(&raw).unwrap(), query, "and back");
 
     client
         .history(&HistoryQuery {
@@ -365,6 +376,33 @@ async fn the_history_query_passes_only_the_allowed_fields() {
         .await
         .unwrap();
     assert_eq!(fake.seen()[1].query.as_deref(), Some("kind=acked"));
+}
+
+#[test]
+fn label_conditions_follow_the_upstream_rules() {
+    let long_key = format!("label.{}=a", "k".repeat(33));
+    let long_value = format!("label.area={}", "a".repeat(65));
+    let too_many = vec!["label.area=a"; 64].join("&") + "&label_missing=class";
+    for refused in [
+        "label.=a",
+        "label.1a=a",
+        "label.%E5%8C%BA=a",
+        "label.a%20b=a",
+        "label.area=",
+        "label_missing=",
+        "label_missing=a.b",
+        "labels=a",
+        &long_key,
+        &long_value,
+        &too_many,
+    ] {
+        assert!(HistoryQuery::parse(refused).is_err(), "{refused}");
+    }
+    let most = vec!["label.area=a"; 63].join("&") + "&label_missing=class";
+    assert!(HistoryQuery::parse(&most).is_ok());
+    // 64 characters, not bytes.
+    let value = "%E6%A3%9F".repeat(64);
+    assert!(HistoryQuery::parse(&format!("label.a_b-1={value}")).is_ok());
 }
 
 #[tokio::test]

@@ -8,7 +8,7 @@
 //! every enum the stream depends on has an `Unknown` fallback so a new value
 //! does not break the connection. `detail` and `value` stay raw JSON.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 /// `GET /api/v1/status` (no authentication).
@@ -142,6 +142,11 @@ pub struct OrderKey {
     pub seq: u64,
 }
 
+/// Keeps a `null` apart from a field that is not there (`None`).
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
+}
+
 /// One condition of the snapshot or a `change` (upstream `ConditionView`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Condition {
@@ -171,6 +176,14 @@ pub struct Condition {
     pub message: Option<String>,
     #[serde(default)]
     pub severity: Option<Severity>,
+    /// The classification keys of the definition applied now, as they came
+    /// (`{}`, `null`); absent from an alarm server without them.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub labels: Option<Value>,
 }
 
 /// `applied` of the snapshot and a `change`: the applied version.
@@ -395,6 +408,15 @@ pub struct EventRow {
     pub project_id: Option<String>,
     #[serde(default)]
     pub project_revision: Option<i64>,
+    /// The classification keys of the definition when the event was
+    /// written, as they came (`null`: not an alarm's event, or none);
+    /// absent from an alarm server without them.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub labels: Option<Value>,
     #[serde(default)]
     pub detail: Value,
 }
@@ -596,6 +618,34 @@ mod tests {
             })
         );
         assert_eq!(condition.severity, Some(Severity::High));
+    }
+
+    #[test]
+    fn labels_keep_absent_null_and_empty_apart() {
+        for labels in [
+            None,
+            Some(Value::Null),
+            Some(json!({})),
+            Some(json!({ "class": "major", "area": "A棟" })),
+        ] {
+            let mut condition =
+                json!({ "id": "a1", "display": "normal", "active": false, "acked": true });
+            let mut event =
+                json!({ "seq": 1, "event_id": "e1", "wall_time_ms": 1, "kind": "occurred" });
+            if let Some(labels) = &labels {
+                condition["labels"] = labels.clone();
+                event["labels"] = labels.clone();
+            }
+            let condition: Condition = serde_json::from_value(condition).unwrap();
+            let event: EventRow = serde_json::from_value(event).unwrap();
+            assert_eq!((&condition.labels, &event.labels), (&labels, &labels));
+            for out in [
+                serde_json::to_value(condition).unwrap(),
+                serde_json::to_value(event).unwrap(),
+            ] {
+                assert_eq!(out.get("labels"), labels.as_ref());
+            }
+        }
     }
 
     #[test]

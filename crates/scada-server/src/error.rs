@@ -193,6 +193,13 @@ pub enum ErrorCode {
     /// at once). Nothing was sent; switch the source first (#480 P6b-4a,
     /// alarm design §4, §7).
     AlarmSourceProvisional,
+    /// The list has `labels`, and the alarm server's version does not
+    /// support them (its snapshot has no history position); nothing was
+    /// sent (alarm labels design §5).
+    AlarmLabelsUnsupported,
+    /// The same, but whether it supports them could not be read; nothing
+    /// was sent.
+    AlarmLabelsUnconfirmed,
     /// The definitions applied on the alarm server are not the ones the
     /// translations are for; nothing was stored (#607 L5b).
     AlarmDefinitionsChanged,
@@ -277,6 +284,8 @@ impl ErrorCode {
             Self::AlarmUncertain => "alarm_uncertain",
             Self::AlarmSessionChanged => "alarm_session_changed",
             Self::AlarmSourceProvisional => "alarm_source_provisional",
+            Self::AlarmLabelsUnsupported => "alarm_labels_unsupported",
+            Self::AlarmLabelsUnconfirmed => "alarm_labels_unconfirmed",
             Self::AlarmDefinitionsChanged => "alarm_definitions_changed",
             Self::AlarmTranslationsChanged => "alarm_translations_changed",
             Self::ProvisionalUnackedRemain => "provisional_unacked_remain",

@@ -16,6 +16,12 @@
 //!   `definitions`; the takeover adds `from_project_id`), sent as given:
 //!   the server neither computes nor checks the hash (the alarm server
 //!   does). `If-Match` / `If-None-Match: *` pass through as given.
+//! - A list with `labels` in any definition goes only to an alarm server
+//!   whose snapshot, read again right before the send, has the history's
+//!   position (`docs/design/runtime/alarm-labels.md` §5): an older one takes
+//!   the labels but cannot list by them (`alarm_labels_unsupported`), and
+//!   one that could not be read is not known (`alarm_labels_unconfirmed`).
+//!   The mirror is not asked: it keeps its last state after a disconnect.
 //! - Nothing is sent again. No answer is `alarm_uncertain` (the result is
 //!   unknown: the terminal reads the definitions again); a 401 is
 //!   `alarm_session_expired`, a 403 `alarm_permission_denied`; every other
@@ -297,11 +303,13 @@ fn definitions_path(hub_id: &str, takeover: bool) -> Result<String, ServerError>
 
 /// The checks before an apply is sent (module doc): the connection of
 /// `connection_id`, the Hub id to name, nothing sent to any alarm server
-/// but the `status/detail` of that connection with the read key.
+/// but the `status/detail` (and, with `labels`, the snapshot) of that
+/// connection with the read key.
 async fn checked(
     shared: &Shared,
     connection_id: AlarmConnectionId,
     confirmed_hub: &str,
+    labels: bool,
 ) -> Result<(super::mirror::AlarmConnection, String), ServerError> {
     let connection = shared.alarm_connection_of(connection_id)?;
     source_is_alarm_server(shared)?;
@@ -316,9 +324,10 @@ async fn checked(
             ),
         ));
     }
-    let detail = AlarmServerClient::new(connection.target.clone())
+    let client = AlarmServerClient::new(connection.target.clone())
         .map_err(alarm_error)?
-        .with_timeout(SESSION_UPSTREAM_TIMEOUT)
+        .with_timeout(SESSION_UPSTREAM_TIMEOUT);
+    let detail = client
         .status_detail()
         .await
         // The read key's refusal is the mirror's too (like every read).
@@ -335,6 +344,9 @@ async fn checked(
             ))
         }
     }
+    if labels {
+        takes_labels(shared, connection.id, &client, &hub_id).await?;
+    }
     // The setting may have changed while the detail was read: the apply
     // goes only to the connection the screen read, while the source is
     // still the alarm server (switching the source keeps the connection's
@@ -348,6 +360,55 @@ async fn checked(
         ));
     }
     Ok((connection, hub_id))
+}
+
+/// Whether any definition of the list carries `labels`.
+fn any_labels(definitions: &[Value]) -> bool {
+    definitions.iter().any(|d| d.get("labels").is_some())
+}
+
+/// Reads the snapshot for the history's position, which only an alarm
+/// server that lists by `labels` gives (module doc). Never kept for the
+/// next apply.
+async fn takes_labels(
+    shared: &Shared,
+    connection_id: AlarmConnectionId,
+    client: &AlarmServerClient,
+    hub_id: &str,
+) -> Result<(), ServerError> {
+    let unconfirmed = |why: String| {
+        ServerError::new(
+            ErrorCode::AlarmLabelsUnconfirmed,
+            format!(
+                "whether the alarm server supports labels is not known ({why}); nothing was sent"
+            ),
+        )
+    };
+    let snapshot = client.snapshot().await.map_err(|e| {
+        let error = read_error(shared, connection_id, e);
+        // A refused key has its own way out; any other failure leaves the
+        // version unknown.
+        match error.code {
+            ErrorCode::AlarmKeyInvalid => error,
+            _ => unconfirmed(error.message),
+        }
+    })?;
+    match snapshot.hub_id.as_deref() {
+        Some(alarm_hub) if same_hub_id(alarm_hub, hub_id) => {}
+        alarm_hub => {
+            return Err(unconfirmed(format!(
+                "its snapshot is of the Hub {}",
+                alarm_hub.unwrap_or("(none)")
+            )))
+        }
+    }
+    if snapshot.history().is_none() {
+        return Err(ServerError::new(
+            ErrorCode::AlarmLabelsUnsupported,
+            "this version of the alarm server does not support labels; nothing was sent",
+        ));
+    }
+    Ok(())
 }
 
 /// `alarm_source_provisional` unless the alarm source is the alarm server.
@@ -372,16 +433,18 @@ pub(super) fn relayed_hub(shared: &Shared) -> Result<String, ServerError> {
 }
 
 /// Sends the checked request once and reads its 200.
+#[allow(clippy::too_many_arguments)]
 async fn send(
     shared: &Shared,
     connection_id: AlarmConnectionId,
     confirmed_hub: &str,
+    labels: bool,
     token: &AlarmSessionToken,
     takeover: bool,
     headers: Vec<(reqwest::header::HeaderName, String)>,
     body: Vec<u8>,
 ) -> Result<AlarmDefinitionsApplied, ServerError> {
-    let (connection, hub_id) = checked(shared, connection_id, confirmed_hub).await?;
+    let (connection, hub_id) = checked(shared, connection_id, confirmed_hub, labels).await?;
     let path = definitions_path(&hub_id, takeover)?;
     let method = if takeover {
         reqwest::Method::POST
@@ -454,6 +517,7 @@ pub(crate) async fn put(
         shared,
         request.connection_id,
         &request.hub_id,
+        any_labels(&request.definitions),
         token,
         false,
         vec![header],
@@ -483,6 +547,7 @@ pub(crate) async fn takeover(
         shared,
         request.connection_id,
         &request.hub_id,
+        any_labels(&request.definitions),
         token,
         true,
         vec![(reqwest::header::IF_MATCH, request.if_match.clone())],
