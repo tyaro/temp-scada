@@ -10,11 +10,17 @@ if (($WindowsCredential -or $CredentialRestart) -and (($WindowsCredential -and $
 }
 $ind = (Resolve-Path -LiteralPath $Industrial).Path.Replace('\','/')
 $scada = (Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path.Replace('\','/')
-$rev = "e1db60985d4ba0e6b51294d8186dc5e43ba28425"
-if ((git -C $ind rev-parse HEAD) -ne $rev) { throw "Expected banto-industrial $rev" }
+# v0.3.0-alpha.12 keeps the classes; v0.3.0-alpha.11 is the release before it.
+$revs = @{
+    'e9429228c5a0dcf433c9955a5a1474aba5cbbc2c' = 'i8-acceptance'
+    '134255df814d321eb92a84092be58a84e2cf199f' = 'i8-acceptance-alpha11'
+}
+$rev = git -C $ind rev-parse HEAD
+if (!$revs.ContainsKey("$rev")) { throw "Expected banto-industrial $($revs.Keys -join ' or ')" }
+$env:I8_ALARM_CLASSES = if ($rev.StartsWith('e9429228')) { '1' } else { '0' }
 $changes = git -C $ind status --porcelain
 if ($LASTEXITCODE -ne 0 -or $changes) { throw "Expected a clean banto-industrial checkout" }
-$dir = "$scada/target/i8-acceptance"
+$dir = "$scada/target/$($revs["$rev"])"
 $tests = "$ind/apps/banto-alarm-server/core/tests"
 New-Item -ItemType Directory -Force "$dir/src" | Out-Null
 # Cargo releases its build lock before running the test executable. Hold
@@ -39,7 +45,7 @@ try {
     $issuer = (Get-Content -Raw "$tests/issuer/mod.rs").Replace('../../banto-hub/core/migrations-sqlite',$migrations)
     Set-Content -Encoding utf8NoBOM "$dir/src/issuer.rs" $issuer
     $mirror = "#[path = `"$scada/apps/banto-scada/src-tauri/src/server_alarm.rs`"] #[allow(dead_code)] mod runtime_mirror;"
-    $parts = foreach ($name in 'acceptance','recovery','sessions','buzzer','restart','desktop','release_editor','definitions','switching') {
+    $parts = foreach ($name in 'acceptance','recovery','sessions','buzzer','restart','desktop','release_editor','definitions','labels','switching') {
         Get-Content -Raw -LiteralPath "$PSScriptRoot/$name.rs"
     }
     Set-Content -Encoding utf8NoBOM "$dir/src/lib.rs" ("#![cfg(test)]`n" + $plant + "`n" + $mirror + "`n" + ($parts -join "`n"))
@@ -84,7 +90,7 @@ try {
         $env:I8_PEER = $PeerIP
         cargo @argsList -- --exact --ignored --nocapture i8_lan_acceptance
     } elseif ($ListenIP -or $PeerIP) { throw "Specify both addresses" }
-    else { cargo @argsList -- --exact i8_scada_acceptance i8_recovery_acceptance i8_sessions_acceptance i8_buzzer_acceptance i8_restart_acceptance i8_definition_acceptance i8_switching_acceptance --test-threads=1 }
+    else { cargo @argsList -- --exact i8_scada_acceptance i8_recovery_acceptance i8_sessions_acceptance i8_buzzer_acceptance i8_restart_acceptance i8_definition_acceptance i8_labels_acceptance i8_switching_acceptance --test-threads=1 }
     exit $LASTEXITCODE
 } finally {
     $lock.Dispose()

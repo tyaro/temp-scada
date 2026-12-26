@@ -14,9 +14,9 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-IND = ROOT.parent / "banto-industrial"
+IND = Path(os.environ.get("I8_INDUSTRIAL", ROOT.parent / "banto-industrial")).resolve()
 TARGET = ROOT / "target" / "i8-hosts"
-REV = "e1db60985d4ba0e6b51294d8186dc5e43ba28425"
+REV = "e9429228c5a0dcf433c9955a5a1474aba5cbbc2c"  # v0.3.0-alpha.12
 HOSTS = ("banto-hub", "banto-alarm-server")
 LOOPBACK = "127.0.0.1"
 
@@ -118,7 +118,8 @@ def run_hosts(root):
         print("PASS loopback listeners, separate databases, Hub 401 and Alarm 200", flush=True)
         probe_env = dict(env, I8_ALARM_PID=str(children[1].pid), I8_ALARM_PORT=str(ports[1]))
         runner = Path(__file__).with_name("run.ps1")
-        report = sp.check_output(["pwsh", "-NoProfile", "-File", runner, "-HostProbe"],
+        report = sp.check_output(["pwsh", "-NoProfile", "-File", runner,
+                                  "-Industrial", IND, "-HostProbe"],
                                  cwd=ROOT, env=probe_env)
         if b"1 passed" not in report:
             raise RuntimeError("SCADA probe did not run")
@@ -146,6 +147,9 @@ if __name__ == "__main__":
     if sys.platform != "win32":
         sys.exit("Requires Windows")
     if sys.argv[1:] == ["--private-console"]:
+        # A shell that ignores Ctrl-C passes that on, and the hosts never stop.
+        if not ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False):
+            raise ctypes.WinError()
         with tempfile.TemporaryDirectory(prefix="i8-hosts-") as directory:
             run_hosts(Path(directory))
         print("PASS both hosts exited normally and temporary data removed")

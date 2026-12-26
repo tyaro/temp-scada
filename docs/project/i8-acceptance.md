@@ -1,16 +1,46 @@
 # 共通認証と警報 ACK の結合試験
 
+## 種別・表・区分の受入（#480 L6、2026-12-27）
+
+[警報の種別・表・区分](../design/runtime/alarm-labels.md)を、対応版の警報サーバー banto-industrial `v0.3.0-alpha.12`（`e9429228`）と、その前の `v0.3.0-alpha.11`（`134255df`）で確かめる。下の I8g と同じ土台（模擬 PLC・Hub・警報サーバー・scada-server・登録端末をループバックでつなぎ、DB は一時領域）に `labels.rs` を足した。稼働中のサービスとその DB には触れない。
+
+上流は、隣のチェックアウトを切り替えずに複製して使う。
+
+```powershell
+git clone --no-hardlinks --branch v0.3.0-alpha.12 ../banto-industrial target/l6/industrial-alpha12
+```
+
+```powershell
+pwsh -NoProfile -File scripts/i8-acceptance/run.ps1 -Industrial target/l6/industrial-alpha12
+```
+
+alpha.11 も同じ形で複製して指定できる（組み立て先は分かれる）。初回の組み立ては 1 つの版で 6〜7 分、試験は約 2 分。
+
+2026-12-27 に MSI-A13 で合格。alpha.12 は標準の 8 件すべて、alpha.11 は `i8_scada_acceptance`・`i8_definition_acceptance`・`i8_labels_acceptance` の 3 件。`hosts.py`（I8ab）も alpha.12 の実行ファイルで合格した。どちらもソースからの debug ビルドで、公開された exe そのものではない。
+
+`i8_labels_acceptance` で確かめたこと:
+
+- **適用と hash**: `labels` のある定義がそのまま保存され、警報サーバーの hash と一致する。種別を使わない Project は、どちらの版にも今までどおり適用できる。
+- **alpha.11**: 履歴の位置が無い。`labels` のある適用は `alarm_labels_unsupported` で断り、適用中の定義は変わらない。一覧と履歴は今までどおり読める。
+- **表の条件**: 1 つの種別・複数の種別・種別の無い行・その組合せ・区分との AND・完全一致。警報でない出来事は混ざらない。
+- **履歴の位置**: 写しの位置の次の番号から、配信の出来事が抜けも重なりもなく続く。後からつないだ端末の写しも、そこまでの位置を持つ。
+- **切断と再起動**: 切断の間に 108 件が起き、警報サーバーを同じ接続先で再起動した後も、設定を変えずに写しが戻り、履歴の id は同じ。表ごとに 7 件ずつ読んだ頁が、全件から選んだものと一致する。再起動の後も `labels` のある適用ができる。
+- **起きている間の種別の変更**: 同じ発生回が未確認のまま残り、端末から ACK できる。過去の行は当時の種別のまま引ける。
+- 警報サーバーに届かない間の適用は `alarm_unreachable` で断る。
+
+この試験は server と警報サーバーの間を見る。画面（窓・置いた一覧・ブラウザの運転端末）、同じ接続先での alpha.12 → alpha.11 の切り戻し、DB の移行と復元、読み上げは含まない。残りは[実機での確認と残課題](open-verification.md#実機で確かめること)。
+
 ## I8g（2026-12-12）
 
-PowerShell 7、Rust、取得済みの Cargo 依存と、作業ツリーがクリーンな隣接リポジトリ banto-industrial（e1db60985d4ba0e6b51294d8186dc5e43ba28425）を使う。
+PowerShell 7、Rust、取得済みの Cargo 依存と、作業ツリーがクリーンな隣接リポジトリ banto-industrial を使う。2026-12-27 から `v0.3.0-alpha.12`（`e9429228`）か `v0.3.0-alpha.11`（`134255df`）に固定する（それまでの記録は `e1db6098`）。
 
 ```powershell
 pwsh -NoProfile -File scripts/i8-acceptance/run.ps1
 ```
 
-別の場所なら同じドライブのチェックアウトを `-Industrial` で指定する。`-BuildOnly` はコンパイルまで。上流の非公開テスト用 Plant と同じモジュールに試験を組み込み、`target/i8-acceptance` でオフラインビルドする。上流のソースは変更しない。合格時は `i8_scada_acceptance`、`i8_recovery_acceptance`、`i8_definition_acceptance`、`i8_switching_acceptance` が各 1 件成功する。Windows では実行中の試験用 exe を再ビルドできないため、同じチェックアウトの試験は 1 つずつ起動する。同時に起動すると後から来た処理が `run.lock` の取得時に中止する。
+別の場所なら同じドライブのチェックアウトを `-Industrial` で指定する。`-BuildOnly` はコンパイルまで。上流の非公開テスト用 Plant と同じモジュールに試験を組み込み、`target/i8-acceptance` でオフラインビルドする。上流のソースは変更しない。合格時は `i8_scada_acceptance`、`i8_recovery_acceptance`、`i8_definition_acceptance`、`i8_labels_acceptance`、`i8_switching_acceptance` などの標準の 8 件が成功する。Windows では実行中の試験用 exe を再ビルドできないため、同じチェックアウトの試験は 1 つずつ起動する。同時に起動すると後から来た処理が `run.lock` の取得時に中止する。
 
-模擬 PLC、Hub、警報サーバー、Banto v13 の発行元、SCADA、登録端末をループバックで接続する。発行元の HTTPS は試験用ルーターで提供し、参加資格情報は test-support でメモリに渡す。DB は一時領域に置き、OS の資格情報ストアや稼働サービスを使わない。
+模擬 PLC、Hub、警報サーバー、Banto の発行元（固定した banto-industrial と同じ v14）、SCADA、登録端末をループバックで接続する。発行元の HTTPS は試験用ルーターで提供し、参加資格情報は test-support でメモリに渡す。DB は一時領域に置き、OS の資格情報ストアや稼働サービスを使わない。
 
 - 機器操作権限と発行元の sub を照合し、ACK 権限のない利用者を拒否する。
 - 発報・復帰・確認を 2 回行い、個人と未ログイン閲覧者の表示名、登録端末名、個人 ID の有無を照合する。配信にない source と hub_id は履歴で確認する。
@@ -406,11 +436,11 @@ Windows、Python 3.11 以降、PowerShell 7（`Get-NetTCPConnection` が利用�
 python scripts/i8-acceptance/hosts.py
 ```
 
-1. industrial `e1db6098` の `banto-hub` と `banto-alarm-server` をオフラインで `target/i8-hosts` にビルドし、各 exe の SHA-256 を出力する。インストール済みの exe を使わない。
+1. industrial `v0.3.0-alpha.12`（場所は環境変数 `I8_INDUSTRIAL`、無ければ隣）の `banto-hub` と `banto-alarm-server` をオフラインで `target/i8-hosts` にビルドし、各 exe の SHA-256 を出力する。インストール済みの exe を使わない。
 2. 同じ対話ユーザーの専用コンソールで一時ルートを作る。Hub は `BANTO_HUB_ROOT` とプロファイル `i8`、警報サーバーは `--data-dir` と `--config` で分離する。`--allow-unprotected-place` は秘密も接続先もない使い捨ての警報 DB に限定する。
 3. 新しい DB 2 個と、各プロセスが所有するループバック待受を照合する。`GET /api/v1/status` は資格なしで Hub が 401、警報サーバーが 200 かつ `not_applied` になる。
 4. `run.ps1 -HostProbe` は警報側の PID、ポート、exe を再確認する。別の一時プロファイルで scada-server と登録端末を起動し、未発行のダミー値で購読する。`alarm_key_invalid` になり、警報の写しが最新扱いされないことを確認する。
-5. 専用コンソールのプロセスを照合し、Ctrl-C で両ホストを終了する。正常終了と一時領域の削除まで確認する。ビルド成果物は再利用する。
+5. 専用コンソールのプロセスを照合し、Ctrl-C で両ホストを終了する。起動元のシェルが Ctrl-C を無視する設定だと子にも引き継がれて止まらないので、先に解く。正常終了と一時領域の削除まで確認する。ビルド成果物は再利用する。
 
 2026-12-13 に MSI-A13 で合格。両ホストは `0.3.0-alpha.7`。この構成で確認したのは各ホストの応答と SCADA から警報サーバーへの拒否経路。Hub への参加、タグ購読、個人 ACK は[配備済みサービスの受入](i8-service-acceptance.md)に残る。
 
