@@ -45,8 +45,8 @@
     title: string;
     /** その言語。分からなければ空。 */
     titleLang?: DisplayLocale | "";
-    /** 理由と件数も入らない枠で、代わりに出す一言（重いものを先に）。 */
-    brief: string;
+    /** 理由と件数も入らない枠で、代わりに出す一言（重いものを先に）。複数なら、間で折り返す。 */
+    brief: string | readonly string[];
     engineRow: string | null;
     notices: readonly string[];
     /** 変わったら大きさを決め直すもの（行など）。 */
@@ -150,7 +150,7 @@
     data-event-list={shape.source}
   >
     <p class="brief" bind:this={briefly} role="status" data-event-list-brief>
-      {brief}
+      {#each [brief].flat() as part (part)}<span>{part}</span>{" "}{/each}
     </p>
     <div class="head" bind:this={head}>
       <header>
@@ -317,6 +317,9 @@
     padding: 0 0.2em;
     font-weight: 700;
     line-height: 1.5;
+  }
+  .brief span {
+    display: inline-block;
     white-space: nowrap;
   }
 </style>

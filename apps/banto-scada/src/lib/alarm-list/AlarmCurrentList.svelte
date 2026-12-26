@@ -19,6 +19,7 @@
     alarmLabelViewOf,
     alarmOriginalLang,
     alarmTableName,
+    alarmViewApplied,
     alarmViewProjectId,
     alarmViewBlink,
   } from "../alarm-view-state.svelte";
@@ -57,14 +58,18 @@
     shape.table && !sample ? alarmLabelViewOf(locale).tables : [],
   );
   const table = $derived(tables.find(({ id }) => id === shape.table));
-  /** 種別が分からず表に分けられない。黙って隠さず、すべての警報を出す。 */
-  const unsplit = $derived(!!shape.table && !sample && !table);
+  /**
+   * 種別が分からず表に分けられない。黙って隠さず、すべての警報を出す。警報が 0 件でも
+   * 知らせる（指定した表が 0 件なのか、分けていないのかを見分けるため）。
+   */
+  const unsplit = $derived(
+    !!shape.table && !sample && !table && alarmViewApplied(),
+  );
   const current: AlarmListCurrent = $derived({
     ...all,
-    notices:
-      unsplit && all.rows.length
-        ? [...all.notices, m.event_list_unsplit({}, { locale: ui })]
-        : all.notices,
+    notices: unsplit
+      ? [...all.notices, m.event_list_unsplit({}, { locale: ui })]
+      : all.notices,
     rows: table
       ? all.rows.filter((row) => inAlarmTable(row.labels, table, tables))
       : all.rows,
@@ -148,13 +153,21 @@
     void ack.send(false);
   }
 
-  /** 理由と件数も入らない枠で、代わりに出す一言（重いものを先に）。 */
+  /**
+   * 理由と件数も入らない枠で、代わりに出す一言（重いものを先に）。ほかの表の未確認は、
+   * この表の未確認・評価不能と並べて残す。
+   */
   const brief = $derived.by(() => {
     if (sample) return "枠が小さすぎます";
     if (!counted) return m.event_list_brief_unmonitored({}, { locale: ui });
-    if (unacked) return m.event_list_brief_unacked({}, { locale: ui });
-    if (unevaluated) return m.event_list_brief_unevaluated({}, { locale: ui });
-    if (elsewhere) return m.event_list_brief_elsewhere({}, { locale: ui });
+    const others = elsewhere
+      ? [m.event_list_brief_elsewhere({}, { locale: ui })]
+      : [];
+    if (unacked)
+      return [m.event_list_brief_unacked({}, { locale: ui }), ...others];
+    if (unevaluated)
+      return [...others, m.event_list_brief_unevaluated({}, { locale: ui })];
+    if (elsewhere) return others;
     if (current.notices.length)
       return m.event_list_brief_notice({}, { locale: ui });
     if (alarms.length) return m.event_list_brief_active({}, { locale: ui });

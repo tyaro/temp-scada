@@ -113,6 +113,11 @@ export function alarmLabelViewOf(
   );
 }
 
+/** 適用中の定義が分かっているか。分からない間は、出せる警報も無い。 */
+export function alarmViewApplied(): boolean {
+  return !!snapshot?.applied;
+}
+
 /** Project の表の名前（編集画面の見本）。 */
 export function alarmTableName(id: string): string | undefined {
   return settings?.tables?.find((table) => table.id === id)?.name;

@@ -2351,9 +2351,8 @@ test("the tables split the current alarms, and the unacknowledged ones not shown
   await expect.poll(() => shownRows(page)).toHaveLength(5);
 });
 
-test("a list on the screen shows its table, counts the unacknowledged ones elsewhere, and is not split without the classes", async ({
-  page,
-}) => {
+/** 「故障」の表を出す一覧を置いた Project。 */
+function tabledPart(size: { width: number; height: number }) {
   const value = labelledProject();
   value.screens
     .find((screen: { id: string }) => screen.id === START)
@@ -2362,8 +2361,7 @@ test("a list on the screen shows its table, counts the unacknowledged ones elsew
       order: 995,
       x: 40,
       y: 40,
-      width: 720,
-      height: 240,
+      ...size,
       rotation: 0,
       shape: {
         type: "eventList",
@@ -2374,7 +2372,50 @@ test("a list on the screen shows its table, counts the unacknowledged ones elsew
         style: { fontSize: 16 },
       },
     });
-  await openPreview(page, value);
+  return value;
+}
+
+test("a small list keeps the unacknowledged ones of the other tables in its few words", async ({
+  page,
+}) => {
+  await openPreview(page, tabledPart({ width: 80, height: 40 }));
+  const brief = page.locator("[data-event-list-brief]");
+  const other = labelled("p1", "active_unacked", 4, { class: "process" });
+  const own = labelled("m1", "active_unacked", 5, { class: "major" });
+  const quiet = { ...own, display: "active_acked", acked: true };
+  const inside = () =>
+    page.locator("[data-event-list]").evaluate((frame) => {
+      const box = frame.getBoundingClientRect();
+      return [...frame.querySelectorAll("[data-event-list-brief] span")].every(
+        (part) => {
+          const { right, bottom } = part.getBoundingClientRect();
+          return right <= box.right + 1 && bottom <= box.bottom + 1;
+        },
+      );
+    });
+  for (const [conditions, words] of [
+    [
+      [own, other],
+      ["未確認あり", "ほかに未確認"],
+    ],
+    [
+      [{ ...quiet, unavailable: "bad" }, other],
+      ["ほかに未確認", "評価不能あり"],
+    ],
+    [[quiet, other], ["ほかに未確認"]],
+    [[own], ["未確認あり"]],
+  ] as const) {
+    await setSnapshot(page, labelledSnapshot([...conditions]));
+    await expect(brief.locator("span")).toHaveText([...words]);
+    await expect(brief).toBeVisible();
+    await expect.poll(inside).toBe(true);
+  }
+});
+
+test("a list on the screen shows its table, counts the unacknowledged ones elsewhere, and is not split without the classes", async ({
+  page,
+}) => {
+  await openPreview(page, tabledPart({ width: 720, height: 240 }));
   const conditions = [
     labelled("m1", "active_unacked", 5, { class: "major" }),
     labelled("p1", "active_unacked", 4, { class: "process" }),
@@ -2404,16 +2445,24 @@ test("a list on the screen shows its table, counts the unacknowledged ones elsew
   expect(await shownRows(page)).toEqual(["m1", "n1"]);
   await page.keyboard.press("Escape");
 
-  // 種別を持たない版へ戻ったら、隠さずに全部を出して知らせる。
+  // 種別を持たない版へ戻ったら、0 件のうちから知らせ、隠さずに全部を出す。
+  const unsplit = part.getByText("表に分けずにすべての警報を出しています");
+  await setSnapshot(page, snapshot([]));
+  await expect(unsplit).toBeVisible();
+  await expect(part.locator("[data-event-list-count]")).toHaveText(
+    "警報 0 件（未確認 0 件）",
+  );
   await setSnapshot(page, snapshot(conditions));
   await expect.poll(names).toEqual(["m1", "p1", "p2", "n1"]);
   await expect(part.locator("[data-event-list-title]")).toHaveText(
     "警報の一覧",
   );
   await expect(part.locator("[data-event-list-elsewhere]")).toHaveCount(0);
-  await expect(
-    part.getByText("表に分けずにすべての警報を出しています"),
-  ).toBeVisible();
+  await expect(unsplit).toBeVisible();
+  // 対応版へ戻れば、また表に分ける。
+  await setSnapshot(page, labelledSnapshot(conditions));
+  await expect.poll(names).toEqual(["m1", "n1"]);
+  await expect(unsplit).toHaveCount(0);
 });
 
 test("a table of events asks for its classes, follows them, and leads to the unacknowledged alarm", async ({
