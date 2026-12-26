@@ -72,6 +72,11 @@ import { templateEquipmentColumns } from "./template-equipment";
 import { screenTemplateFormCommand } from "./forms/screen-template-form";
 import { operatorFrameFormCommand } from "./forms/operator-frame-form";
 import { alarmDefinitionFormCommand } from "./forms/alarm-definition-form";
+import {
+  alarmLabelAddCommand,
+  alarmLabelNameCommand,
+} from "./forms/alarm-label-form";
+import { activeLabelKeys } from "../alarm-labels";
 import { automationFormCommand } from "./forms/automation-form";
 import {
   projectFormCommand,
@@ -115,6 +120,8 @@ export const COMMAND_FORM_KINDS = [
   "project",
   "operator-frame",
   "alarm-definition",
+  "alarm-label-add",
+  "alarm-label-name",
   "automation",
   "screen",
   "screen-template",
@@ -387,8 +394,18 @@ export const FORM_COMMANDS: Record<CommandFormKind, FormCommandHandler> = {
         ? c.catalogSelection.catalog.tags
         : undefined,
       c.project.localization?.defaultLocale === "en" ? "ja" : "en",
+      activeLabelKeys(c.project.alarms).map(({ key }) => key),
     );
   },
+  "alarm-label-add": (form, data) =>
+    alarmLabelAddCommand(data, form.dataset.target),
+  "alarm-label-name": (form, data, c) =>
+    alarmLabelNameCommand(
+      data,
+      form.dataset.target,
+      form.dataset.key,
+      c.project.alarms,
+    ),
   automation: (form, data, c) => {
     const base = c.project.automations?.find(
       (row) => row.id === form.dataset.automationId,

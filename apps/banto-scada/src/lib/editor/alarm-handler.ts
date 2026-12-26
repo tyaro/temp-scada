@@ -4,6 +4,7 @@ import {
   normalizeAlarms,
   uniqueAlarmName,
 } from "../alarms";
+import { applyAlarmLabelEdit } from "../alarm-labels";
 import { enableProjectTranslation } from "../screen-localization";
 import type { Project } from "../project";
 import { validateAlarmBadgeTarget } from "../alarm-badge";
@@ -20,7 +21,8 @@ type AlarmCommand = Extract<
       | "duplicate-alarm-definition"
       | "remove-alarm-definition"
       | "import-alarm-definitions"
-      | "set-alarm-blink";
+      | "set-alarm-blink"
+      | "edit-alarm-labels";
   }
 >;
 
@@ -85,6 +87,9 @@ export function applyAlarmCommand(next: Project, command: AlarmCommand): void {
       break;
     case "set-alarm-blink":
       alarms.blinkUnacked = command.blinkUnacked;
+      break;
+    case "edit-alarm-labels":
+      applyAlarmLabelEdit(alarms, command.edit);
       break;
   }
   const normalized = normalizeAlarms(alarms);

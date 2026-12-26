@@ -7,7 +7,9 @@
     newAlarmDefinition,
     type AlarmDefinition,
   } from "../alarms";
+  import { activeLabelKeys } from "../alarm-labels";
   import AlarmCsv from "./AlarmCsv.svelte";
+  import AlarmLabels from "./AlarmLabels.svelte";
   import { alarmDefinitionFormValues } from "./forms/alarm-definition-form";
   import { newId } from "../editor/model-helpers";
   import type { Project } from "../project";
@@ -137,6 +139,30 @@
     }
     onsubmit(event);
   }
+  const classes = $derived(
+    (project.alarms?.classes ?? []).filter((row) => !row.retired),
+  );
+  const labelKeys = $derived(activeLabelKeys(project.alarms));
+  /** ほかの警報で使っている、その区分の値。 */
+  const labelValues = (key: string) =>
+    [...new Set(definitions.flatMap((row) => row.labels?.[key] ?? []))].sort();
+  /** 種別を選んだとき、その種別の標準を欄に入れる。警報ごとに変えてよい。 */
+  function chooseClass(
+    event: Event & { currentTarget: HTMLSelectElement },
+    kind: AlarmDefinition["source"]["kind"],
+  ) {
+    const { form, value } = event.currentTarget;
+    const chosen = classes.find((row) => row.key === value);
+    if (!form || !chosen) return;
+    const set = (name: string, text: string) =>
+      ((form.elements.namedItem(name) as HTMLSelectElement).value = text);
+    if (kind === "bit") set("severity", chosen.severity);
+    const auto = chosen.ackMode === "autoOnReturn";
+    set("ackMode", auto ? "manual" : chosen.ackMode);
+    set("autoReturn", auto ? "yes" : "no");
+    // 欄を直接変えたので、未適用の入力を数え直させる。
+    form.dispatchEvent(new Event("input"));
+  }
   const kindLabel = (row: AlarmDefinition) =>
     row.source.kind === "bit" ? "bit" : "しきい値";
 </script>
@@ -165,6 +191,15 @@
         >bit の警報を追加</button
       >
     </div>
+    <AlarmLabels
+      {project}
+      {generation}
+      {drafts}
+      {disabled}
+      settled={guard}
+      {oncommand}
+      {onsubmit}
+    />
     <AlarmCsv {project} {disabled} {tags} settled={guard} edit={oncommand} />
     {#if definitions.length}
       <div class="scroll">
@@ -230,7 +265,10 @@
       {#key `${generation}:${row.id}`}
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions (フォーム内のIME確定をsubmitへ流さない) -->
         <form
-          use:drafts.track={alarmDefinitionFormValues(row)}
+          use:drafts.track={alarmDefinitionFormValues(
+            row,
+            labelKeys.map(({ key }) => key),
+          )}
           data-editor-form="alarm-definition"
           data-alarm-id={row.id}
           aria-label="警報の定義の詳細"
@@ -278,6 +316,39 @@
               {disabled}
             /></label
           >
+          {#if classes.length}
+            <label class="banto-field banto-field--stacked"
+              ><span class="banto-field-label">種別</span><select
+                class="banto-field-control"
+                name="labels.class"
+                aria-label="種別"
+                {disabled}
+                onchange={(event) => chooseClass(event, row.source.kind)}
+                ><option value="">なし</option
+                >{#each classes as item (item.key)}<option value={item.key}
+                    >{item.name}</option
+                  >{/each}</select
+              ></label
+            >
+            <p class="hint">
+              種別を選ぶと、{row.source.kind === "bit" ? "重要度と ACK" : "ACK"} にその種別の標準が入ります。
+            </p>
+          {/if}
+          {#each labelKeys as item (item.key)}
+            <label class="banto-field banto-field--stacked"
+              ><span class="banto-field-label">{item.name}（区分）</span><input
+                class="banto-field-control"
+                name={`labels.${item.key}`}
+                maxlength="64"
+                list={`${listId}-${item.key}`}
+                {disabled}
+              /></label
+            >
+            <datalist id={`${listId}-${item.key}`}
+              >{#each labelValues(item.key) as value (value)}<option {value}
+                ></option>{/each}</datalist
+            >
+          {/each}
           {#if row.source.kind === "threshold"}
             {#each ALARM_LIMIT_KEYS as key (key)}
               {@const label = key.toUpperCase()}

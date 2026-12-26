@@ -48,13 +48,31 @@ function delay(data: Fields, key: string, label: string) {
   return value;
 }
 
-/** 詳細フォームの値を、検査を通る形の定義のコマンドにする。種類・有効・種別と区分は `base` のまま。 */
+/** 種別と区分の欄。空なら値を持たない。欄が無い（送られない）ものは今の値のまま。 */
+function labelValues(
+  data: Fields,
+  current: Record<string, string> | undefined,
+  labelKeys: readonly string[],
+) {
+  const labels = { ...current };
+  for (const key of ["class", ...labelKeys]) {
+    if (data.get(`labels.${key}`) === null) continue;
+    const value = text(data, `labels.${key}`);
+    if (value) labels[key] = value;
+    else delete labels[key];
+  }
+  return labels;
+}
+
+/** 詳細フォームの値を、検査を通る形の定義のコマンドにする。種類と有効は `base` のまま。 */
 export function alarmDefinitionFormCommand(
   data: Fields,
   base: AlarmDefinition,
   tags?: readonly { externalName: string; type: string }[],
   /** 訳の言語（Project の既定でない側）。 */
   locale: Locale = "en",
+  /** 使っている区分の項目のキー。 */
+  labelKeys: readonly string[] = [],
 ): EditCommand {
   const name = text(data, "name");
   if (!name) throw new Error("警報の名前を入力してください");
@@ -126,7 +144,8 @@ export function alarmDefinitionFormCommand(
     if (text(data, "autoReturn") === "yes") definition.ackMode = "autoOnReturn";
     if (text(data, "ackOnSilence") === "yes") definition.ackOnSilence = true;
   }
-  if (base.labels) definition.labels = { ...base.labels };
+  const labels = labelValues(data, base.labels, labelKeys);
+  if (Object.keys(labels).length) definition.labels = labels;
   if (tags) validateAlarmTagType(definition, tags);
   return { type: "update-alarm-definition", definition };
 }
@@ -137,6 +156,8 @@ const only = (translations?: Partial<Record<Locale, string>>) =>
 /** 詳細フォームの確定値（drafts.track に渡す）。 */
 export function alarmDefinitionFormValues(
   definition: AlarmDefinition,
+  /** 使っている区分の項目のキー。 */
+  labelKeys: readonly string[] = [],
 ): Record<string, string> {
   const values: Record<string, string> = {
     name: definition.name,
@@ -151,6 +172,8 @@ export function alarmDefinitionFormValues(
     autoReturn: definition.ackMode === "autoOnReturn" ? "yes" : "no",
     ackOnSilence: definition.ackOnSilence ? "yes" : "no",
   };
+  for (const key of ["class", ...labelKeys])
+    values[`labels.${key}`] = definition.labels?.[key] ?? "";
   if (definition.source.kind === "threshold") {
     for (const key of ALARM_LIMIT_KEYS) {
       const limit = definition.source.limits[key];
