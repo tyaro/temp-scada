@@ -1,5 +1,6 @@
 import type { AlarmSnapshot } from "./alarm-mirror";
-import type { AlarmClass, AlarmDefinition } from "./alarms";
+import type { AlarmDefinition, AlarmSettings } from "./alarms";
+import { alarmLabelView, type AlarmLabelView } from "./alarm-tables";
 import type { DisplayLocale } from "./localization.svelte";
 import type { AlarmOverride } from "./provisional-gate";
 import { alarmConditionView, type AlarmView } from "./alarm-view";
@@ -25,7 +26,7 @@ let projectRevision = $state.raw(0);
 let originalLocale = $state.raw<DisplayLocale>("ja");
 let blinkUnacked = $state.raw(false);
 let definitions = $state.raw<readonly AlarmDefinition[]>([]);
-let classes = $state.raw<readonly AlarmClass[]>([]);
+let settings = $state.raw<AlarmSettings | undefined>();
 /** Engine の状態の代わりに帯へ出すもの（切替の保留など、#480 P6b-5b）。 */
 let override = $state.raw<AlarmOverride | null>(null);
 
@@ -44,18 +45,14 @@ export function setAlarmViewReadError(next: string | null): void {
 export function setAlarmViewProject(project: {
   manifest: { projectId: string; projectRevision: number };
   localization?: { defaultLocale: DisplayLocale };
-  alarms?: {
-    blinkUnacked?: boolean;
-    definitions: readonly AlarmDefinition[];
-    classes?: readonly AlarmClass[];
-  };
+  alarms?: AlarmSettings;
 }): void {
   projectId = project.manifest.projectId;
   projectRevision = project.manifest.projectRevision;
   originalLocale = project.localization?.defaultLocale ?? "ja";
   blinkUnacked = project.alarms?.blinkUnacked === true;
   definitions = project.alarms?.definitions ?? [];
-  classes = project.alarms?.classes ?? [];
+  settings = project.alarms;
 }
 
 /** condition の表示状態。$derived・テンプレートの中で読むと snapshot の更新で再評価される。 */
@@ -67,7 +64,13 @@ export function alarmViewOf(conditionId: string): AlarmView {
 export function alarmBannerViewOf(
   locale: DisplayLocale | null = null,
 ): AlarmBannerView {
-  return alarmBannerView(snapshot, projectId ?? "", override, locale, classes);
+  return alarmBannerView(
+    snapshot,
+    projectId ?? "",
+    override,
+    locale,
+    settings?.classes ?? [],
+  );
 }
 
 /**
@@ -95,6 +98,32 @@ export function alarmCurrentListOf(
 }
 
 /**
+ * 警報の表と区分。アラーム一覧の窓と同じ規則で、適用中の定義に種別があるときだけ出る。
+ * 仕様: docs/design/runtime/alarm-labels.md §6.1
+ */
+export function alarmLabelViewOf(
+  locale: DisplayLocale | null = null,
+): AlarmLabelView {
+  return alarmLabelView(
+    snapshot,
+    projectId ?? "",
+    settings,
+    locale,
+    originalLocale,
+  );
+}
+
+/** 適用中の定義が分かっているか。分からない間は、出せる警報も無い。 */
+export function alarmViewApplied(): boolean {
+  return !!snapshot?.applied;
+}
+
+/** Project の表の名前（編集画面の見本）。 */
+export function alarmTableName(id: string): string | undefined {
+  return settings?.tables?.find((table) => table.id === id)?.name;
+}
+
+/**
  * 警報の名前とメッセージの原文の言語。`owner`（無ければ適用中の Project）が、開いている
  * Project でなければ分からない（空）。
  */
@@ -104,12 +133,12 @@ export function alarmOriginalLang(
   return owner !== null && owner === projectId ? originalLocale : "";
 }
 
-/** 次にアラーム一覧の窓を開くときの表（押した部品と同じものを見せる）。 */
-let nextTab: "current" | "history" | null = null;
-export function requestAlarmListTab(tab: "current" | "history"): void {
+/** 次にアラーム一覧の窓で開くタブ（`current`・`history` か表の id。押した部品と同じものを見せる）。 */
+let nextTab: string | null = null;
+export function requestAlarmListTab(tab: string): void {
   nextTab = tab;
 }
-export function takeAlarmListTab(): "current" | "history" | null {
+export function takeAlarmListTab(): string | null {
   const tab = nextTab;
   nextTab = null;
   return tab;

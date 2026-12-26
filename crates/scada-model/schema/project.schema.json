@@ -2720,6 +2720,7 @@
         "type": { "const": "eventList" },
         "source": { "const": "alarmCurrent" },
         "ack": { "const": true },
+        "table": { "$ref": "#/$defs/id" },
         "title": { "$ref": "#/$defs/eventListTitle" },
         "columns": {
           "type": "array",

@@ -17,6 +17,7 @@ import {
 } from "../project";
 import { parseClipboard } from "../clipboard";
 import { assertAlarmBadgePasteTarget } from "../alarm-badge";
+import { assertEventListPasteTarget } from "../event-list";
 import { assertAlarmColorPasteTarget } from "../alarm-references";
 import { assertTrendPasteTarget } from "../trend-references";
 import { canList } from "../page-list";
@@ -145,6 +146,12 @@ export function applyPasteCommand(
       );
   // 警報の定義は取り込まない。小札は貼付け先の同じ id の定義と限界を、数値の文字
   // （alarmColor）は同じ id の定義を指す。
+  for (const object of importedObjects)
+    assertEventListPasteTarget(
+      object.shape,
+      fragment.project.alarms?.tables ?? [],
+      next.alarms?.tables ?? [],
+    );
   for (const object of importedObjects)
     if (object.shape.type === "alarmBadge")
       assertAlarmBadgePasteTarget(

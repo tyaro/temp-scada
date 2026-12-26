@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { AlarmTable } from "../alarms";
   import type { EditCommand } from "../editor";
   import { EVENT_LIST_SOURCES } from "../event-list";
   import type {
@@ -6,17 +7,20 @@
     EventListShape,
     EventListSource,
   } from "../project";
-  // 警報の一覧に出すもの・ACK・列。変えるたびに確定する。
+  // 警報の一覧に出すもの・出す表・ACK・列。変えるたびに確定する。
   let {
     screenId,
     objectId,
     shape,
+    tables,
     disabled,
     edit,
   }: {
     screenId: string;
     objectId: string;
     shape: EventListShape;
+    /** Project の警報の表。 */
+    tables: readonly AlarmTable[];
     disabled: boolean;
     edit: (command: EditCommand) => boolean;
   } = $props();
@@ -44,6 +48,7 @@
 <label class="source"
   >出すもの<select
     aria-label="出すもの"
+    data-immediate
     {disabled}
     value={shape.source}
     onchange={(event) => {
@@ -64,9 +69,36 @@
   ></label
 >
 {#if shape.source === "alarmCurrent"}
+  {#if tables.length}
+    <label class="source"
+      >出す表<select
+        aria-label="出す表"
+        data-immediate
+        {disabled}
+        value={shape.table ?? ""}
+        onchange={(event) => {
+          const eventListTable = event.currentTarget.value || null;
+          if (
+            !edit({
+              type: "update",
+              screenId,
+              objectId,
+              patch: { eventListTable },
+            })
+          )
+            event.currentTarget.value = shape.table ?? "";
+        }}
+        ><option value="">すべての警報</option
+        >{#each tables as table (table.id)}<option value={table.id}
+            >{table.name}</option
+          >{/each}</select
+      ></label
+    >
+  {/if}
   <label class="ack"
     ><input
       type="checkbox"
+      data-immediate
       {disabled}
       checked={shape.ack === true}
       onchange={(event) => {
@@ -112,6 +144,7 @@
   </ol>
   <select
     aria-label="足す列"
+    data-immediate
     disabled={disabled || !candidates.length}
     value=""
     onchange={(event) => {

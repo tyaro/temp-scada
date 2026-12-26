@@ -209,6 +209,9 @@ fn alarm_display(
             "session": {"id": s.session_id, "generation": s.generation},
             "seq": s.seq,
             "hubId": s.hub_id,
+            // Tells that the alarm server keeps the labels (`alarm-labels.md` §5).
+            "history": s.history_id.as_ref().zip(s.history_seq)
+                .map(|(id, seq)| json!({"id": id, "seq": seq})),
             "engine": {
                 "state": s.engine.state,
                 "reason": s.engine.reason,
@@ -843,6 +846,11 @@ mod tests {
         );
         assert_eq!(shown["mirror"]["applied"]["project_id"], "p1");
         assert_eq!(shown["mirror"]["conditions"][0]["ackMode"], "manual");
+        assert_eq!(shown["mirror"]["history"], serde_json::Value::Null);
+        let mut labelled = mirror();
+        (labelled.history_id, labelled.history_seq) = (Some("h".into()), Some(9));
+        let shown = alarm_display(&status, Some(&labelled), &Loaded::None);
+        assert_eq!(shown["mirror"]["history"], json!({"id":"h","seq":9}));
         let gone = alarm_display(&status, None, &Loaded::None);
         assert_eq!(gone["mirror"], serde_json::Value::Null);
         assert_eq!(

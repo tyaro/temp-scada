@@ -177,6 +177,7 @@ export function applySingleObjectCommand(
       eventListSource,
       eventListColumns,
       eventListAck,
+      eventListTable,
       stateColor,
       tagColor,
       label,
@@ -491,11 +492,12 @@ export function applySingleObjectCommand(
       eventList !== undefined ||
       eventListSource !== undefined ||
       eventListColumns !== undefined ||
-      eventListAck !== undefined
+      eventListAck !== undefined ||
+      eventListTable !== undefined
     ) {
       if (definitionId || object.shape.type !== "eventList")
         throw new Error(
-          "出すもの・見出し・列・ACK は警報の一覧にだけ設定できます",
+          "出すもの・出す表・見出し・列・ACK は警報の一覧にだけ設定できます",
         );
       if (eventListSource && eventListSource !== object.shape.source) {
         const { type, title, style } = object.shape;
@@ -514,6 +516,12 @@ export function applySingleObjectCommand(
           throw new Error("ACK は今出ている警報の一覧にだけ設定できます");
         if (eventListAck) shape.ack = true;
         else delete shape.ack;
+      }
+      if (eventListTable !== undefined) {
+        if (shape.source !== "alarmCurrent")
+          throw new Error("出す表は今出ている警報の一覧にだけ設定できます");
+        if (eventListTable) shape.table = eventListTable;
+        else delete shape.table;
       }
       if (eventList) {
         shape.style = { fontSize: eventList.fontSize };

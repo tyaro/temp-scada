@@ -342,6 +342,10 @@ interface AlarmTerminal {
   edit?: (project: any) => void;
   /** The position of the delivered mirror. */
   seq: number;
+  /** The position in the history, of an alarm server that keeps the labels. */
+  position?: { id: string; seq: number };
+  /** The class and labels of the alarm. */
+  labels?: Record<string, string>;
   /** The connection of the delivered mirror, and of the history. */
   connection: string;
   historyConnection?: string;
@@ -473,6 +477,7 @@ async function alarmTerminal(page: Page): Promise<AlarmTerminal> {
             session: { id: "s", generation: 1 },
             seq: state.seq,
             hubId: "hub",
+            history: state.position,
             engine: { state: "running" },
             applied: {
               project_id: projectId,
@@ -493,6 +498,7 @@ async function alarmTerminal(page: Page): Promise<AlarmTerminal> {
                 severity: "high",
                 ackMode: "manual",
                 texts,
+                labels: state.labels,
               },
             ],
           },
@@ -653,6 +659,41 @@ test("a browser terminal draws the alarm history of a screen part (event-list S6
   terminal.seq = 5;
   await expect(part).not.toContainText("tester", { timeout: 15_000 });
   await expect(part).toContainText("forbidden");
+});
+
+test("a browser terminal splits the current alarms into the table of a screen part (#480 L5a)", async ({
+  page,
+}) => {
+  const { terminal, part, open } = await historyTerminal(page, "alarmCurrent", [
+    "state",
+    "name",
+  ]);
+  const put = terminal.edit!;
+  terminal.edit = (project) => {
+    put(project);
+    const table = (id: string, name: string, classes: string[]) => ({
+      id: `0199f6ab-0000-7000-8000-00000000a00${id}`,
+      name,
+      classes,
+      view: "current",
+    });
+    project.alarms.classes = [
+      { key: "major", name: "重故障", severity: "high", ackMode: "manual" },
+    ];
+    project.alarms.tables = [
+      table("1", "工程", []),
+      table("2", "故障", ["major"]),
+    ];
+    project.screens[0].objects.at(-1).shape.table = project.alarms.tables[0].id;
+  };
+  terminal.position = { id: "h", seq: 1 };
+  terminal.labels = { class: "major" };
+  await open();
+  await expect(part.locator("[data-event-list-title]")).toHaveText("工程");
+  await expect(part.locator("[data-alarm-row]")).toHaveCount(0);
+  await expect(part.locator("[data-event-list-elsewhere]")).toHaveText(
+    "ほかの表に未確認 1 件",
+  );
 });
 
 test("a browser terminal draws the operation history of a screen part (event-list S6b)", async ({

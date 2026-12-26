@@ -2,6 +2,7 @@ import { remapConnections } from "./connections";
 import { completeGroupSelection, groupsOf } from "./geometric-groups";
 import { clipboardDependencies } from "./clipboard-dependencies";
 import { referencedAlarmIds } from "./alarm-references";
+import { referencedAlarmTableIds } from "./event-list";
 import { referencedTrendIds } from "./trend-references";
 import {
   parseProject,
@@ -85,13 +86,17 @@ export function parseClipboard(text: string): ObjectClipboard {
     referencedTrendIds(project.screens.flatMap((s) => s.objects)).size
   )
     throw new Error("clipboardのトレンドの定義の形式が不正です");
-  // 警報の定義は小札・数値の文字（alarmColor）が指すものだけを、照合のために添える。
+  // 警報の定義は小札・数値の文字（alarmColor）が指すものだけを、表は警報の一覧が指すもの
+  // だけを、照合のために添える。
   if (project.alarms) {
-    const badgeAlarmIds = referencedAlarmIds(
-      project.screens.flatMap((s) => s.objects),
-    );
+    const objects = project.screens.flatMap((s) => s.objects);
+    const badgeAlarmIds = referencedAlarmIds(objects);
+    const tableIds = referencedAlarmTableIds(objects);
+    const { definitions: _definitions, tables = [], ...rest } = project.alarms;
     if (
-      Object.keys(project.alarms).length !== 1 ||
+      Object.keys(rest).length ||
+      tables.length !== tableIds.size ||
+      tables.some(({ classes }) => classes.length) ||
       project.alarms.definitions.length !== badgeAlarmIds.size ||
       project.alarms.definitions.some((d) => !badgeAlarmIds.has(d.id))
     )
@@ -305,6 +310,10 @@ export function copyObjectSnapshot(
     ...objects,
     ...dependencyScreens.flatMap((s) => s.objects),
   ]);
+  const tableIds = referencedAlarmTableIds([
+    ...objects,
+    ...dependencyScreens.flatMap((s) => s.objects),
+  ]);
   if (
     [...objects, ...dependencyScreens.flatMap((screen) => screen.objects)].some(
       (object) =>
@@ -415,13 +424,25 @@ export function copyObjectSnapshot(
     ...(trendIds.size
       ? { trends: (project.trends ?? []).filter(({ id }) => trendIds.has(id)) }
       : {}),
-    ...(badgeAlarmIds.size
+    ...(badgeAlarmIds.size || tableIds.size
       ? {
           alarms: {
             // 種別と区分の項目は添えないので、その値も外す（照合には使わない）。
             definitions: (project.alarms?.definitions ?? [])
               .filter((definition) => badgeAlarmIds.has(definition.id))
               .map(({ labels: _labels, ...definition }) => definition),
+            ...(tableIds.size
+              ? {
+                  tables: (project.alarms?.tables ?? [])
+                    .filter(({ id }) => tableIds.has(id))
+                    .map(({ id, name, view }) => ({
+                      id,
+                      name,
+                      classes: [],
+                      view,
+                    })),
+                }
+              : {}),
           },
         }
       : {}),
