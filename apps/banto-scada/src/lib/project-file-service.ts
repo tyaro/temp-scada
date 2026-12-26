@@ -160,8 +160,13 @@ export interface AlarmHistoryQuery {
   readonly historyId?: string;
   readonly fromMs: number | null;
   readonly toMs: number | null;
+  /** 種類。server の写しの履歴では、カンマで区切って複数書ける。 */
   readonly kind: string | null;
   readonly limit: number;
+  /** 種別と区分（server の写しの履歴だけ）。同じキーの値は OR、別のキーは AND。 */
+  readonly labels?: Readonly<Record<string, readonly string[]>>;
+  /** その値の無い行も引くキー。 */
+  readonly labelMissing?: readonly string[];
   /** 警報の id で絞る（server の写しの履歴だけ、§5.3。窓の欄は P6b-2c）。 */
   readonly alarm?: string | null;
 }
@@ -183,6 +188,8 @@ export interface AlarmEventRead {
   readonly display: import("./alarm-mirror").AlarmConditionDisplay | null;
   /** scada-server の履歴だけ: 行の Project（null は不明、#480 P6b-2c）。 */
   readonly projectId?: string | null;
+  /** 起きた時点の種別と区分（server の写しの履歴だけ）。 */
+  readonly labels?: Readonly<Record<string, string>> | null;
   /** 警報サーバーの ACK の行だけ: 確認者とその照合元。文は `ackAttributionParts`。 */
   readonly ackBy?: AlarmAckBy;
 }

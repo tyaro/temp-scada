@@ -487,9 +487,9 @@ test("only the chosen alarms are acknowledged, as in the alarm list", async ({
   const send = list.locator("[data-event-list-ack]");
   await expect(send).toHaveText("選んだ警報を ACK");
   await expect(send).toBeDisabled();
-  // 確認済みの警報は選べない。「すべて ACK」は窓だけ。
+  // 確認済みの警報は選べない。「表示中の n 件を ACK」は窓だけ。
   await expect(pick(list, "警報 5")).toBeDisabled();
-  await expect(list.getByRole("button", { name: "すべて ACK" })).toHaveCount(0);
+  await expect(list.getByRole("button", { name: /件を ACK$/ })).toHaveCount(0);
 
   await pick(list, "警報 4").check();
   await pick(list, "警報 3").check();

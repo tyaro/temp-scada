@@ -6,6 +6,7 @@ import {
   type AlarmHistoryReplaced,
 } from "../alarm-list";
 import type { AlarmSnapshot } from "../alarm-mirror";
+import type { AlarmLabelChoice, AlarmTableTab } from "../alarm-tables";
 import type { DisplayLocale } from "../localization.svelte";
 import type { AlarmEventRead, AlarmFeed } from "../project-file-service";
 import { alarmReasonOf } from "./alarm-ack.svelte";
@@ -24,7 +25,13 @@ const REJOIN_PAGES = 5;
 /** 埋めるのに失敗したとき、次に試すまでの時間。 */
 const RETRY_MS = 30_000;
 
-type Filters = { from: string; to: string; kind: string };
+type Filters = {
+  from: string;
+  to: string;
+  kind: string;
+  /** 種別と区分。 */
+  labels: AlarmLabelChoice;
+};
 
 /**
  * アラーム一覧の窓の「履歴」の照会と行。部品の初期化中に呼ぶ（`$effect` を持つ）。
@@ -46,10 +53,17 @@ export function createAlarmHistoryWindow(options: {
   tail: () => AlarmHistoryTail | null;
   /** 変化を受け取れていて、写しが追いついている。 */
   synced: () => boolean;
+  /** 見せている起きた順の表。「履歴」なら null。替われば読み直す。 */
+  table?: () => AlarmTableTab | null;
   /** 警報名の言語。別の Project の行は、原文の言語が分からない（空）。 */
   originalLangOf: (projectId: string | null | undefined) => DisplayLocale | "";
 }) {
-  const filters = $state<Filters>({ from: "", to: "", kind: "" });
+  const filters = $state<Filters>({
+    from: "",
+    to: "",
+    kind: "",
+    labels: {},
+  });
   /** 取った行（新しい順）と、そのときの今の適用（言語が替わっても文を作り直せるように持つ）。 */
   let rows = $state.raw<readonly AlarmHistoryRead[]>([]);
   let more = $state(false);
@@ -95,6 +109,8 @@ export function createAlarmHistoryWindow(options: {
     if (!options.open()) {
       opening = Symbol();
       issue = null;
+      // 種別と区分の絞り込みは、開くたびに解く。
+      filters.labels = {};
     }
   });
   // 同じ Project でも接続先・Hub が替われば別の照会。通常の配信では
@@ -106,8 +122,12 @@ export function createAlarmHistoryWindow(options: {
   const connectionId = $derived(
     options.snapshot()?.server?.connectionId ?? null,
   );
+  // 写しのたびに作り直されるので、中身が同じ間は同じ表とみなす。
+  const tableKey = $derived(JSON.stringify(options.table?.() ?? null));
+  const table = $derived(JSON.parse(tableKey) as AlarmTableTab | null);
   const target = $derived({
     opening,
+    table,
     feed,
     viewer,
     projectId,
@@ -175,7 +195,12 @@ export function createAlarmHistoryWindow(options: {
     const last = next ? rows.at(-1)?.read : undefined;
     // 続きと取り直しは最後に照会した条件で取る（入力欄を変えただけでは別の照会と混ぜない）。
     const used = again ?? (next && submitted ? submitted : { ...filters });
-    const built = alarmHistoryQuery(used, last?.seq ?? null, last?.historyId);
+    const built = alarmHistoryQuery(
+      used,
+      last?.seq ?? null,
+      last?.historyId,
+      table,
+    );
     if ("issue" in built) {
       issue = built.issue;
       return;
@@ -252,7 +277,7 @@ export function createAlarmHistoryWindow(options: {
   $effect(() => {
     const tail = live;
     if (!options.open() || !loaded || busy || !tail || !submitted) return;
-    const built = alarmHistoryQuery(submitted);
+    const built = alarmHistoryQuery(submitted, null, undefined, table);
     if ("issue" in built || !followsHistory(built.query)) return;
     const at = seen;
     if (!at) {
@@ -315,7 +340,8 @@ export function createAlarmHistoryWindow(options: {
   async function rejoin(tail: AlarmHistoryTail, after: number) {
     const from = target;
     const shown = listing;
-    const built = submitted && alarmHistoryQuery(submitted);
+    const built =
+      submitted && alarmHistoryQuery(submitted, null, undefined, table);
     if (!feed?.history || !built || "issue" in built) return;
     busy = true;
     try {

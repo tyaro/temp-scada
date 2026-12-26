@@ -23,6 +23,7 @@
     type AlarmListRow,
   } from "../alarm-list";
   import { ALARM_SEVERITY_COLORS } from "../alarm-banner";
+  import { alarmLabelText, type AlarmLabelField } from "../alarm-tables";
   import type { AlarmAckResults } from "./alarm-ack.svelte";
   import EventTable from "./EventTable.svelte";
 
@@ -39,6 +40,7 @@
     current,
     ack,
     columns = ALL_COLUMNS,
+    labelFields = [],
     currentLang,
     locale,
     part = false,
@@ -49,6 +51,8 @@
     current: AlarmListCurrent;
     ack?: Selection;
     columns?: readonly AlarmCurrentColumn[];
+    /** 種別と区分の列。 */
+    labelFields?: readonly AlarmLabelField[];
     /** 原文の言語。開いている Project と違えば分からない（空）。 */
     currentLang: DisplayLocale | "";
     locale: DisplayLocale;
@@ -62,7 +66,10 @@
   // 部品では結果を表の上に並べるので、結果の列を出さない。
   const resultColumn = $derived(!!ack && !part);
   const span = $derived(
-    columns.length + (ack ? 1 : 0) + (resultColumn ? 1 : 0),
+    columns.length +
+      labelFields.length +
+      (ack ? 1 : 0) +
+      (resultColumn ? 1 : 0),
   );
 
   // 部品では評価不能の列を選ばなくても、状態の欄に必ず文字で出す。
@@ -129,6 +136,11 @@
         >{/if}
       {#each columns as column (column)}<th scope="col">{heading(column)}</th
         >{/each}
+      {#each labelFields as field (field.key)}<th
+          scope="col"
+          lang={field.name === null ? locale : currentLang}
+          >{field.name ?? m.alarm_label_class({}, { locale })}</th
+        >{/each}
       {#if resultColumn}<th scope="col"
           >{m.alarm_list_ack_results({}, { locale })}</th
         >{/if}
@@ -193,6 +205,11 @@
           {:else}
             <td>{row.unavailableText}{@render changed(row)}</td>
           {/if}
+        {/each}
+        {#each labelFields as field (field.key)}
+          <td lang={currentLang} data-alarm-label={field.key}
+            >{alarmLabelText(field, row.labels)}</td
+          >
         {/each}
         {#if ack && resultColumn}<td data-alarm-row-result
             >{ack.results.has(row.conditionId)

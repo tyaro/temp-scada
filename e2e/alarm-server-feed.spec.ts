@@ -8,6 +8,8 @@ import { openProject } from "./helpers/project-files";
 // 偽物にし、製品の `serverAlarmFeed` を App の `alarmFeed` に渡す。
 test.use({ timezoneId: "Asia/Tokyo" });
 
+/** 「表示中の n 件を ACK」。 */
+const ACK_SHOWN = /^表示中の \d+ 件を ACK$/;
 const PROJECT = sample.manifest.projectId;
 const TEMP = sample.alarms.definitions[0].id;
 const PUMP = sample.alarms.definitions[1].id;
@@ -61,7 +63,11 @@ async function serverFeedEntry(
           const before = args.query.before;
           const events = state.history.filter((row) =>
             (before == null || row.seq < before) &&
-            (!args.query.kind || row.kind === args.query.kind));
+            (!args.query.kind || args.query.kind.split(",").includes(row.kind)) &&
+            [...new Set([...Object.keys(args.query.labels ?? {}), ...(args.query.label_missing ?? [])])]
+              .every((key) => row.labels?.[key] === undefined
+                ? (args.query.label_missing ?? []).includes(key)
+                : (args.query.labels?.[key] ?? []).includes(row.labels[key])));
           const page = { connectionId: state.connection, historyId: state.historyId,
                    events: events.slice(0, 100), nextBefore: null };
           if (state.failHistory) {
@@ -1156,9 +1162,7 @@ test("switching the account closes the login dialog, and the previous one's answ
   );
   await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
   const open = () =>
-    dialog(page)
-      .getByRole("button", { name: "すべて ACK", exact: true })
-      .click();
+    dialog(page).getByRole("button", { name: ACK_SHOWN }).click();
   const user = login(page).getByLabel("利用者名");
   const password = login(page).getByLabel("パスワード");
   const submit = login(page).getByRole("button", {
@@ -1233,7 +1237,7 @@ test("an ACK without a login asks for one and sends only on the next press (P6b-
   await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
   await expect(dialog(page)).toBeVisible();
   const ackAll = dialog(page).getByRole("button", {
-    name: "すべて ACK",
+    name: ACK_SHOWN,
     exact: true,
   });
   const acks = () => page.evaluate(() => (window as any).__serverAlarm.acks());
@@ -1399,9 +1403,7 @@ for (const [label, embedded, generation] of [
       await expect(list.locator("[data-ack-terminal]")).toHaveCount(
         generation === undefined ? 1 : 0,
       );
-      await list
-        .getByRole("button", { name: "すべて ACK", exact: true })
-        .click();
+      await list.getByRole("button", { name: ACK_SHOWN }).click();
       await expect
         .poll(() =>
           page.evaluate(() => (window as any).__serverAlarm.ackGenerations()),
@@ -1424,7 +1426,7 @@ test("I8 reconnect replaces the old occurrence without replaying an ACK", async 
   const old = [condition(PUMP, "active_unacked", "P-01 old", 1)];
   await openServerList(page, old, true);
   const ack = dialog(page).getByRole("button", {
-    name: "すべて ACK",
+    name: ACK_SHOWN,
     exact: true,
   });
   const selected = dialog(page).getByRole("button", {
@@ -1494,9 +1496,7 @@ test("I8 reconnect replaces the old occurrence without replaying an ACK", async 
 });
 
 async function logIn(page: Page) {
-  await dialog(page)
-    .getByRole("button", { name: "すべて ACK", exact: true })
-    .click();
+  await dialog(page).getByRole("button", { name: ACK_SHOWN }).click();
   await login(page).getByLabel("利用者名").fill("op");
   await login(page).getByLabel("パスワード").fill("pw");
   await login(page)
@@ -1514,7 +1514,7 @@ test("a new server instance replaces the old alarm and a Hub mismatch hides it u
     true,
   );
   const list = dialog(page);
-  const ack = list.getByRole("button", { name: "すべて ACK", exact: true });
+  const ack = list.getByRole("button", { name: ACK_SHOWN });
   const engine = list.locator("[data-alarm-engine-row]");
   const rowSelection = row(page, PUMP).getByRole("checkbox");
   await rowSelection.check();
@@ -1616,9 +1616,7 @@ test("a selection on the old connection's display is never sent to the new one (
   expect(await acks()).toEqual([]);
 
   // 新しい表示の行は、その写しの接続 c2 で送る（古い c1 の id は使わない）。
-  await dialog(page)
-    .getByRole("button", { name: "すべて ACK", exact: true })
-    .click();
+  await dialog(page).getByRole("button", { name: ACK_SHOWN }).click();
   await expect.poll(acks).toEqual([
     {
       connectionId: "c2",
@@ -1634,9 +1632,7 @@ test("a connection switch closes an open login dialog and sends no password (#54
   await openServerList(page, rows);
   const logins = () =>
     page.evaluate(() => (window as any).__serverAlarm.logins());
-  await dialog(page)
-    .getByRole("button", { name: "すべて ACK", exact: true })
-    .click();
+  await dialog(page).getByRole("button", { name: ACK_SHOWN }).click();
   await login(page).getByLabel("利用者名").fill("op");
   await login(page).getByLabel("パスワード").fill("pw");
 
@@ -1651,9 +1647,7 @@ test("a connection switch closes an open login dialog and sends no password (#54
   expect(await logins()).toEqual([]);
 
   // 開き直すとパスワードは空で、新しい接続 c2 へだけ送る。
-  await dialog(page)
-    .getByRole("button", { name: "すべて ACK", exact: true })
-    .click();
+  await dialog(page).getByRole("button", { name: ACK_SHOWN }).click();
   await expect(login(page).getByLabel("パスワード")).toHaveValue("");
   await login(page).getByLabel("パスワード").fill("pw");
   await login(page)
@@ -1677,9 +1671,7 @@ test("a press under user A after B logged in elsewhere is refused, not recorded 
   await page.evaluate(() =>
     (window as any).__serverAlarm.switchUserQuietly("boss"),
   );
-  await dialog(page)
-    .getByRole("button", { name: "すべて ACK", exact: true })
-    .click();
+  await dialog(page).getByRole("button", { name: ACK_SHOWN }).click();
   // A の番号で送られ、host が断る（B の名で記録しない）。画面は今のログインを読み直す。
   await expect(dialog(page).getByRole("alert")).toContainText(
     "ログインしている人が変わりました",
@@ -1769,9 +1761,7 @@ test("a read begun before the last list closed is not shown after reopening (#54
     page.evaluate((n) => (window as any).__serverAlarm[n](), name);
   // ログインの後の読み直し（op を読む）の応答を止めたまま、最後の一覧を閉じる。
   await harness("holdNextRead");
-  await dialog(page)
-    .getByRole("button", { name: "すべて ACK", exact: true })
-    .click();
+  await dialog(page).getByRole("button", { name: ACK_SHOWN }).click();
   await login(page).getByLabel("利用者名").fill("op");
   await login(page).getByLabel("パスワード").fill("pw");
   await login(page)
@@ -1805,9 +1795,7 @@ test("an ACK answer that comes after a connection switch is not shown (#548 Code
     ] as const);
   // 接続 c の ACK の応答（既に確認済み）を止めたまま、c2 へ替わる。
   await harness("holdNextAck", "already_acknowledged");
-  await dialog(page)
-    .getByRole("button", { name: "すべて ACK", exact: true })
-    .click();
+  await dialog(page).getByRole("button", { name: ACK_SHOWN }).click();
   await expect
     .poll(() => harness("acks").then((a: unknown[]) => a.length))
     .toBe(1);
@@ -1845,9 +1833,7 @@ test("an ACK refusal of the old connection is not shown after a switch (#548)", 
 
   // 表示中の誤りは、接続が替わると消える。
   await harness("switchUserQuietly", "boss");
-  await dialog(page)
-    .getByRole("button", { name: "すべて ACK", exact: true })
-    .click();
+  await dialog(page).getByRole("button", { name: ACK_SHOWN }).click();
   await expect(dialog(page)).toContainText(refusal);
   await toC2();
   await expect(dialog(page)).not.toContainText(refusal);
@@ -1867,9 +1853,7 @@ test("an ACK refusal whose session read outlives a switch is not shown (#548)", 
   // A で ACK が断られ（別の人のログイン）、読み直しを止めたまま B（c2）へ替わる。
   await harness("switchUserQuietly", "boss");
   await harness("holdNextRead");
-  await dialog(page)
-    .getByRole("button", { name: "すべて ACK", exact: true })
-    .click();
+  await dialog(page).getByRole("button", { name: ACK_SHOWN }).click();
   await expect
     .poll(() => harness("acks").then((a: unknown[]) => a.length))
     .toBe(1);
@@ -2185,7 +2169,7 @@ test("the operator view shows the applied translations in its language, and the 
   // 固定の文は英語。警報サーバーへのログインの小窓と、断られた理由も。
   expect(await japaneseIn(dialog(page))).toEqual([]);
   await dialog(page)
-    .getByRole("button", { name: "ACK all", exact: true })
+    .getByRole("button", { name: /^ACK the \d+ shown$/ })
     .click();
   const signIn = page.getByRole("dialog", {
     name: "Sign in to the alarm server",
@@ -2236,4 +2220,219 @@ test("the operator view shows the applied translations in its language, and the 
   );
   await expect(event(4).locator('span[lang=""]')).toHaveText("閲覧者");
   expect(await japaneseIn(dialog(page))).toEqual([]);
+});
+
+/** 種別と表のある Project。保守の種別は、どの表にも載せていない。 */
+function labelledProject() {
+  const value = project() as any;
+  value.manifest.schemaVersion = value.manifest.minRuntimeVersion = "0.38.0";
+  value.alarms.classes = [
+    { key: "major", name: "重故障", severity: "high", ackMode: "manual" },
+    { key: "process", name: "工程", severity: "low", ackMode: "none" },
+    { key: "care", name: "保守", severity: "low", ackMode: "manual" },
+  ];
+  value.alarms.labelKeys = [{ key: "area", name: "エリア" }];
+  value.alarms.tables = [
+    {
+      id: "0199f6ab-0000-7000-8000-00000000a001",
+      name: "故障",
+      classes: ["major"],
+      view: "current",
+    },
+    {
+      id: "0199f6ab-0000-7000-8000-00000000a002",
+      name: "運転の記録",
+      classes: ["process"],
+      view: "events",
+    },
+  ];
+  return value;
+}
+const labelled = (
+  id: string,
+  display: string,
+  seq: number,
+  labels: Record<string, string> | null,
+) => ({ ...condition(id, display, id, seq), labels });
+function labelledSnapshot(conditions: unknown[], seq = 40) {
+  const value = snapshot(conditions);
+  return { ...value, mirror: { ...value.mirror, history: { id: "h", seq } } };
+}
+const labelledEvent = (
+  seq: number,
+  kind: string,
+  alarm: string | null,
+  labels: Record<string, string> | null,
+) => ({ ...historyEvent(seq, kind), alarm_id: alarm, labels });
+const shownRows = (page: Page) =>
+  dialog(page)
+    .locator("[data-alarm-row]")
+    .evaluateAll((rows) => rows.map((r) => r.getAttribute("data-alarm-row")));
+const tabOf = (page: Page, name: string) =>
+  dialog(page).getByRole("tab", { name, exact: true });
+const hiddenUnacked = (page: Page) =>
+  dialog(page).locator("[data-alarm-hidden-unacked]");
+
+test("the tables split the current alarms, and the unacknowledged ones not shown are always counted", async ({
+  page,
+}) => {
+  await openPreview(page, labelledProject());
+  await setSnapshot(
+    page,
+    labelledSnapshot([
+      labelled("m1", "active_unacked", 5, { class: "major", area: "A棟" }),
+      labelled("m2", "active_unacked", 4, { class: "major", area: "B棟" }),
+      labelled("c1", "active_unacked", 3, { class: "care", area: "A棟" }),
+      labelled("n1", "active_unacked", 2, null),
+      labelled("p1", "active_acked", 1, { class: "process" }),
+    ]),
+  );
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(dialog(page).getByRole("tab")).toHaveText([
+    "現在（すべて）",
+    "故障",
+    "運転の記録",
+    "履歴（すべて）",
+  ]);
+  expect(await shownRows(page)).toEqual(["m1", "m2", "c1", "n1", "p1"]);
+  await expect(hiddenUnacked(page)).toHaveCount(0);
+  await expect(
+    row(page, "m1").locator('[data-alarm-label="class"]'),
+  ).toHaveText("重故障");
+
+  // 種別で絞ると、隠れた未確認の数が出る。見えている行だけを ACK する。
+  const filter = dialog(page).locator(
+    "#alarm-list-panel-current [data-label-filter=class] select",
+  );
+  await filter.selectOption({ label: "保守" });
+  expect(await shownRows(page)).toEqual(["c1"]);
+  await expect(hiddenUnacked(page)).toHaveAttribute(
+    "data-alarm-hidden-unacked",
+    "3",
+  );
+  await expect(
+    dialog(page).getByRole("button", { name: "表示中の 1 件を ACK" }),
+  ).toBeVisible();
+  await filter.selectOption({ label: "なし" });
+  expect(await shownRows(page)).toEqual(["n1"]);
+
+  // 最初の表には、種別の無い警報と、どの表にも載せていない種別も出る。
+  await tabOf(page, "故障").click();
+  expect(await shownRows(page)).toEqual(["m1", "m2", "c1", "n1"]);
+  await expect(hiddenUnacked(page)).toHaveCount(0);
+  await dialog(page)
+    .locator("#alarm-list-panel-current [data-label-filter=area] select")
+    .selectOption({ label: "B棟" });
+  expect(await shownRows(page)).toEqual(["m2"]);
+
+  // 矢印キーは、表のタブを順にたどる。
+  await tabOf(page, "故障").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tabOf(page, "運転の記録")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(hiddenUnacked(page)).toHaveAttribute(
+    "data-alarm-hidden-unacked",
+    "4",
+  );
+  await hiddenUnacked(page).click();
+  await expect(tabOf(page, "現在（すべて）")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(await shownRows(page)).toHaveLength(5);
+
+  // 絞り込みは、開き直すと解ける。
+  await filter.selectOption({ label: "保守" });
+  await dialog(page).getByRole("button", { name: "閉じる" }).first().click();
+  await expect(dialog(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect.poll(() => shownRows(page)).toHaveLength(5);
+});
+
+test("a table of events asks for its classes, follows them, and leads to the unacknowledged alarm", async ({
+  page,
+}) => {
+  const value = labelledProject();
+  // 起きた順の表を最初にすると、種別の無い警報と載せ忘れた種別もそこに出る。
+  value.alarms.tables.reverse();
+  await openPreview(page, value);
+  await setHistory(page, [
+    labelledEvent(40, "occurred", "m1", { class: "major" }),
+    labelledEvent(39, "definitionsApplied", null, null),
+    labelledEvent(38, "occurred", "n1", null),
+    labelledEvent(37, "occurred", "c1", { class: "care" }),
+    labelledEvent(36, "occurred", "p1", { class: "process", area: "A棟" }),
+  ]);
+  await setSnapshot(
+    page,
+    labelledSnapshot([
+      labelled("n1", "active_unacked", 2, null),
+      labelled("p1", "active_acked", 1, { class: "process" }),
+    ]),
+  );
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await tabOf(page, "運転の記録").click();
+  await expect.poll(() => shownSeqs(page)).toEqual([38, 37, 36]);
+  const calls = await historyCalls(page);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({
+    labels: { class: ["process", "care"] },
+    label_missing: ["class"],
+    before: 41,
+  });
+  expect(calls[0].kind.split(",")).not.toContain("definitionsApplied");
+
+  // 届いた出来事も、同じ条件で足す。
+  await deliver(page, 1, [
+    labelledEvent(41, "occurred", "m1", { class: "major" }),
+    labelledEvent(42, "engineUnavailableStarted", null, null),
+    labelledEvent(43, "returned", "p1", { class: "process" }),
+  ]);
+  await expect.poll(() => shownSeqs(page)).toEqual([43, 38, 37, 36]);
+  await expect(
+    dialog(page).locator("#alarm-list-panel-history").getByRole("checkbox"),
+  ).toHaveCount(0);
+
+  // 今も未確認の警報は「現在（すべて）」で開ける。
+  const open = dialog(page).getByRole("button", {
+    name: "現在（すべて）で開く",
+  });
+  await expect(open).toHaveCount(1);
+  await open.click();
+  await expect(tabOf(page, "現在（すべて）")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(row(page, "n1").getByRole("checkbox")).toBeFocused();
+
+  // 履歴（すべて）は絞らず、区分を文字で探せる。
+  await tabOf(page, "履歴（すべて）").click();
+  await expect.poll(() => historyCalls(page)).toHaveLength(2);
+  await expect.poll(() => shownSeqs(page)).toEqual([40, 39, 38, 37, 36]);
+  const history = dialog(page).locator("#alarm-list-panel-history");
+  await history.locator("[data-label-filter=area] input").fill("A棟");
+  await history.getByRole("button", { name: "照会", exact: true }).click();
+  await expect.poll(() => shownSeqs(page)).toEqual([36]);
+  expect((await historyCalls(page)).at(-1).labels).toEqual({ area: ["A棟"] });
+});
+
+test("the tables and the names of another Project are not used", async ({
+  page,
+}) => {
+  await openPreview(page, labelledProject());
+  const value = labelledSnapshot([
+    labelled("m1", "active_unacked", 5, { class: "major", line: "1" }),
+  ]);
+  value.mirror.applied.project_id = "0199f6ab-0000-7000-8000-0000000000ff";
+  await setSnapshot(page, value);
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await expect(dialog(page).getByRole("tab")).toHaveText(["現在", "履歴"]);
+  await expect(
+    row(page, "m1").locator('[data-alarm-label="class"]'),
+  ).toHaveText("major");
+  await expect(row(page, "m1").locator('[data-alarm-label="line"]')).toHaveText(
+    "1",
+  );
 });
