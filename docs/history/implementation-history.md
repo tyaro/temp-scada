@@ -4,6 +4,10 @@
 
 開発計画から日付付き記録を移した。元ファイルには従来の見出しanchorと、折りたたみ式の移動先案内を残している。
 
+## バッチ記録の定義の形と検証（S10b B1、2026-12-27）
+
+`automations` の処理の種類に `batchRecord` を足した（Hub の DB Command の名前・バッチの識別のタグ・列とタグの並び 1〜256 件）。ハンドシェイクは必須、列の名前の重複は断り、識別のタグは整数型か文字列だけ。schema・Rust・TS は `examples/automation-cases.json` の同じ契約で確かめる。server は、この種類のある定義の適用を丸ごと断る（B3 まで）。Editor では新しく作れず、ある定義は残し、複製もできる。記録する動きはまだ無い。
+
 ## Hub SDK を alpha.12 へ（S10b B0、2026-12-27）
 
 `banto-tagclient` と `banto-hub-bootstrap` を `8021908a` から `v0.3.0-alpha.12`（`e9429228`）へ上げた。バッチ記録で使う `read_tags_now` のため。アプリの動きは変えていない。`CatalogTag` に増えた `write_together` は、欄の無い古い Hub では `false` になる。ワークスペースとデスクトップの試験・clippy、警報サーバー alpha.12 との結合の試験 8 件、Hub と警報サーバーの実行ファイルの試験（`hosts.py`）が合格。入れてある Hub（alpha.8）や実 PLC とつないだ確認はしていない。

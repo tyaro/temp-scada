@@ -75,8 +75,8 @@ function handshakeOf(data: Fields): AutomationHandshake {
 }
 
 function actionOf(data: Fields, base: Automation): Automation["action"] {
-  // 画面の切替（D 段）はまだ作れない。ある定義は、書込みに替えない限りそのまま残す。
-  if (text(data, "action") === "showScreen" && base.action.kind !== "write")
+  // 画面の切替（D 段）とバッチ記録（B4）はまだここで作れない。ある定義は、書込みに替えない限りそのまま残す。
+  if (base.action.kind !== "write" && text(data, "action") === base.action.kind)
     return base.action;
   const target = requiredTag(data, "target", "書込先のタグ");
   const value = (() => {

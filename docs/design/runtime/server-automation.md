@@ -84,7 +84,7 @@ Automation（処理 1 つ）
   id, name, enabled
   trigger:      { kind: risingEdge | fallingEdge | valueChanged | timer, tag?, timer? }
   handshake?:   { done: タグ, ng?: タグ, errorCode?: タグ, requestOffTimeoutMs }   // risingEdge のときだけ
-  action:       write | showScreen               // A 段。batchRecord・recipeWrite は B・C 段で足す
+  action:       write | showScreen | batchRecord // recipeWrite は C 段で足す
   limit:        { perMinute: 60 }                // #561、省略で既定
 ```
 
@@ -111,14 +111,17 @@ Project 直下の任意の `automations`（最大 1000 件）。schema は `crat
   "action": { "kind": "write", "target": "外部名",
               "value": { "constant": 数 | 真偽 } | { "tag": "外部名" } }
           | { "kind": "showScreen", "screenId": "画面の id",
-              "terminals": "all" | ["端末の名前", ...], "expiresMs"?: 1000〜600000 }, // 既定 10000
+              "terminals": "all" | ["端末の名前", ...], "expiresMs"?: 1000〜600000 } // 既定 10000
+          | { "kind": "batchRecord", "command": "DB Command の名前",   // B1
+              "batchId": "外部名",
+              "values": [{ "column": "計測値の名前", "tag": "外部名" }, ...] },  // 1〜256 件
   "limit": { "perMinute": 1〜6000 }                          // 任意、既定 60
 }
 ```
 
 - 外部名は警報の定義と同じ形（1〜1024 文字、空白だけ・タブ・改行を含まない）。
-- `batchRecord`・`recipeWrite` は A 段では schema が断る（B・C 段で `action` の種類として足す）。小窓の表示の要求は小窓が Project に入ってから足す。
-- 断る（Rust と TS が同じ順・同じ文言）: id・名前の重複／`handshake` が `risingEdge` 以外／同じ処理の要求・`done`・`ng`・`errorCode` の重複／タイマの周期の 1 分の起動回数（`ceil(60000 / periodMs)`）が `limit.perMinute` を超える／`showScreen` の画面が Project に無い／要求のタグを別の処理が合図に使う／`done`・`ng`・`errorCode` が別の処理のハンドシェイクのタグと重なる／書込先がどれかの処理のハンドシェイクのタグ。
+- `recipeWrite` は schema が断る（C 段で `action` の種類として足す）。小窓の表示の要求は小窓が Project に入ってから足す。
+- 断る（Rust と TS が同じ順・同じ文言）: id・名前の重複／`handshake` が `risingEdge` 以外／同じ処理の要求・`done`・`ng`・`errorCode` の重複／タイマの周期の 1 分の起動回数（`ceil(60000 / periodMs)`）が `limit.perMinute` を超える／`showScreen` の画面が Project に無い／`batchRecord` にハンドシェイクが無い・列の名前が重複する／要求のタグを別の処理が合図に使う／`done`・`ng`・`errorCode` が別の処理のハンドシェイクのタグと重なる／書込先がどれかの処理のハンドシェイクのタグ。
 - 警告（断らない）: 書込先がどれかの処理の合図のタグ（自分の合図も含む）。`{ automationId, tag, triggeredAutomationId }` の並び。
 - 型（Hub のカタログを引数に取る別の関数、A2 の適用で呼ぶ）: カタログに無いタグは断る。立ち上がり・立ち下がりの合図（要求を含む）と `done`・`ng` は `bit`、値の変化の合図は数値型、`errorCode` は整数型。書込みの定数は宛先の型に収まること（真偽は `bit`、整数型は範囲内の整数で 64 bit は ±(2^53 − 1)、`f32` は範囲内）、別のタグの値は `bit` 同士か数値型同士。
 
@@ -129,7 +132,7 @@ Project 直下の任意の `automations`（最大 1000 件）。schema は `crat
   - 1 つの要求のタグを 2 つの処理が使わない。`done`・`ng`・`errorCode` を処理の間で共有しない。処理の書込先（`write` の宛先、後のレシピの書込先を含む）には、どの処理の要求・`done`・`ng`・`errorCode` も使わない（同じ処理のものも含む。ハンドシェイクの bit は engine だけが書く）。
   - ある処理の書込先が、別の処理の合図のタグになっている（処理が処理を呼ぶ）ときは警告を出す（断らない）。
   - タイマの周期が上限と合わない（1 分に起動する回数が上限を超える）ときは断る。
-  - A 段の server は、作っていない処理の種類（`batchRecord`・`recipeWrite`）を含む定義を適用で断る。
+  - server は、まだ実行できない `batchRecord` を含む定義を、その処理が無効でも丸ごと適用で断る（B3 まで、`invalid`）。記録しないまま PLC の要求を受けないため。`recipeWrite` は schema が断る。
 - Editor の「server へ適用」で、server へ定義と Project の digest を送る。server は検証し、Hub のカタログで書込先の型を確かめ（Hub に届かないときは適用を断る）、永続の台帳に適用済みとして、適用した利用者・`hub_id` と一緒に持ち、revision を上げて engine を入れ替える。実行中の 1 回は前の定義のまま終える。
 - 入口（A2-1）は `ServerCore::apply_automations(Project の JSON, Project の digest, 適用した利用者)`。Project 全体を受けて検証し（表示の要求の画面の確かめに画面が要る）、台帳には `automations` の配列だけを digest・`hub_id`・利用者・時刻と持つ。digest は送られたまま持つ（server では計算しない）。断る種類は `invalid`（schema・A1 の検証・利用者名か digest が空か 256 文字超）・`types`（カタログに無い・型が違う）・`hub`（カタログを読めない）・`reserved`（予約、当たった処理・役割・行の一覧）・`ledger`（台帳に書けない・止まった）で、断ったら何も書かない。応答は revision・`hub_id`・A1 の警告・閉じていない受付中の実行。適用の後に revision を watch で知らせる（engine の入れ替えは A2-3）。
 - 適用は記録計画と同じく明示の操作で、保存とは別。Project を開き直しても、適用し直すまで server の動きは変わらない。
@@ -158,7 +161,12 @@ Project 直下の任意の `automations`（最大 1000 件）。schema は `crat
 
 ### 4.5 バッチ記録（B 段）
 
-- 定義: 記録の名前・取り込むタグの並び（外部名と列の名前）・**必須**の「バッチの識別」のタグ（番号・文字列。PLC が要求し直しても変わらない値）。
+- 定義: 取り込むタグの並び（外部名と列の名前）・**必須**の「バッチの識別」のタグ（番号・文字列。PLC が要求し直しても変わらない値）・Hub の DB Command の名前。
+  - 形（B1、§4.1 の `batchRecord`）: `command` と `column` は Hub の公開名（英小文字で始まる英小文字・数字・`_`、63 文字まで）。`column` は DB の物理の列名でなく、DB Command の計測値の名前。同じタグを 2 つの列に入れてよい。
+  - **ハンドシェイクは必須**（記録できたかを PLC に返すため）。合図は bit の立ち上がりになる。`ng` と `errorCode` は他の処理と同じく任意。
+  - バッチの識別は整数型か文字列のタグだけ（適用のときに Hub のカタログで見る）。計測値のタグは、カタログにあることだけを見る。計測値と識別の型が DB の引数に合うかは、適用のときに DB Command の schema と照らす（B3）。
+  - **記録の名前と版は Project に持たない。** どちらも DB Command の側で決まるので、適用のときに Hub から取り、適用済みの定義に固定する（B3）。Project に書くと Hub と食い違う。
+  - Hub が返す数は倍精度なので、`2^53 − 1` を超える整数は正確に読めない。バッチの識別がその範囲を超えるか整数でなければ、別のバッチと取り違え得るので保存せず `ng` にする（B2）。
 - 要求を受けたら、取り込むタグを **Hub から読み直して**（購読の値は合図より古いことがあるので）1 行として保存する。保存できてから `done` を立てる（保存に失敗したら `ng`）。
 - 値がそろっていることは PLC が保証する。PLC は値とバッチの識別を置いてから要求を立て、`done` か `ng` が返るまで変えない。
 - 目安（2026-12-19 オーナー）: 1 件あたり**最大 256 タグ**、**1 日 1,000 件**。
@@ -366,7 +374,7 @@ B・C は Hub の口（DB Command と、引数つきの Dataset の照会）が�
 ### B 段の分け方（2026-12-27）
 
 - **B0**: `banto-tagclient` を alpha.12（`e9429228`）へ上げる。`read_tags_now` が使えるようになる。動きは変えない。
-- **B1**: Project の `automations` に、処理の種類「バッチ記録」の形と検証を足す（Rust・TS・fixture）。server は B3 まで、この種類のある定義の適用を断る。
+- **B1**（済み）: Project の `automations` に、処理の種類「バッチ記録」の形と検証を足す（Rust・TS・fixture）。server は B3 まで、この種類のある定義の適用を断る。Editor はまだ新しく作れず、ある定義は残し、複製もできる。
 - **B2**: server が、組に分けて読み、識別・要求の bit・Hub の設定が変わっていないことを確かめ、送る値を実行記録に確定する所まで。登録の口は差し替えられる形にし、試験では模擬を使う。
 - **B3**: 登録の口・DB 操作専用キーの登録・結果の区分と §4.9 の回復。適用を受け始める。[banto-industrial#1692](https://github.com/tyaro/banto-industrial/issues/1692) を待つ。
 - **B4**: Editor（定義の編集・試し読み・版の照合）と Runtime（結果不明の表示・調査の手順）。

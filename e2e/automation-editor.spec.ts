@@ -412,3 +412,36 @@ test("at the narrowest width the list and the details are stacked and the last c
   );
   expect(wide).toBe(false);
 });
+
+test("a batch record is kept as it is while its other fields are edited", async ({
+  page,
+}) => {
+  const batch = {
+    ...REQUEST,
+    action: {
+      kind: "batchRecord",
+      command: "batch_log",
+      batchId: "PLC.LOT",
+      values: [{ column: "speed", tag: "PLC.A" }],
+    },
+  };
+  await open(page, [batch]);
+  await table(page)
+    .getByRole("button", { name: "受付 を選ぶ", exact: true })
+    .click();
+  const form = details(page);
+  await expect(form.getByLabel("すること", { exact: true })).toHaveValue(
+    "batchRecord",
+  );
+  await expect(form.getByLabel("書込先のタグ", { exact: true })).toBeHidden();
+  await expect(form).toContainText("バッチ記録は、この版ではまだ使えません");
+  await form.getByLabel("名前", { exact: true }).fill("ロットの記録");
+  await form
+    .getByRole("button", { name: "処理の変更を適用", exact: true })
+    .click();
+  await expect(table(page).locator("tbody tr")).toContainText("ロットの記録");
+  await save(page);
+  expect(await state(page, "saved.automations")).toEqual([
+    { ...batch, name: "ロットの記録" },
+  ]);
+});

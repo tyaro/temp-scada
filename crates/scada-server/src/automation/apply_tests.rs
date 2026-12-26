@@ -229,13 +229,31 @@ async fn a_refused_apply_stores_nothing() {
         }
         other => panic!("{other}"),
     }
-    // The schema refuses a kind stage A does not build.
-    let mut batch = handshake(A1, "REQ", "DONE", "OUT");
-    batch["action"] = json!({ "kind": "batchRecord" });
+    // The schema refuses a kind that is not built.
+    let mut recipe = handshake(A1, "REQ", "DONE", "OUT");
+    recipe["action"] = json!({ "kind": "recipeWrite" });
     assert!(matches!(
-        fixture.apply(json!([batch])).await.unwrap_err(),
+        fixture.apply(json!([recipe])).await.unwrap_err(),
         AutomationApplyError::Invalid { .. }
     ));
+    // A batch record is a valid definition this server cannot carry out
+    // yet: refused beside other automations, and when it is off.
+    for enabled in [true, false] {
+        let mut batch = handshake(A1, "REQ", "DONE", "OUT");
+        batch["enabled"] = json!(enabled);
+        batch["action"] = json!({
+            "kind": "batchRecord", "command": "batch_log", "batchId": "ERR",
+            "values": [{ "column": "speed", "tag": "OUT" }]
+        });
+        let plain = handshake(A2, "REQ2", "DONE2", "OUT");
+        match fixture.apply(json!([plain, batch])).await.unwrap_err() {
+            AutomationApplyError::Invalid { message } => assert!(
+                message.starts_with("バッチ記録の処理は、この版の server ではまだ適用できません"),
+                "{message}"
+            ),
+            other => panic!("{other}"),
+        }
+    }
     // The user and the digest.
     let blank = core
         .apply_automations(&project(json!([])), "sha256:abc", " ")
