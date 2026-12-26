@@ -221,6 +221,22 @@ mod tests {
         );
     }
 
+    /// The labels are sent. The terminal's fingerprint of the same
+    /// definition (`alarm-list.test.ts`) must give this hash too, or the
+    /// automatic ACK on silence stops (#702).
+    #[test]
+    fn labels_are_sent_and_change_the_hash() {
+        let labelled = json!({ "id": "a1", "name": "炉", "enabled": true, "onDelayMs": 1000,
+            "severity": "high", "source": { "kind": "bit", "tag": "T1", "activeWhen": true },
+            "labels": { "class": "major", "area": "A棟" } });
+        let list = sending_list(&json!([labelled])).unwrap();
+        assert_eq!(list.definitions, vec![labelled]);
+        assert_eq!(
+            list.hash,
+            "76712b6ab9ef93558806bd746348de1fa101b75931ae36e521b5aca561fd083b"
+        );
+    }
+
     #[test]
     fn definitions_without_a_bit_source_are_left_out() {
         let definitions = json!([bit("a1"), { "id": "x", "source": {} }, 3, { "source": null }]);

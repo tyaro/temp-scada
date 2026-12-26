@@ -365,13 +365,21 @@ export function planAlarmCsv(
       try {
         const command = alarmDefinitionFormCommand(
           { get: (key) => values[key] ?? null },
-          { id: existing?.id ?? "", name: "", enabled, source },
+          {
+            id: existing?.id ?? "",
+            name: "",
+            enabled,
+            source,
+            // 種別と区分の列はまだ無い（L3）。取り込んでも今の値を残す。
+            ...(existing?.labels ? { labels: existing.labels } : {}),
+          },
           undefined,
           locale,
         );
         if (command.type !== "update-alarm-definition") throw new Error();
         const { definition } = command;
-        validateAlarms({ definitions: [definition] });
+        // 種別と区分は今の値のままで、項目は Project の側にある。
+        validateAlarms({ ...project.alarms, definitions: [definition] });
         const next = csvValues(definition);
         const changes = all.flatMap((column) => {
           const from = shown(column, saved?.[column.key]);

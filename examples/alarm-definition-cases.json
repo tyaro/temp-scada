@@ -1062,5 +1062,914 @@
         }
       ]
     }
+  },
+  {
+    "name": "labels: classes, tables and label keys",
+    "valid": true,
+    "alarms": {
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "process-event",
+          "name": "工程",
+          "severity": "low",
+          "ackMode": "none",
+          "banner": false
+        }
+      ],
+      "tables": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000101",
+          "name": "故障",
+          "classes": ["major"],
+          "view": "current"
+        },
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000102",
+          "name": "運転の記録",
+          "classes": ["process-event", "major"],
+          "view": "events"
+        }
+      ],
+      "labelKeys": [{ "key": "area", "name": "エリア" }],
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000a1",
+          "name": "警報 a1",
+          "enabled": true,
+          "severity": "low",
+          "source": { "kind": "bit", "tag": "Ta1", "activeWhen": true },
+          "labels": { "class": "major", "area": "A棟" }
+        },
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000b2",
+          "name": "警報 b2",
+          "enabled": true,
+          "severity": "low",
+          "source": { "kind": "bit", "tag": "Tb2", "activeWhen": true },
+          "labels": { "area": "B棟" }
+        },
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000c3",
+          "name": "警報 c3",
+          "enabled": true,
+          "severity": "low",
+          "source": { "kind": "bit", "tag": "Tc3", "activeWhen": true }
+        }
+      ]
+    }
+  },
+  {
+    "name": "labels: without definitions, with an empty table",
+    "valid": true,
+    "alarms": {
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual"
+        }
+      ],
+      "tables": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000101",
+          "name": "故障",
+          "classes": [],
+          "view": "current"
+        }
+      ],
+      "definitions": []
+    }
+  },
+  {
+    "name": "labels: retired ones may stay",
+    "valid": true,
+    "alarms": {
+      "classes": [
+        {
+          "key": "old",
+          "name": "旧",
+          "severity": "high",
+          "ackMode": "manual",
+          "retired": true
+        }
+      ],
+      "labelKeys": [{ "key": "line", "name": "ライン", "retired": true }],
+      "definitions": []
+    }
+  },
+  {
+    "name": "labels: a label key may have the key of a class",
+    "valid": true,
+    "alarms": {
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual"
+        }
+      ],
+      "labelKeys": [{ "key": "major", "name": "別" }],
+      "definitions": []
+    }
+  },
+  {
+    "name": "labels: the most label keys, retired ones not counted",
+    "valid": true,
+    "alarms": {
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual"
+        }
+      ],
+      "labelKeys": [
+        { "key": "k0", "name": "項目 0" },
+        { "key": "k1", "name": "項目 1" },
+        { "key": "k2", "name": "項目 2" },
+        { "key": "k3", "name": "項目 3" },
+        { "key": "k4", "name": "項目 4" },
+        { "key": "k5", "name": "項目 5" },
+        { "key": "k6", "name": "項目 6" },
+        { "key": "k7", "name": "項目 7" },
+        { "key": "k8", "name": "項目 8" },
+        { "key": "k9", "name": "項目 9" },
+        { "key": "k10", "name": "項目 10" },
+        { "key": "k11", "name": "項目 11" },
+        { "key": "k12", "name": "項目 12" },
+        { "key": "k13", "name": "項目 13" },
+        { "key": "k14", "name": "項目 14" },
+        { "key": "old", "name": "旧", "retired": true }
+      ],
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000a1",
+          "name": "警報 a1",
+          "enabled": true,
+          "severity": "low",
+          "source": { "kind": "bit", "tag": "Ta1", "activeWhen": true },
+          "labels": {
+            "class": "major",
+            "k0": "v",
+            "k1": "v",
+            "k2": "v",
+            "k3": "v",
+            "k4": "v",
+            "k5": "v",
+            "k6": "v",
+            "k7": "v",
+            "k8": "v",
+            "k9": "v",
+            "k10": "v",
+            "k11": "v",
+            "k12": "v",
+            "k13": "v",
+            "k14": "v"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "labels: longest key and value",
+    "valid": true,
+    "alarms": {
+      "labelKeys": [
+        { "key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk", "name": "長い" }
+      ],
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000a1",
+          "name": "警報 a1",
+          "enabled": true,
+          "severity": "low",
+          "source": { "kind": "bit", "tag": "Ta1", "activeWhen": true },
+          "labels": {
+            "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "labels: an unknown class",
+    "valid": false,
+    "alarms": {
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual"
+        }
+      ],
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000a1",
+          "name": "警報 a1",
+          "enabled": true,
+          "severity": "low",
+          "source": { "kind": "bit", "tag": "Ta1", "activeWhen": true },
+          "labels": { "class": "minor" }
+        }
+      ]
+    },
+    "error": "警報の種別「minor」がないか、使わない"
+  },
+  {
+    "name": "labels: a class key in another case",
+    "valid": false,
+    "alarms": {
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual"
+        }
+      ],
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000a1",
+          "name": "警報 a1",
+          "enabled": true,
+          "severity": "low",
+          "source": { "kind": "bit", "tag": "Ta1", "activeWhen": true },
+          "labels": { "class": "Major" }
+        }
+      ]
+    },
+    "error": "警報の種別「Major」がないか、使わない"
+  },
+  {
+    "name": "labels: a retired class",
+    "valid": false,
+    "alarms": {
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual",
+          "retired": true
+        }
+      ],
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000a1",
+          "name": "警報 a1",
+          "enabled": true,
+          "severity": "low",
+          "source": { "kind": "bit", "tag": "Ta1", "activeWhen": true },
+          "labels": { "class": "major" }
+        }
+      ]
+    },
+    "error": "警報の種別「major」がないか、使わない"
+  },
+  {
+    "name": "labels: an unknown label key",
+    "valid": false,
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000a1",
+          "name": "警報 a1",
+          "enabled": true,
+          "severity": "low",
+          "source": { "kind": "bit", "tag": "Ta1", "activeWhen": true },
+          "labels": { "area": "A棟" }
+        }
+      ]
+    },
+    "error": "警報の区分「area」がないか、使わない"
+  },
+  {
+    "name": "labels: a retired label key",
+    "valid": false,
+    "alarms": {
+      "labelKeys": [{ "key": "area", "name": "エリア", "retired": true }],
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000a1",
+          "name": "警報 a1",
+          "enabled": true,
+          "severity": "low",
+          "source": { "kind": "bit", "tag": "Ta1", "activeWhen": true },
+          "labels": { "area": "A棟" }
+        }
+      ]
+    },
+    "error": "警報の区分「area」がないか、使わない"
+  },
+  {
+    "name": "labels: a table of an unknown class",
+    "valid": false,
+    "alarms": {
+      "tables": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000101",
+          "name": "故障",
+          "classes": ["major"],
+          "view": "current"
+        }
+      ],
+      "definitions": []
+    },
+    "error": "警報の種別「major」がないか、使わない"
+  },
+  {
+    "name": "labels: a table of a retired class",
+    "valid": false,
+    "alarms": {
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual",
+          "retired": true
+        }
+      ],
+      "tables": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000101",
+          "name": "故障",
+          "classes": ["major"],
+          "view": "current"
+        }
+      ],
+      "definitions": []
+    },
+    "error": "警報の種別「major」がないか、使わない"
+  },
+  {
+    "name": "labels: class keys alike but for the case",
+    "valid": false,
+    "alarms": {
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "MAJOR",
+          "name": "別",
+          "severity": "high",
+          "ackMode": "manual"
+        }
+      ],
+      "definitions": []
+    },
+    "error": "警報の種別のキーが重複しています"
+  },
+  {
+    "name": "labels: class names",
+    "valid": false,
+    "alarms": {
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "other",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual"
+        }
+      ],
+      "definitions": []
+    },
+    "error": "警報の種別の名前が重複しています"
+  },
+  {
+    "name": "labels: label keys alike but for the case",
+    "valid": false,
+    "alarms": {
+      "labelKeys": [
+        { "key": "area", "name": "エリア" },
+        { "key": "Area", "name": "別" }
+      ],
+      "definitions": []
+    },
+    "error": "警報の区分のキーが重複しています"
+  },
+  {
+    "name": "labels: label key names",
+    "valid": false,
+    "alarms": {
+      "labelKeys": [
+        { "key": "area", "name": "エリア" },
+        { "key": "line", "name": "エリア", "retired": true }
+      ],
+      "definitions": []
+    },
+    "error": "警報の区分の名前が重複しています"
+  },
+  {
+    "name": "labels: table ids",
+    "valid": false,
+    "alarms": {
+      "tables": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000101",
+          "name": "故障",
+          "classes": [],
+          "view": "current"
+        },
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000101",
+          "name": "保守",
+          "classes": [],
+          "view": "current"
+        }
+      ],
+      "definitions": []
+    },
+    "error": "警報の表の idが重複しています"
+  },
+  {
+    "name": "labels: table names",
+    "valid": false,
+    "alarms": {
+      "tables": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000101",
+          "name": "故障",
+          "classes": [],
+          "view": "current"
+        },
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000102",
+          "name": "故障",
+          "classes": [],
+          "view": "current"
+        }
+      ],
+      "definitions": []
+    },
+    "error": "警報の表の名前が重複しています"
+  },
+  {
+    "name": "labels: class as a label key",
+    "valid": false,
+    "alarms": {
+      "labelKeys": [{ "key": "Class", "name": "種別" }],
+      "definitions": []
+    },
+    "error": "区分のキーには使えません"
+  },
+  {
+    "name": "labels: too many label keys",
+    "valid": false,
+    "alarms": {
+      "labelKeys": [
+        { "key": "k0", "name": "項目 0" },
+        { "key": "k1", "name": "項目 1" },
+        { "key": "k2", "name": "項目 2" },
+        { "key": "k3", "name": "項目 3" },
+        { "key": "k4", "name": "項目 4" },
+        { "key": "k5", "name": "項目 5" },
+        { "key": "k6", "name": "項目 6" },
+        { "key": "k7", "name": "項目 7" },
+        { "key": "k8", "name": "項目 8" },
+        { "key": "k9", "name": "項目 9" },
+        { "key": "k10", "name": "項目 10" },
+        { "key": "k11", "name": "項目 11" },
+        { "key": "k12", "name": "項目 12" },
+        { "key": "k13", "name": "項目 13" },
+        { "key": "k14", "name": "項目 14" },
+        { "key": "k15", "name": "項目 15" }
+      ],
+      "definitions": []
+    },
+    "error": "15 個まで"
+  },
+  {
+    "name": "labels: too many classes",
+    "valid": false,
+    "alarms": {
+      "classes": [
+        {
+          "key": "c0",
+          "name": "種別 0",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c1",
+          "name": "種別 1",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c2",
+          "name": "種別 2",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c3",
+          "name": "種別 3",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c4",
+          "name": "種別 4",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c5",
+          "name": "種別 5",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c6",
+          "name": "種別 6",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c7",
+          "name": "種別 7",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c8",
+          "name": "種別 8",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c9",
+          "name": "種別 9",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c10",
+          "name": "種別 10",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c11",
+          "name": "種別 11",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c12",
+          "name": "種別 12",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c13",
+          "name": "種別 13",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c14",
+          "name": "種別 14",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c15",
+          "name": "種別 15",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c16",
+          "name": "種別 16",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c17",
+          "name": "種別 17",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c18",
+          "name": "種別 18",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c19",
+          "name": "種別 19",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c20",
+          "name": "種別 20",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c21",
+          "name": "種別 21",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c22",
+          "name": "種別 22",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c23",
+          "name": "種別 23",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c24",
+          "name": "種別 24",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c25",
+          "name": "種別 25",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c26",
+          "name": "種別 26",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c27",
+          "name": "種別 27",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c28",
+          "name": "種別 28",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c29",
+          "name": "種別 29",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c30",
+          "name": "種別 30",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c31",
+          "name": "種別 31",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c32",
+          "name": "種別 32",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c33",
+          "name": "種別 33",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c34",
+          "name": "種別 34",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c35",
+          "name": "種別 35",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c36",
+          "name": "種別 36",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c37",
+          "name": "種別 37",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c38",
+          "name": "種別 38",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c39",
+          "name": "種別 39",
+          "severity": "high",
+          "ackMode": "manual"
+        },
+        {
+          "key": "c40",
+          "name": "種別 40",
+          "severity": "high",
+          "ackMode": "manual"
+        }
+      ],
+      "definitions": []
+    }
+  },
+  {
+    "name": "labels: a key that starts with a digit",
+    "valid": false,
+    "alarms": {
+      "labelKeys": [{ "key": "1a", "name": "項目" }],
+      "definitions": []
+    }
+  },
+  {
+    "name": "labels: a key beyond ASCII",
+    "valid": false,
+    "alarms": {
+      "labelKeys": [{ "key": "区分", "name": "項目" }],
+      "definitions": []
+    }
+  },
+  {
+    "name": "labels: a key too long",
+    "valid": false,
+    "alarms": {
+      "labelKeys": [
+        { "key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk", "name": "項目" }
+      ],
+      "definitions": []
+    }
+  },
+  {
+    "name": "labels: empty labels",
+    "valid": false,
+    "alarms": {
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000a1",
+          "name": "警報 a1",
+          "enabled": true,
+          "severity": "low",
+          "source": { "kind": "bit", "tag": "Ta1", "activeWhen": true },
+          "labels": {}
+        }
+      ]
+    }
+  },
+  {
+    "name": "labels: an empty value",
+    "valid": false,
+    "alarms": {
+      "labelKeys": [{ "key": "area", "name": "エリア" }],
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000a1",
+          "name": "警報 a1",
+          "enabled": true,
+          "severity": "low",
+          "source": { "kind": "bit", "tag": "Ta1", "activeWhen": true },
+          "labels": { "area": "" }
+        }
+      ]
+    }
+  },
+  {
+    "name": "labels: a value too long",
+    "valid": false,
+    "alarms": {
+      "labelKeys": [{ "key": "area", "name": "エリア" }],
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000a1",
+          "name": "警報 a1",
+          "enabled": true,
+          "severity": "low",
+          "source": { "kind": "bit", "tag": "Ta1", "activeWhen": true },
+          "labels": {
+            "area": "棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟棟"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "labels: a value with a line break",
+    "valid": false,
+    "alarms": {
+      "labelKeys": [{ "key": "area", "name": "エリア" }],
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000a1",
+          "name": "警報 a1",
+          "enabled": true,
+          "severity": "low",
+          "source": { "kind": "bit", "tag": "Ta1", "activeWhen": true },
+          "labels": { "area": "A\n棟" }
+        }
+      ]
+    }
+  },
+  {
+    "name": "labels: a value that is not text",
+    "valid": false,
+    "alarms": {
+      "labelKeys": [{ "key": "area", "name": "エリア" }],
+      "definitions": [
+        {
+          "id": "0199f6a1-0000-7000-8000-0000000000a1",
+          "name": "警報 a1",
+          "enabled": true,
+          "severity": "low",
+          "source": { "kind": "bit", "tag": "Ta1", "activeWhen": true },
+          "labels": { "area": 1 }
+        }
+      ]
+    }
+  },
+  {
+    "name": "labels: a class twice in a table",
+    "valid": false,
+    "alarms": {
+      "classes": [
+        {
+          "key": "major",
+          "name": "重故障",
+          "severity": "high",
+          "ackMode": "manual"
+        }
+      ],
+      "tables": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000101",
+          "name": "故障",
+          "classes": ["major", "major"],
+          "view": "current"
+        }
+      ],
+      "definitions": []
+    }
+  },
+  {
+    "name": "labels: an unknown view",
+    "valid": false,
+    "alarms": {
+      "tables": [
+        {
+          "id": "0199f6a1-0000-7000-8000-000000000101",
+          "name": "故障",
+          "classes": [],
+          "view": "history"
+        }
+      ],
+      "definitions": []
+    }
+  },
+  {
+    "name": "labels: a class without the ACK mode",
+    "valid": false,
+    "alarms": {
+      "classes": [{ "key": "major", "name": "重故障", "severity": "high" }],
+      "definitions": []
+    }
   }
 ]

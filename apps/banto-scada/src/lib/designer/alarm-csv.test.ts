@@ -28,6 +28,24 @@ const run = (project: Project, text: string) => {
 };
 
 describe("警報の定義の CSV", () => {
+  it("種別と区分の列が無くても、取り込みで今の値を残す", () => {
+    const labels = { class: "major", area: "A棟" };
+    const project: Project = {
+      ...base,
+      alarms: {
+        classes: [
+          { key: "major", name: "重故障", severity: "high", ackMode: "manual" },
+        ],
+        labelKeys: [{ key: "area", name: "エリア" }],
+        definitions: [{ ...t01, labels }, p01],
+      },
+    };
+    const next = run(project, `id,名前\n${t01.id},新しい名前`);
+    expect(next.alarms).toEqual({
+      ...project.alarms,
+      definitions: [{ ...t01, name: "新しい名前", labels }, p01],
+    });
+  });
   it("書き出した CSV をそのまま取り込むと、すべて同じになる", () => {
     const all: AlarmDefinition[] = [
       t01,

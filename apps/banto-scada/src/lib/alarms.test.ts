@@ -96,6 +96,61 @@ describe("alarm commands", () => {
     expect(project).not.toHaveProperty("alarms");
   });
 
+  it("keeps the classes, tables, label keys and labels through the edits", () => {
+    const labels = { class: "major", area: "A棟" };
+    const settings = {
+      classes: [
+        {
+          key: "major",
+          name: "重故障",
+          severity: "high" as const,
+          ackMode: "manual" as const,
+        },
+      ],
+      tables: [
+        {
+          id: ID_B,
+          name: "故障",
+          classes: ["major"],
+          view: "current" as const,
+        },
+      ],
+      labelKeys: [{ key: "area", name: "エリア" }],
+    };
+    let project: Project = {
+      ...base(),
+      alarms: {
+        ...settings,
+        definitions: [
+          { ...newAlarmDefinition(base(), "threshold", ID_A), labels },
+        ],
+      },
+    };
+    const definition = project.alarms!.definitions[0];
+    const command = alarmDefinitionFormCommand(
+      form({ ...alarmDefinitionFormValues(definition), name: "温度" }),
+      definition,
+    );
+    project = edit(project, command);
+    expect(project.alarms!.definitions[0]).toMatchObject({
+      name: "温度",
+      labels,
+    });
+    project = edit(project, {
+      type: "duplicate-alarm-definition",
+      definitionId: ID_A,
+      id: ID_B,
+    });
+    expect(project.alarms!.definitions[1].labels).toEqual(labels);
+    for (const definitionId of [ID_A, ID_B])
+      project = edit(project, {
+        type: "remove-alarm-definition",
+        definitionId,
+      });
+    // 警報が無くなっても、作った種別・表・区分は残る。
+    expect(project.alarms).toEqual({ ...settings, definitions: [] });
+  });
+
   it("shortens long names without splitting a surrogate pair", () => {
     let project = base();
     // 95 文字の後に絵文字（UTF-16 では 2 単位）を置き、合計 100 文字にする。

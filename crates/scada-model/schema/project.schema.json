@@ -311,6 +311,21 @@
           "type": "array",
           "maxItems": 1000,
           "items": { "$ref": "#/$defs/alarmDefinition" }
+        },
+        "classes": {
+          "type": "array",
+          "maxItems": 40,
+          "items": { "$ref": "#/$defs/alarmClass" }
+        },
+        "tables": {
+          "type": "array",
+          "maxItems": 40,
+          "items": { "$ref": "#/$defs/alarmTable" }
+        },
+        "labelKeys": {
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/alarmLabelKey" }
         }
       },
       "required": ["definitions"],
@@ -1515,6 +1530,53 @@
         "maxLength": 100
       }
     },
+    "alarmKey": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+    },
+    "alarmClass": {
+      "type": "object",
+      "properties": {
+        "key": { "$ref": "#/$defs/alarmKey" },
+        "name": { "$ref": "#/$defs/placementName", "maxLength": 64 },
+        "severity": { "$ref": "#/$defs/alarmSeverity" },
+        "ackMode": { "$ref": "#/$defs/alarmAckMode" },
+        "banner": { "type": "boolean" },
+        "retired": { "type": "boolean" }
+      },
+      "required": ["key", "name", "severity", "ackMode"],
+      "additionalProperties": false
+    },
+    "alarmTable": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/placementName", "maxLength": 64 },
+        "classes": {
+          "type": "array",
+          "maxItems": 40,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/alarmKey" }
+        },
+        "view": { "enum": ["current", "events"] }
+      },
+      "required": ["id", "name", "classes", "view"],
+      "additionalProperties": false
+    },
+    "alarmLabelKey": {
+      "type": "object",
+      "properties": {
+        "key": { "$ref": "#/$defs/alarmKey" },
+        "name": { "$ref": "#/$defs/placementName", "maxLength": 64 },
+        "retired": { "type": "boolean" }
+      },
+      "required": ["key", "name"],
+      "additionalProperties": false
+    },
+    "alarmAckMode": {
+      "enum": ["manual", "autoOnReturn", "none", "noneWithSound"]
+    },
     "alarmDefinition": {
       "type": "object",
       "properties": {
@@ -1563,8 +1625,16 @@
         "onDelayMs": { "$ref": "#/$defs/alarmDelay" },
         "offDelayMs": { "$ref": "#/$defs/alarmDelay" },
         "ackOnSilence": { "type": "boolean" },
-        "ackMode": {
-          "enum": ["manual", "autoOnReturn", "none", "noneWithSound"]
+        "ackMode": { "$ref": "#/$defs/alarmAckMode" },
+        "labels": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 16,
+          "propertyNames": { "$ref": "#/$defs/alarmKey" },
+          "additionalProperties": {
+            "$ref": "#/$defs/placementName",
+            "maxLength": 64
+          }
         }
       },
       "required": ["id", "name", "enabled", "source"],
