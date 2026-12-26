@@ -59,12 +59,16 @@ async function serverFeedEntry(
         if (command === "server_alarm_history") {
           state.queries.push(args.query);
           const before = args.query.before;
-          const events = before == null
-            ? state.history
-            : state.history.filter((row) => row.seq < before);
+          const events = state.history.filter((row) =>
+            (before == null || row.seq < before) &&
+            (!args.query.kind || row.kind === args.query.kind));
           const page = { connectionId: state.connection, historyId: state.historyId,
                    events: events.slice(0, 100), nextBefore: null };
-          if (state.holdHistory && before == null) {
+          if (state.failHistory) {
+            state.failHistory = false;
+            throw { code: "alarm_server_unreachable", message: "x" };
+          }
+          if (state.holdHistory && (before == null || state.holdHistory === "any")) {
             state.holdHistory = false;
             await new Promise(resolve => { state.releaseHistory = resolve; });
           }
@@ -175,7 +179,8 @@ async function serverFeedEntry(
         setSnapshot(snapshot) { state.snapshot = snapshot; fire("server_alarm_lagged", null); },
         emit(change) { fire("server_alarm_changed", change); },
         setHistory(rows, historyId) { state.history = rows; if (historyId) state.historyId = historyId; },
-        holdHistory() { state.holdHistory = true; },
+        holdHistory(any) { state.holdHistory = any ? "any" : true; },
+        failNextHistory() { state.failHistory = true; },
         releaseHistory() { state.releaseHistory(); },
         queries: () => state.queries,
         logins: () => state.logins,
@@ -628,6 +633,350 @@ test("history stays across updates but reloads on a connection change with the s
     status: { ...newer.status, connectionId: "c2" },
   });
   await expect.poll(queries).toBe(2);
+});
+
+// 窓の履歴に、開いている間の出来事を足す（#480 L1、docs/design/runtime/alarm-labels.md §6.3）。
+const historyEvent = (seq: number, kind = "definitionsApplied") => ({
+  seq,
+  event_id: `e${seq}`,
+  wall_time_ms: Date.UTC(2026, 11, 10, 0, 0, 0) + seq * 1000,
+  kind,
+  alarm_id: null,
+  project_id: PROJECT,
+  detail: {},
+});
+const newestFirst = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, i) => historyEvent(to - i));
+/** 履歴の位置を持つ写し（対応版の警報サーバー）。 */
+function placed(seq: number, generation = 1, id = "h") {
+  const value = snapshot([condition(PUMP, "active_acked", "pump", 1)]);
+  return {
+    ...value,
+    mirror: {
+      ...value.mirror,
+      session: { id: "server", generation },
+      history: { id, seq },
+    },
+  };
+}
+const setHistory = (page: Page, rows: unknown[], id = "h") =>
+  page.evaluate(([r, i]) => (window as any).__serverAlarm.setHistory(r, i), [
+    rows,
+    id,
+  ] as const);
+const deliver = (page: Page, seq: number, events: unknown[], generation = 1) =>
+  page.evaluate((change) => (window as any).__serverAlarm.emit(change), {
+    session: { id: "server", generation },
+    seq,
+    conditions: {},
+    engine: { state: "running" },
+    events,
+  });
+const historyCalls = (page: Page): Promise<any[]> =>
+  page.evaluate(() => (window as any).__serverAlarm.queries());
+const shownSeqs = (page: Page) =>
+  dialog(page)
+    .locator("[data-alarm-event]")
+    .evaluateAll((rows) =>
+      rows.map((r) => Number(r.getAttribute("data-alarm-event"))),
+    );
+const seqsDown = (from: number, to: number) =>
+  newestFirst(from, to).map((row) => row.seq);
+async function openHistory(page: Page) {
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await dialog(page).getByRole("tab", { name: "履歴" }).click();
+}
+
+test("the open history adds the delivered events, without a gap or a repeat from the first read", async ({
+  page,
+}) => {
+  await openPreview(page);
+  // 履歴の口は、写しより 1 件先まで進んでいる。
+  await setHistory(page, newestFirst(38, 41));
+  await setSnapshot(page, placed(40));
+  await page.evaluate(() => (window as any).__serverAlarm.holdHistory(true));
+  await openHistory(page);
+  await expect.poll(() => historyCalls(page)).toHaveLength(1);
+  // 最初の頁を待つ間に届いた。
+  await deliver(page, 1, [historyEvent(41)]);
+  await page.evaluate(() => (window as any).__serverAlarm.releaseHistory());
+  await expect.poll(() => shownSeqs(page)).toEqual([41, 40, 39, 38]);
+  await deliver(page, 2, [historyEvent(42), historyEvent(43, "occurred")]);
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(38, 43));
+  const calls = await historyCalls(page);
+  expect(calls).toHaveLength(1);
+  expect(calls[0].before).toBe(41);
+});
+
+test("only the events of the query are added, and none to a query with an end", async ({
+  page,
+}) => {
+  await openPreview(page);
+  await setHistory(page, newestFirst(39, 40));
+  await setSnapshot(page, placed(40));
+  await openHistory(page);
+  await expect.poll(() => shownSeqs(page)).toEqual([40, 39]);
+  const list = dialog(page);
+  const search = list.getByRole("button", { name: "照会", exact: true });
+  await list
+    .locator("#alarm-list-panel-history select")
+    .selectOption("definitionsApplied");
+  await page.evaluate(() => (window as any).__serverAlarm.holdHistory(true));
+  await search.click();
+  // 照会を待つ間に、別の種類の出来事が届いた。
+  await expect.poll(() => historyCalls(page)).toHaveLength(2);
+  await deliver(page, 1, [historyEvent(41, "occurred")]);
+  await page.evaluate(() => (window as any).__serverAlarm.releaseHistory());
+  await deliver(page, 2, [historyEvent(42), historyEvent(43, "occurred")]);
+  await expect.poll(() => shownSeqs(page)).toEqual([42, 40, 39]);
+
+  await list.getByLabel("終了（ローカル時刻）").fill("2027-01-01T00:00:01");
+  await search.click();
+  await expect.poll(() => shownSeqs(page)).toEqual([40, 39]);
+  await deliver(page, 3, [historyEvent(44)]);
+  // 後の写しが画面に入るまで待ってから、足していないことを見る。
+  const later = placed(44, 2);
+  await setSnapshot(page, {
+    ...later,
+    mirror: {
+      ...later.mirror,
+      conditions: [condition(PUMP, "active_acked", "later name", 2)],
+    },
+  });
+  await expect(row(page, PUMP)).toContainText("later name");
+  expect(await shownSeqs(page)).toEqual([40, 39]);
+  expect((await historyCalls(page)).at(-1)).not.toHaveProperty("before");
+});
+
+test("a break shows that the list stopped, and what was missed is read and joined", async ({
+  page,
+}) => {
+  await openPreview(page);
+  await setHistory(page, newestFirst(31, 40));
+  await setSnapshot(page, placed(40));
+  await openHistory(page);
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(31, 40));
+  const stopped = dialog(page).locator("[data-history-progress]");
+  await expect(stopped).toHaveCount(0);
+  await setSnapshot(page, { ...placed(40), connected: false, current: false });
+  await expect(stopped).toHaveText(
+    "更新が止まっています。つながると、間の出来事から続けて足します。",
+  );
+  // 100 件を超える出来事が起きた後に戻った。
+  await setHistory(page, newestFirst(31, 190));
+  await setSnapshot(page, placed(190, 2));
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(31, 190));
+  await expect(stopped).toHaveCount(0);
+  await deliver(page, 1, [historyEvent(191)], 2);
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(31, 191));
+  expect((await historyCalls(page)).slice(1).map((q) => q.before)).toEqual([
+    191, 91,
+  ]);
+
+  // 読み切れない長さなら、間の空いた表にせず、続きを読めるようにする。
+  await setHistory(page, newestFirst(31, 900));
+  await setSnapshot(page, placed(900, 3));
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(401, 900));
+  await dialog(page).getByRole("button", { name: "続きを読む" }).click();
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(301, 900));
+});
+
+test("a failed join is not repeated at once, and the history can be read by hand", async ({
+  page,
+}) => {
+  await openPreview(page);
+  await setHistory(page, newestFirst(39, 40));
+  await setSnapshot(page, placed(40));
+  await openHistory(page);
+  await expect.poll(() => shownSeqs(page)).toEqual([40, 39]);
+  await setHistory(page, newestFirst(39, 45));
+  await page.evaluate(() => (window as any).__serverAlarm.failNextHistory());
+  await setSnapshot(page, placed(45, 2));
+  const list = dialog(page);
+  await expect(list.locator("[data-history-progress]")).toBeVisible();
+  await deliver(page, 1, [historyEvent(46)], 2);
+  expect(await historyCalls(page)).toHaveLength(2);
+  expect(await shownSeqs(page)).toEqual([40, 39]);
+  await setHistory(page, newestFirst(39, 46));
+  await list.getByRole("button", { name: "照会", exact: true }).click();
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(39, 46));
+  await expect(list.locator("[data-history-progress]")).toHaveCount(0);
+});
+
+test("a recreated history replaces the rows, even while the mirror is still the old one", async ({
+  page,
+}) => {
+  await openPreview(page);
+  await setHistory(page, newestFirst(39, 40));
+  await setSnapshot(page, placed(40));
+  await openHistory(page);
+  await expect.poll(() => shownSeqs(page)).toEqual([40, 39]);
+  // 履歴の口が先に新しくなった。写しの位置では読めないので、位置なしで読む。
+  await setHistory(page, newestFirst(1, 3), "new");
+  const list = dialog(page);
+  await list.getByRole("button", { name: "照会", exact: true }).click();
+  await expect.poll(() => shownSeqs(page)).toEqual([3, 2, 1]);
+  await deliver(page, 1, [historyEvent(41)]);
+  await setSnapshot(page, placed(3, 2, "new"));
+  await expect.poll(() => historyCalls(page)).toHaveLength(4);
+  await deliver(page, 1, [historyEvent(4)], 2);
+  await expect.poll(() => shownSeqs(page)).toEqual([4, 3, 2, 1]);
+
+  // 開いている間に写しの履歴が替わった。
+  await setHistory(page, newestFirst(1, 2), "newer");
+  await setSnapshot(page, placed(2, 3, "newer"));
+  await expect.poll(() => shownSeqs(page)).toEqual([2, 1]);
+  await expect(list.locator("[data-history-replaced]")).toContainText(
+    "先頭から読み直しました",
+  );
+});
+
+test("the rows do not move while reading below the top", async ({ page }) => {
+  await openPreview(page);
+  await setHistory(page, newestFirst(1, 200));
+  await setSnapshot(page, placed(200));
+  await openHistory(page);
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(101, 200));
+  const table = dialog(page).getByRole("table", { name: "警報の履歴" });
+  const scrollTo = (top: number) =>
+    table.evaluate((t, y) => (t.parentElement!.scrollTop = y), top);
+  await scrollTo(300);
+  await expect
+    .poll(() => table.evaluate((t) => t.parentElement!.scrollTop))
+    .toBe(300);
+  await deliver(page, 1, [historyEvent(201), historyEvent(202)]);
+  const fresh = dialog(page).locator("[data-history-new]");
+  await expect(fresh).toHaveText("新しい出来事 2 件");
+  expect((await shownSeqs(page))[0]).toBe(200);
+  // 下を見たまま続きを読める。
+  await dialog(page).getByRole("button", { name: "続きを読む" }).click();
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(1, 200));
+  await expect(fresh).toHaveText("新しい出来事 2 件");
+  await fresh.click();
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(1, 202));
+  await expect(fresh).toHaveCount(0);
+});
+
+test("a failed reload of a recreated history is tried again after a while", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await openPreview(page);
+  await setHistory(page, newestFirst(39, 40));
+  await setSnapshot(page, placed(40));
+  await openHistory(page);
+  await expect.poll(() => shownSeqs(page)).toEqual([40, 39]);
+  await setHistory(page, newestFirst(1, 3), "new");
+  await page.evaluate(() => (window as any).__serverAlarm.failNextHistory());
+  await setSnapshot(page, placed(3, 2, "new"));
+  await expect.poll(() => historyCalls(page)).toHaveLength(2);
+  await expect(dialog(page).getByRole("alert")).toBeVisible();
+  // すぐには繰り返さない。待つ間に届いた出来事も、読み直せた後に抜けない。
+  await deliver(page, 1, [historyEvent(4)], 2);
+  expect(await historyCalls(page)).toHaveLength(2);
+  expect(await shownSeqs(page)).toEqual([]);
+  await setHistory(page, newestFirst(1, 4), "new");
+  await page.clock.fastForward(31_000);
+  await expect.poll(() => shownSeqs(page)).toEqual([4, 3, 2, 1]);
+  await expect(dialog(page).locator("[data-history-replaced]")).toContainText(
+    "先頭から読み直しました",
+  );
+  await deliver(page, 2, [historyEvent(5)], 2);
+  await expect.poll(() => shownSeqs(page)).toEqual([5, 4, 3, 2, 1]);
+  expect(await historyCalls(page)).toHaveLength(3);
+});
+
+test("a break too long to join while reading below starts the list again from the top", async ({
+  page,
+}) => {
+  await openPreview(page);
+  await setHistory(page, newestFirst(1, 200));
+  await setSnapshot(page, placed(200));
+  await openHistory(page);
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(101, 200));
+  const table = dialog(page).getByRole("table", { name: "警報の履歴" });
+  const top = () => table.evaluate((t) => t.parentElement!.scrollTop);
+  await table.evaluate((t) => (t.parentElement!.scrollTop = 300));
+  await expect.poll(top).toBe(300);
+  // 下を見ていることを、行が動かないことで確かめてから切る。
+  await deliver(page, 1, [historyEvent(201)]);
+  await expect(dialog(page).locator("[data-history-new]")).toBeVisible();
+  await setHistory(page, newestFirst(1, 900));
+  await setSnapshot(page, placed(900, 2));
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(401, 900));
+  await expect.poll(top).toBe(0);
+  await dialog(page).getByRole("button", { name: "続きを読む" }).click();
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(301, 900));
+});
+
+test("the list says it is not complete until the missed events are joined", async ({
+  page,
+}) => {
+  await openPreview(page);
+  await setHistory(page, newestFirst(31, 40));
+  await setSnapshot(page, placed(40));
+  await openHistory(page);
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(31, 40));
+  const progress = dialog(page).locator("[data-history-progress]");
+  await setSnapshot(page, { ...placed(40), connected: false, current: false });
+  await expect(progress).toHaveAttribute("data-history-progress", "stopped");
+  await setHistory(page, newestFirst(31, 190));
+  await page.evaluate(() => (window as any).__serverAlarm.holdHistory(true));
+  await setSnapshot(page, placed(190, 2));
+  await expect.poll(() => historyCalls(page)).toHaveLength(2);
+  await expect(progress).toHaveText(
+    "つながりました。間の出来事を読み込んでいます。",
+  );
+  expect(await shownSeqs(page)).toEqual(seqsDown(31, 40));
+  // 2 頁目を待つ間も消えない。
+  await page.evaluate(() => {
+    const server = (window as any).__serverAlarm;
+    server.holdHistory(true);
+    server.releaseHistory();
+  });
+  await expect.poll(() => historyCalls(page)).toHaveLength(3);
+  await expect(progress).toHaveAttribute("data-history-progress", "filling");
+  await page.evaluate(() => (window as any).__serverAlarm.releaseHistory());
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(31, 190));
+  await expect(progress).toHaveCount(0);
+});
+
+test("without a place in the history, the window reads only when asked", async ({
+  page,
+}) => {
+  await openPreview(page);
+  await setHistory(page, newestFirst(39, 40));
+  await setSnapshot(page, snapshot([]));
+  await openHistory(page);
+  await expect.poll(() => shownSeqs(page)).toEqual([40, 39]);
+  await deliver(page, 1, [historyEvent(41)]);
+  await setHistory(page, newestFirst(39, 41));
+  expect(await shownSeqs(page)).toEqual([40, 39]);
+  await expect(dialog(page).locator("[data-history-progress]")).toHaveCount(0);
+  await dialog(page).getByRole("button", { name: "照会", exact: true }).click();
+  await expect.poll(() => shownSeqs(page)).toEqual([41, 40, 39]);
+  expect((await historyCalls(page)).every((q) => !("before" in q))).toBe(true);
+});
+
+test("an alarm server put back to an older version stops the adding without a false notice", async ({
+  page,
+}) => {
+  await openPreview(page);
+  await setHistory(page, newestFirst(39, 40));
+  await setSnapshot(page, placed(40));
+  await openHistory(page);
+  await expect.poll(() => shownSeqs(page)).toEqual([40, 39]);
+  const stopped = dialog(page).locator("[data-history-progress]");
+  await setSnapshot(page, { ...placed(40), connected: false, current: false });
+  await expect(stopped).toBeVisible();
+  const older = snapshot([condition(PUMP, "active_acked", "older", 1)]);
+  older.mirror.session.generation = 2;
+  await setSnapshot(page, older);
+  await expect(row(page, PUMP)).toContainText("older");
+  await expect(stopped).toHaveCount(0);
+  await deliver(page, 1, [historyEvent(41)], 2);
+  expect(await shownSeqs(page)).toEqual([40, 39]);
+  expect(await historyCalls(page)).toHaveLength(1);
 });
 
 test("the reasons the mirror is not current are shown in two levels (P6b-2c)", async ({

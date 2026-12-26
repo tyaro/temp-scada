@@ -260,6 +260,8 @@
   "alarm_history_failed": "The history cannot be read ({reason})",
   "alarm_history_replaced": "The history of the alarm server was created again (by a restore, for example).",
   "alarm_history_reread": "The history of the alarm server was created again (by a restore, for example). It was read again from the top.",
+  "alarm_history_stopped": "Not updating. When the connection is back, the events in between are added.",
+  "alarm_history_filling": "Connected again. Reading the events in between.",
   "alarm_missed": "This terminal missed alarm changes ({from} to {to} on the clock of this terminal). Press \"Open the alarm history\" to check what occurred or returned in that time. The history is newest first; press \"Read more\" to go further back (its times are on the clock of the alarm server).",
   "alarm_missed_open": "Open the alarm history",
   "alarm_missed_busy": "Wait until the history has been read",

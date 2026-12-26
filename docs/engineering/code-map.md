@@ -108,6 +108,8 @@ I8b の登録端末 ACK は `crates/scada-server/src/ack_access.rs`（端末・�
 
 I8a の警報の帰属は `crates/scada-server/src/alarm_server/wire.rs` の EventRow が履歴・追いつき・配信で保持する。画面は `server-alarm-feed.ts` の ackAttribution で確認元ごとの ID を選ぶ。回帰は同モジュールの Rust wire 試験と `e2e/alarm-server-feed.spec.ts`。
 
+窓の履歴に、開いている間の出来事を足す処理（#480 L1、[設計](../design/runtime/alarm-labels.md) §6.3）: 履歴の位置（`history_id`・`history_seq`）は `crates/scada-server/src/alarm_server/order.rs` が通番の続きを検査し、`mirror.rs` と `src-tauri/src/server_alarm.rs` が `change` ごとに進める。画面は `alarm-list/alarm-history-tail.ts`（届いた続きを欠けずに持つ純関数）を `alarm-feed-controller.svelte.ts` が進め、`alarm-list/alarm-history-window.svelte.ts` が照会・追加・欠けた間の読み直しを持つ。回帰は `alarm-history-tail.test.ts` と `e2e/alarm-server-feed.spec.ts`。
+
 `examples/real-hub-s7.project.json` はDB由来pushタグ、`examples/real-plc-r.project.json` はR系実PLCの変動数値・trueの製品表示用fixture。`examples/real-plc-q-r-zero.project.json` はQ系D3000の数値0と、R系の読取専用D4000／M1500の0・falseを通常画面と機器小窓で照合するfixture。実機Hubへ追加した読取専用タグを参照し、別環境へそのまま適用しない。
 
 2026-11-05 の実Hub接続入口: `crates/scada-host` が Windows の資格情報と非機密のHub接続記録を所有し、`crates/scada-host/examples/real_hub_read.rs` が REST の読取専用プローブを提供する。`apps/banto-scada/src-tauri/src/main.rs` は Tauri command／event と `ReadHost`／`CatalogHost` の単一owner、購読開始より先に届いた終了通知も保持して退役済み開始を拒否する。`apps/banto-scada/src/native/` は通常entrypointの `ReadSource`／`CatalogSource` 配送を担当し、購読開始と終了のIPCを順に送る。`sources.ts` は認証失効をShellへ通知し、値と接続表示を消す。`sources.test.ts`、`e2e/read-presentation.spec.ts`、`e2e/native-read-path.spec.ts` が旧通知破棄・接続源切替・通常画面のIPC経路を検証する。`src-tauri/src/native_tests.rs` はTauri command／eventからループバックのモックHubまで、`crates/scada-runtime/tests/read_host.rs` はReadHost／SDK境界を検証する。native試験は関連変更時にWindows CIで実行する。実機結果と残る受入条件は[接続記録](../project/real-hub-c0.md)を参照。

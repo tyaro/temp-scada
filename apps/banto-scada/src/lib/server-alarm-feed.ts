@@ -146,6 +146,8 @@ export interface ServerAlarmSnapshot {
     readonly session: ViewSession;
     readonly seq: number;
     readonly hubId: string | null;
+    /** この写しまでの履歴の位置（#480 L1）。古い host・server・警報サーバーには無い。 */
+    readonly history?: { readonly id: string; readonly seq: number };
     readonly engine: ServerEngineStatus;
     readonly applied: ServerAppliedDefinitions | null;
     readonly conditions: readonly ServerMirrorCondition[];
@@ -341,6 +343,17 @@ export function snapshotOf(
     ...(raw.status?.scadaAck && raw.embedded ? { embedded: true } : {}),
     hubId: raw.mirror?.hubId ?? null,
     connectionId: raw.mirror ? (raw.status?.connectionId ?? null) : null,
+    ...(raw.mirror?.history && raw.status?.connectionId
+      ? {
+          history: {
+            id: historyIdOf({
+              connectionId: raw.status.connectionId,
+              historyId: raw.mirror.history.id,
+            }),
+            seq: raw.mirror.history.seq,
+          },
+        }
+      : {}),
     engine: raw.mirror ? serverEngineOf(raw.mirror.engine) : null,
     lastReceivedMs: raw.status?.lastReceivedMs ?? null,
     missed,
@@ -499,6 +512,7 @@ export function changeOf(raw: ServerAlarmChange): AlarmChange {
     conditions,
     engineUnavailable: engineUnavailableOf(raw.engine),
     serverEngine: serverEngineOf(raw.engine),
+    events: raw.events.map(eventReadOf),
     // 定義が変わった change: 画面は snapshot から取り直す（表示の情報を揃える）。
     ...(raw.applied
       ? {
@@ -581,8 +595,9 @@ export function eventReadOf(row: ServerEventRow): AlarmEventRead {
   };
 }
 
-const historyIdOf = (page: ServerAlarmHistory) =>
-  `${page.connectionId}/${page.historyId}`;
+const historyIdOf = (
+  page: Pick<ServerAlarmHistory, "connectionId" | "historyId">,
+) => `${page.connectionId}/${page.historyId}`;
 
 /** 履歴の 1 頁の行。どの接続のどの履歴の行かを添える。 */
 export function historyReadsOf(page: ServerAlarmHistory): AlarmEventRead[] {
