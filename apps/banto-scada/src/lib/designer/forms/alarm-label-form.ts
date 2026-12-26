@@ -38,23 +38,34 @@ export function alarmLabelAddCommand(
   });
 }
 
-/** 今ある項目の名前。キーは変えない。`key` は種別・区分のキーか、表の id。 */
+/** 今ある項目の名前と訳。キーは変えない。`key` は種別・区分のキーか、表の id。 */
 export function alarmLabelNameCommand(
   data: Pick<FormData, "get">,
   target: string | undefined,
   key: string | undefined,
   alarms: Project["alarms"],
+  /** 訳の言語（Project の既定でない側）。 */
+  locale: "ja" | "en" = "en",
 ): EditCommand {
   const name = named(data);
+  const translation = text(data, "translatedName");
+  const renamed = <T extends { name: string }>({
+    nameTranslations: _,
+    ...row
+  }: T & { nameTranslations?: unknown }) => ({
+    ...row,
+    name,
+    ...(translation ? { nameTranslations: { [locale]: translation } } : {}),
+  });
   if (target === "class") {
     const row = alarms?.classes?.find((row) => row.key === key);
-    if (row) return command({ op: "update-class", row: { ...row, name } });
+    if (row) return command({ op: "update-class", row: renamed(row) });
   } else if (target === "labelKey") {
     const row = alarms?.labelKeys?.find((row) => row.key === key);
-    if (row) return command({ op: "update-label-key", row: { ...row, name } });
+    if (row) return command({ op: "update-label-key", row: renamed(row) });
   } else {
     const row = alarms?.tables?.find((row) => row.id === key);
-    if (row) return command({ op: "update-table", row: { ...row, name } });
+    if (row) return command({ op: "update-table", row: renamed(row) });
   }
   throw new Error("種別・表・区分の項目が見つかりません");
 }

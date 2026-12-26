@@ -203,6 +203,31 @@ describe("警報の種別・表・区分の編集", () => {
     expect(project.alarms!.classes![0].name).toBe("新");
     expect(project.alarms!.labelKeys![1]).toEqual({ key: "line", name: "新" });
     expect(project.alarms!.tables![0].name).toBe("新");
+    // 訳を入れると、使う言語にも足す。空にすると訳を外す。
+    const translate = (translatedName: string) =>
+      apply(
+        project,
+        alarmLabelNameCommand(
+          form({ name: "新", translatedName }),
+          "class",
+          "major",
+          project.alarms,
+          "en",
+        ),
+      );
+    project = translate(" Major ");
+    expect(project.alarms!.classes![0]).toMatchObject({
+      name: "新",
+      severity: "high",
+      nameTranslations: { en: "Major" },
+    });
+    expect(project.localization).toEqual({
+      defaultLocale: "ja",
+      locales: ["ja", "en"],
+    });
+    expect(translate(" ").alarms!.classes![0]).not.toHaveProperty(
+      "nameTranslations",
+    );
     expect(() =>
       alarmLabelNameCommand(form({ name: "x" }), "class", "?", project.alarms),
     ).toThrow("見つかりません");

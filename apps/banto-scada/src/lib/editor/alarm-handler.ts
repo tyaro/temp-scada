@@ -90,6 +90,8 @@ export function applyAlarmCommand(next: Project, command: AlarmCommand): void {
       break;
     case "edit-alarm-labels":
       applyAlarmLabelEdit(alarms, command.edit);
+      if ("row" in command.edit && command.edit.row.nameTranslations)
+        enableProjectTranslation(next);
       break;
   }
   const normalized = normalizeAlarms(alarms);

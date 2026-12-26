@@ -317,9 +317,29 @@
         }
       }
     },
+    "withoutEnNames": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "nameTranslations": {
+            "$ref": "#/$defs/withoutEn"
+          }
+        }
+      }
+    },
     "withoutEnAlarms": {
       "type": "object",
       "properties": {
+        "classes": {
+          "$ref": "#/$defs/withoutEnNames"
+        },
+        "tables": {
+          "$ref": "#/$defs/withoutEnNames"
+        },
+        "labelKeys": {
+          "$ref": "#/$defs/withoutEnNames"
+        },
         "definitions": {
           "type": "array",
           "items": {
@@ -440,9 +460,29 @@
         }
       }
     },
+    "withoutJaNames": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "nameTranslations": {
+            "$ref": "#/$defs/withoutJa"
+          }
+        }
+      }
+    },
     "withoutJaAlarms": {
       "type": "object",
       "properties": {
+        "classes": {
+          "$ref": "#/$defs/withoutJaNames"
+        },
+        "tables": {
+          "$ref": "#/$defs/withoutJaNames"
+        },
+        "labelKeys": {
+          "$ref": "#/$defs/withoutJaNames"
+        },
         "definitions": {
           "type": "array",
           "items": {

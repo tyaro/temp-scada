@@ -263,3 +263,40 @@ test("a typed name is kept by the save, and a duplicate is refused", async ({
     name: "注意",
   });
 });
+
+test("the names are translated next to the original", async ({ page }) => {
+  await open(page);
+  await labels(page).locator("summary").click();
+  await add(page, "種別", "重故障", "major");
+  await add(page, "種別", "軽故障", "minor");
+  await add(page, "区分", "エリア", "area");
+  await add(page, "表", "故障");
+  const translation = (key: string) =>
+    row(page, key).getByLabel("種別の訳（英語）");
+  await translation("major").fill("Fault");
+  await translation("major").press("Enter");
+  await expect(translation("major")).toHaveValue("Fault");
+  // 確定した訳は、同じ行のほかの欄を変えても残る。
+  await row(page, "major")
+    .getByLabel("重故障 の重要度")
+    .selectOption({ label: "低" });
+  // 同じ訳は断らず、知らせる。
+  await translation("minor").fill("Fault");
+  await translation("minor").press("Enter");
+  await expect(row(page, "minor")).toContainText("「重故障」も同じ訳です。");
+  await labels(page).getByLabel("区分の訳（英語）").fill("Area");
+  await labels(page).getByLabel("表の訳（英語）").fill("Faults");
+  // 適用していない訳も、保存で確定する。
+  expect(await saved(page)).toMatchObject({
+    classes: [
+      { key: "major", severity: "low", nameTranslations: { en: "Fault" } },
+      { key: "minor", nameTranslations: { en: "Fault" } },
+    ],
+    labelKeys: [{ name: "エリア", nameTranslations: { en: "Area" } }],
+    tables: [{ name: "故障", nameTranslations: { en: "Faults" } }],
+  });
+  await translation("minor").fill("");
+  await translation("minor").press("Enter");
+  await expect(row(page, "minor")).not.toContainText("同じ訳");
+  expect((await saved(page)).classes[1]).not.toHaveProperty("nameTranslations");
+});

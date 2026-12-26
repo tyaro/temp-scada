@@ -50,6 +50,28 @@
   const tables = $derived(alarms?.tables ?? []);
   const activeClasses = $derived(classes.filter((row) => !row.retired));
   let open = $state(false);
+  const translationLocale = $derived(
+    project.localization?.defaultLocale === "en" ? "ja" : "en",
+  );
+  const translationLanguage = $derived(
+    translationLocale === "ja" ? "日本語" : "英語",
+  );
+  /** 同じ訳を持つ、ほかの項目。断らずに知らせる（警報の名前と同じ扱い）。 */
+  const sameTranslation = <
+    T extends Pick<AlarmClass, "name" | "nameTranslations">,
+  >(
+    rows: readonly T[],
+    row: T,
+  ) => {
+    const name = row.nameTranslations?.[translationLocale];
+    return name
+      ? rows.filter(
+          (other) =>
+            other !== row &&
+            other.nameTranslations?.[translationLocale] === name,
+        )
+      : [];
+  };
 
   const run = (value: AlarmLabelEdit) =>
     oncommand({ type: "edit-alarm-labels", edit: value });
@@ -213,16 +235,22 @@
 {#snippet nameForm(
   target: AlarmLabelFormTarget,
   id: string,
-  name: string,
+  row: Pick<AlarmClass, "name" | "nameTranslations">,
+  rows: readonly Pick<AlarmClass, "name" | "nameTranslations">[],
   label: string,
 )}
+  {@const same = sameTranslation(rows, row)}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (IME確定をsubmitへ流さない) -->
   <form
-    use:drafts.track={{ name }}
+    class="names"
+    use:drafts.track={{
+      name: row.name,
+      translatedName: row.nameTranslations?.[translationLocale] ?? "",
+    }}
     data-editor-form="alarm-label-name"
     data-target={target}
     data-key={id}
-    aria-label={`${label}「${name}」の名前`}
+    aria-label={`${label}「${row.name}」の名前`}
     onsubmit={submit}
     onkeydown={key}
     oncompositionstart={() => (composing = true)}
@@ -235,6 +263,21 @@
       maxlength="64"
       {disabled}
     />
+    <input
+      name="translatedName"
+      aria-label={`${label}の訳（${translationLanguage}）`}
+      placeholder={`訳（${translationLanguage}）`}
+      lang={translationLocale}
+      maxlength="64"
+      {disabled}
+    />
+    <!-- 欄が 2 つあると、確定のボタンが無ければ Enter で適用できない。 -->
+    <button type="submit" hidden {disabled}>適用</button>
+    {#if same.length}
+      <p class="hint" data-alarm-same-translation>
+        {same.map(({ name }) => `「${name}」`).join("")}も同じ訳です。
+      </p>
+    {/if}
   </form>
 {/snippet}
 
@@ -338,8 +381,8 @@
         <table aria-label="警報の種別">
           <thead
             ><tr
-              ><th scope="col">キー</th><th scope="col">名前</th><th scope="col"
-                >重要度</th
+              ><th scope="col">キー</th><th scope="col">名前と訳</th><th
+                scope="col">重要度</th
               ><th scope="col">ACK</th><th scope="col">帯と件数</th><th
                 scope="col">操作</th
               ></tr
@@ -352,7 +395,15 @@
                 <th scope="row"
                   >{row.key}{#if row.retired}（使わない）{/if}</th
                 >
-                <td>{@render nameForm("class", row.key, row.name, "種別")}</td>
+                <td
+                  >{@render nameForm(
+                    "class",
+                    row.key,
+                    row,
+                    classes,
+                    "種別",
+                  )}</td
+                >
                 <td
                   ><select
                     aria-label={`${row.name} の重要度`}
@@ -427,15 +478,15 @@
   <section aria-label="警報の区分">
     <h4>区分</h4>
     <p class="hint">
-      エリア・工程など、警報を絞り込むための項目です。値は警報ごとに入れます。
+      エリア・工程など、警報を絞り込むための項目です。値は警報ごとに入れます。値の訳は持たず、どの言語でも入れた文字のまま出ます。
     </p>
     {#if labelKeys.length}
       <div class="scroll">
         <table aria-label="警報の区分">
           <thead
             ><tr
-              ><th scope="col">キー</th><th scope="col">名前</th><th scope="col"
-                >操作</th
+              ><th scope="col">キー</th><th scope="col">名前と訳</th><th
+                scope="col">操作</th
               ></tr
             ></thead
           >
@@ -446,7 +497,13 @@
                   >{row.key}{#if row.retired}（使わない）{/if}</th
                 >
                 <td
-                  >{@render nameForm("labelKey", row.key, row.name, "区分")}</td
+                  >{@render nameForm(
+                    "labelKey",
+                    row.key,
+                    row,
+                    labelKeys,
+                    "区分",
+                  )}</td
                 >
                 <td class="row-actions"
                   >{@render rowActions("labelKey", row.key, !!row.retired)}</td
@@ -470,7 +527,7 @@
         <table aria-label="警報の表">
           <thead
             ><tr
-              ><th scope="col">名前</th><th scope="col">見せ方</th><th
+              ><th scope="col">名前と訳</th><th scope="col">見せ方</th><th
                 scope="col">載せる種別</th
               ><th scope="col">操作</th></tr
             ></thead
@@ -478,7 +535,7 @@
           <tbody>
             {#each tables as row (row.id)}
               <tr data-alarm-table={row.id}>
-                <td>{@render nameForm("table", row.id, row.name, "表")}</td>
+                <td>{@render nameForm("table", row.id, row, tables, "表")}</td>
                 <td
                   ><select
                     aria-label={`${row.name} の見せ方`}
@@ -579,6 +636,10 @@
     min-width: 8em;
     width: 100%;
     box-sizing: border-box;
+  }
+  .names {
+    display: grid;
+    gap: 4px;
   }
   .add,
   .row-actions,
