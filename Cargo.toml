@@ -15,6 +15,6 @@ jsonschema = { version = "0.33", default-features = false }
 
 # banto-industrial main 8021908a (squash merge of PR #1543).
 # Same rev in crates/scada-host and apps/banto-scada/src-tauri.
-banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "8021908af0ad7b73a0f013c9854aff4f8330987f" }
+banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "e9429228c5a0dcf433c9955a5a1474aba5cbbc2c" }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt", "net", "sync", "time", "io-util"] }

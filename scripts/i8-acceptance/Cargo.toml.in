@@ -19,7 +19,7 @@ opt-level = 3
 [dependencies]
 scada-model = { path = "@SCADA@/crates/scada-model" }
 scada-host = { path = "@SCADA@/crates/scada-host", features = ["test-support"] }
-banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "8021908af0ad7b73a0f013c9854aff4f8330987f" }
+banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "e9429228c5a0dcf433c9955a5a1474aba5cbbc2c" }
 scada-server = { path = "@SCADA@/crates/scada-server" }
 banto-alarm-server-core = { path = "@IND@/apps/banto-alarm-server/core" }
 banto-hub-core = { path = "@IND@/apps/banto-hub/core" }

@@ -319,7 +319,7 @@ dependencies = [
 [[package]]
 name = "banto-hub-bootstrap"
 version = "0.1.0"
-source = "git+https://github.com/tyaro/banto-industrial.git?rev=8021908af0ad7b73a0f013c9854aff4f8330987f#8021908af0ad7b73a0f013c9854aff4f8330987f"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=e9429228c5a0dcf433c9955a5a1474aba5cbbc2c#e9429228c5a0dcf433c9955a5a1474aba5cbbc2c"
 dependencies = [
  "banto-tagclient",
  "reqwest",
@@ -401,9 +401,10 @@ dependencies = [
 
 [[package]]
 name = "banto-tagclient"
-version = "0.3.0-alpha.7"
-source = "git+https://github.com/tyaro/banto-industrial.git?rev=8021908af0ad7b73a0f013c9854aff4f8330987f#8021908af0ad7b73a0f013c9854aff4f8330987f"
+version = "0.3.0-alpha.12"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=e9429228c5a0dcf433c9955a5a1474aba5cbbc2c#e9429228c5a0dcf433c9955a5a1474aba5cbbc2c"
 dependencies = [
+ "banto-tls-provider",
  "futures-util",
  "reqwest",
  "rustls",
@@ -430,6 +431,14 @@ dependencies = [
  "sqlx",
  "thiserror",
  "zeroize",
+]
+
+[[package]]
+name = "banto-tls-provider"
+version = "0.1.0"
+source = "git+https://github.com/tyaro/banto-industrial.git?rev=e9429228c5a0dcf433c9955a5a1474aba5cbbc2c#e9429228c5a0dcf433c9955a5a1474aba5cbbc2c"
+dependencies = [
+ "rustls",
 ]
 
 [[package]]
