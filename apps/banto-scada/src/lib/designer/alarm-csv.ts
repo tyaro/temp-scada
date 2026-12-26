@@ -448,19 +448,23 @@ export function planAlarmCsv(
           problems.push(
             `${limit.toUpperCase()} のメッセージがありますが、値がありません`,
           );
-    if (cells.ackOnSilence === "yes" && noAck(cells.ackMode ?? saved?.ackMode))
+    // 足す警報で省いた重要度と ACK は、画面で種別を選んだときと同じく種別の標準。
+    const chosen =
+      !existing &&
+      alarms?.classes?.find((row) => row.key === cells[CLASS_COLUMN.key]);
+    const standard = chosen
+      ? { severity: chosen.severity, ackMode: chosen.ackMode }
+      : undefined;
+    // 空のセルは「必要」。列が無ければ、今の値か種別の標準で確かめる。
+    if (
+      cells.ackOnSilence === "yes" &&
+      noAck(cells.ackMode ?? (saved ?? standard)?.ackMode)
+    )
       problems.push(
         "「ブザー停止で自動 ACK」は、ACK が要る警報だけで「する」にできます",
       );
     if (!problems.length) {
       const values: Values = { ...DEFAULTS };
-      // 足す警報で省いた重要度と ACK は、画面で種別を選んだときと同じく種別の標準。
-      const chosen =
-        !existing &&
-        alarms?.classes?.find((row) => row.key === cells[CLASS_COLUMN.key]);
-      const standard = chosen
-        ? { severity: chosen.severity, ackMode: chosen.ackMode }
-        : undefined;
       for (const source of [standard, saved, cells])
         for (const [key, value] of Object.entries(source ?? {}))
           // 空の選択肢は既定（使わない限界の重要度、ACK）。

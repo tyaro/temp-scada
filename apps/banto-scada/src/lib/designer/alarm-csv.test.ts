@@ -106,6 +106,35 @@ describe("種別と区分の列（#480 L3b）", () => {
     expect(add(",重要度,ACK", ",中,必要")).not.toHaveProperty("ackMode");
   });
 
+  it("種別の標準で ACK が不要になる警報に、自動 ACK の指定があれば誤りにする", () => {
+    const silent = structuredClone(labelled);
+    silent.alarms!.classes!.push({
+      key: "sound",
+      name: "音だけ",
+      severity: "low",
+      ackMode: "noneWithSound",
+    });
+    const add = (alarmClass: string, head = "", cell = "") =>
+      plan(
+        silent,
+        `名前,種類,タグ,種別,ブザー停止で自動 ACK${head}\n新規,bit,X,${alarmClass},する${cell}\n`,
+      );
+    for (const key of ["process", "sound"])
+      expect(add(key).problems).toEqual([
+        "2 行目: 「ブザー停止で自動 ACK」は、ACK が要る警報だけで「する」にできます",
+      ]);
+    // ACK が要る種別と、ACK を明示した（空は「必要」）行は通す。
+    for (const result of [
+      add("major"),
+      add("process", ",ACK", ",必要"),
+      add("sound", ",ACK", ","),
+    ]) {
+      expect(result.problems).toEqual([]);
+      expect(result.definitions[0].ackOnSilence).toBe(true);
+      expect(result.definitions[0]).not.toHaveProperty("ackMode");
+    }
+  });
+
   it("添えた名前が今と違えば知らせ、取り込みは止めない", () => {
     const result = plan(
       labelled,
