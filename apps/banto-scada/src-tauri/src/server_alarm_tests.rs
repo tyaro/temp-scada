@@ -113,6 +113,32 @@ impl Terminal {
     }
 }
 
+/// The screen starts from where the kept mirror is in the history, not from
+/// where the server's snapshot was (#480 L1).
+#[test]
+fn the_history_position_moves_with_the_events() {
+    let mut terminal = Terminal::started(vec![]);
+    let shown = |t: &Terminal| serde_json::to_value(t.feed.view().unwrap()).unwrap();
+    // An older server gives none, and a change does not make one up.
+    terminal.on(change(41, vec![], vec![], vec![occurred("a1")]));
+    assert!(shown(&terminal).get("history").is_none());
+
+    let MirrorEvent::Snapshot(mut placed) = snapshot(INSTANCE, 1, 41, vec![]) else {
+        unreachable!()
+    };
+    placed.history_id = Some("h".into());
+    placed.history_seq = Some(7);
+    terminal.on(MirrorEvent::Snapshot(placed));
+    assert_eq!(shown(&terminal)["history"], json!({ "id": "h", "seq": 7 }));
+    let mut events = vec![occurred("a1"), occurred("a1")];
+    events[0]["seq"] = json!(8);
+    events[1]["seq"] = json!(9);
+    terminal.on(change(42, vec![], vec![], events));
+    assert_eq!(shown(&terminal)["history"]["seq"], 9);
+    terminal.on(change(43, vec![], vec![], vec![]));
+    assert_eq!(shown(&terminal)["history"]["seq"], 9);
+}
+
 #[test]
 fn the_source_comes_from_the_state() {
     let mut terminal = Terminal::default();

@@ -199,11 +199,25 @@ pub(crate) struct Snapshot {
     pub(crate) version: u64,
     #[serde(default)]
     pub(crate) hub_id: Option<String>,
+    /// The history's id and the last serial number this state includes: the
+    /// `events` of the changes that follow continue from `history_seq` + 1
+    /// without a hole. Missing before upstream #1672 (`v0.3.0-alpha.11`).
+    #[serde(default)]
+    pub(crate) history_id: Option<String>,
+    #[serde(default)]
+    pub(crate) history_seq: Option<i64>,
     pub(crate) engine: EngineStatus,
     #[serde(default)]
     pub(crate) applied: Option<AppliedDefinitions>,
     #[serde(default)]
     pub(crate) conditions: Vec<Condition>,
+}
+
+impl Snapshot {
+    /// The history position, when the alarm server gives both parts.
+    pub(crate) fn history(&self) -> Option<(&str, i64)> {
+        self.history_id.as_deref().zip(self.history_seq)
+    }
 }
 
 /// One stored result (`change` of the stream): `seq` is the previous + 1.

@@ -363,6 +363,109 @@ async fn marked_return_survives_mirror_reread_until_the_next_occurrence() {
     assert!(!h.mirror.snapshot().unwrap().conditions[0].changed_while_unavailable);
 }
 
+// ---- the place in the history (#480 L1) ----
+
+fn with_history(step: Step, seq: i64) -> Step {
+    let Step::Send(mut body) = step else {
+        unreachable!()
+    };
+    body["history_id"] = json!("h");
+    body["history_seq"] = json!(seq);
+    Step::Send(body)
+}
+
+fn change_with(seq: u64, events: &[i64]) -> Step {
+    let Step::Send(mut body) = change(1, seq, events.len() as i64, None) else {
+        unreachable!()
+    };
+    for (event, n) in body["events"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(events)
+    {
+        event["seq"] = json!(n);
+    }
+    Step::Send(body)
+}
+
+#[tokio::test]
+async fn a_later_subscriber_continues_the_history_from_the_changes_already_applied() {
+    let fake = Fake::default();
+    fake.script(|s| {
+        s.connections.push_back(vec![
+            with_history(snap(1, "s1", 5, Some(V1)), 40),
+            change_with(6, &[41, 42]),
+            change_with(7, &[]),
+        ]);
+        s.definitions.push_back(defs(V1, "manual"));
+    });
+    let h = Harness::start(fake, timing(), Some(HUB)).await;
+    let mut first = h.mirror.subscribe();
+    h.configure();
+    let seen = until(
+        &mut first,
+        |e| matches!(e, MirrorEvent::Change(c) if c.seq == 7),
+    )
+    .await;
+    let place = |s: &MirrorSnapshot| (s.history_id.clone(), s.history_seq);
+    assert_eq!(place(snapshot_of(&seen)), (Some("h".into()), Some(40)));
+
+    let later = until(&mut h.mirror.subscribe(), is_snapshot).await;
+    assert_eq!(place(snapshot_of(&later)), (Some("h".into()), Some(42)));
+}
+
+#[tokio::test]
+async fn a_hole_in_the_history_is_not_published_and_the_mirror_is_taken_again() {
+    let fake = Fake::default();
+    fake.script(|s| {
+        s.connections.push_back(vec![
+            with_history(snap(1, "s1", 5, Some(V1)), 40),
+            change_with(6, &[42]),
+        ]);
+        s.connections
+            .push_back(vec![with_history(snap(1, "s1", 6, Some(V1)), 42)]);
+        s.definitions.push_back(defs(V1, "manual"));
+    });
+    let h = Harness::start(fake, timing(), Some(HUB)).await;
+    let mut sub = h.mirror.subscribe();
+    h.configure();
+    let seen = until(
+        &mut sub,
+        |e| matches!(e, MirrorEvent::Snapshot(s) if s.history_seq == Some(42)),
+    )
+    .await;
+    assert!(!seen.iter().any(|e| matches!(e, MirrorEvent::Change(_))));
+    assert!(seen
+        .iter()
+        .any(|e| matches!(e, MirrorEvent::State(s) if s.state == MirrorState::Resyncing)));
+}
+
+#[tokio::test]
+async fn an_older_alarm_server_gives_no_place_in_the_history() {
+    let fake = Fake::default();
+    fake.script(|s| {
+        s.connections.push_back(vec![
+            snap(1, "s1", 5, Some(V1)),
+            change_with(6, &[41]),
+            change_with(7, &[49]),
+        ]);
+        s.definitions.push_back(defs(V1, "manual"));
+    });
+    let h = Harness::start(fake, timing(), Some(HUB)).await;
+    let mut sub = h.mirror.subscribe();
+    h.configure();
+    until(
+        &mut sub,
+        |e| matches!(e, MirrorEvent::Change(c) if c.seq == 7),
+    )
+    .await;
+    let mirror = h.mirror.snapshot().unwrap();
+    assert_eq!((&mirror.history_id, mirror.history_seq), (&None, None));
+    let sent = serde_json::to_value(&mirror).unwrap();
+    assert!(sent.get("historyId").is_none() && sent.get("historySeq").is_none());
+}
+
 // ---- order values, identity and generation ----
 
 #[tokio::test]

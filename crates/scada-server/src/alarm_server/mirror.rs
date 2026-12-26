@@ -257,6 +257,15 @@ pub struct MirrorSnapshot {
     pub seq: u64,
     pub version: u64,
     pub hub_id: Option<String>,
+    /// The history's id and the last serial number this mirror includes
+    /// (#480 L1, design `alarm-labels.md` §6.4): it moves with the `events`
+    /// of every change, so a subscriber that starts later continues from
+    /// here. Both or neither; neither from an older alarm server or
+    /// scada-server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_seq: Option<i64>,
     pub engine: EngineStatus,
     pub applied: Option<AppliedDefinitions>,
     pub conditions: Vec<MirrorCondition>,
@@ -633,6 +642,10 @@ impl Shared {
     fn publish_snapshot(&self, id: AlarmConnectionId, snapshot: Snapshot, acks: &AckModes) {
         let mut inner = self.lock();
         inner.status.mirror_generation += 1;
+        let (history_id, history_seq) = snapshot
+            .history()
+            .map(|(id, seq)| (id.to_owned(), seq))
+            .unzip();
         let mirror = MirrorSnapshot {
             instance_id: inner.status.instance_id,
             mirror_generation: inner.status.mirror_generation,
@@ -642,6 +655,8 @@ impl Shared {
             seq: snapshot.seq,
             version: snapshot.version,
             hub_id: snapshot.hub_id,
+            history_id,
+            history_seq,
             engine: snapshot.engine,
             applied: snapshot.applied,
             conditions: acks.attach(snapshot.conditions),
@@ -668,6 +683,10 @@ impl Shared {
         mirror.seq = change.seq;
         mirror.version = mirror.version.max(change.version);
         mirror.engine = change.engine.clone();
+        // `StreamOrder` has checked that they continue from the position.
+        if let (Some(at), Some(last)) = (mirror.history_seq.as_mut(), change.events.last()) {
+            *at = last.seq;
+        }
         if change.applied.is_some() {
             mirror.applied = change.applied.clone();
         }
