@@ -8,6 +8,7 @@ import type { AlarmFeed, AlarmAckTarget } from "../project-file-service";
 import type { Project } from "../project";
 
 // Match the bit definitions and RFC 8785 JSON used by the alarm server.
+// Leaves out what the host keeps in the Project (`NOT_SENT` of scada-server `sending.rs`).
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value !== null && typeof value === "object") {
@@ -26,7 +27,14 @@ export function alarmDefinitionsFingerprint(
 ): Promise<string> {
   const sent = definitions
     .filter((definition) => definition.source.kind === "bit")
-    .map(({ ackOnSilence: _terminalPolicy, ...definition }) => definition);
+    .map(
+      ({
+        ackOnSilence: _terminalPolicy,
+        nameTranslations: _names,
+        messageTranslations: _messages,
+        ...definition
+      }) => definition,
+    );
   return sha256Hex(new TextEncoder().encode(canonicalJson(sent)));
 }
 
