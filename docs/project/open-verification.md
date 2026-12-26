@@ -97,6 +97,7 @@
 - **S10b**（[設計](../design/runtime/server-automation.md)）:
   - 実機受入の前に決める: server が止まっている間に PLC が要求を落として次を立てると、起動後に前の未送信の結果を返し得る。PLC 側の運用条件で防ぐか、停止時の回復の仕様を変えるか。
   - B（バッチ記録）・C（レシピ）: Hub の口は、2026-12-24 に公開された [alpha.10](https://github.com/tyaro/banto-industrial/releases/tag/v0.3.0-alpha.10) に両方入った（レシピの照会 banto-industrial#1581、バッチの登録 banto-industrial#1580）。上流の実装待ちではなくなった。残りは SCADA 側の実装と、alpha.10 との結合の受入: DB 操作専用キーの配備、起動時はバッチの登録の受付が止まっていること、結果が分からないときの受付の停止と照合・復旧。PLC・実 DB との結合は未実施。
+  - B の読み方: 1 回に読めるのは 64 タグまでで、256 タグは 1 回で読めない。分けて読むか連続した番地に並べるかを、始めるときに決める（[設計](../design/runtime/server-automation.md) §4.5）。
   - B を始める前に、バッチの識別を再利用する現場が無いかを確かめる。
   - アンサー回路を模擬 PLC 側に置く案は未決。
   - 制約: 適用の直前に別のアプリが Project ファイルを書き換えた場合は検出しない。
@@ -111,9 +112,8 @@
 
 ## 上流の返事待ち
 
-2026-12-23 に確認。こちらから伝えることは残っていない。
+2026-12-27 に確認。こちらから伝えることは残っていない。警報の名前と文言の日英（banto-industrial#1622）は「警報サーバーには訳を持たせない」で決着し、訳は SCADA の側だけが持つ。
 
-- **banto-industrial#1622**（警報の名前と文言の日英）: 決まった形と、SCADA は訳を警報サーバーへ送っていないことを[伝えた](https://github.com/tyaro/banto-industrial/issues/1622#issuecomment-7983963311)。返事待ち: 欄の形、訳だけの変更で hash・revision を進めるか、履歴に写しを残すか。決まったら SCADA の送り方を合わせる。
 - **banto-industrial#1209**（SCADA Host への組み込み）: 日締めの結合が終わったことを[伝えた](https://github.com/tyaro/banto-industrial/issues/1209#issuecomment-7983964403)。残る部品の時期と、別リポジトリのまま続けるかはオーナーの判断待ち。
 - **banto-industrial#1580**（バッチ記録の DB Command）: alpha.10 で公開された。返事待ちではなくなり、残りは上の「残課題」の S10b の結合の受入。
 - Banto へ出した件はすべて閉じている。
