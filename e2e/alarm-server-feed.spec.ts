@@ -2465,6 +2465,95 @@ test("a list on the screen shows its table, counts the unacknowledged ones elsew
   await expect(unsplit).toHaveCount(0);
 });
 
+test("the lists of the history read their own tables, and share the read of the same one", async ({
+  page,
+}) => {
+  const value = labelledProject();
+  const [faults, records] = value.alarms.tables;
+  const empty = {
+    ...records,
+    id: "0199f6ab-0000-7000-8000-00000000a003",
+    name: "空の表",
+    classes: [],
+  };
+  value.alarms.tables.push(empty);
+  const { objects } = value.screens.find(
+    (screen: { id: string }) => screen.id === START,
+  );
+  [undefined, faults.id, records.id, records.id, empty.id].forEach(
+    (table, index) =>
+      objects.push({
+        id: `0199f6aa-0000-7000-8000-00000000e01${index}`,
+        order: 995 + index,
+        x: 20 + 460 * (index % 2),
+        y: 20 + 230 * Math.floor(index / 2),
+        width: 440,
+        height: 220,
+        rotation: 0,
+        shape: {
+          type: "eventList",
+          source: "alarmHistory",
+          ...(table ? { table } : {}),
+          columns: ["time", "kind", "name"],
+          style: { fontSize: 14 },
+        },
+      }),
+  );
+  await openPreview(page, value);
+  await setHistory(page, [
+    labelledEvent(40, "occurred", "m1", { class: "major" }),
+    labelledEvent(39, "definitionsApplied", null, null),
+    labelledEvent(38, "occurred", "n1", null),
+    labelledEvent(37, "occurred", "p1", { class: "process" }),
+  ]);
+  await setSnapshot(page, labelledSnapshot([]));
+  const parts = page.locator("[data-event-list=alarmHistory]");
+  const seqs = () =>
+    parts.evaluateAll((lists) =>
+      lists.map((list) =>
+        [...list.querySelectorAll("[data-alarm-event]")].map((row) =>
+          Number(row.getAttribute("data-alarm-event")),
+        ),
+      ),
+    );
+  // 最初の表には、種別の無い警報も出る。警報でない出来事は表に出ない。
+  await expect.poll(seqs).toEqual([[40, 39, 38, 37], [40, 38], [37], [37], []]);
+  await expect(parts.locator("[data-event-list-title]")).toHaveText([
+    "警報の履歴",
+    "故障",
+    "運転の記録",
+    "運転の記録",
+    "空の表",
+  ]);
+  await expect(parts.nth(4)).toContainText("この表に載せる種別がありません");
+  // 同じ表の 2 つは 1 回で読み、載せる種別の無い表は照会しない。どの表にも載せて
+  // いない種別（保守）は、最初の表に入る。
+  const calls = (await historyCalls(page)).filter(({ labels }) => labels);
+  expect(calls.map((call) => [call.labels, call.label_missing])).toEqual([
+    [{ class: ["major", "care"] }, ["class"]],
+    [{ class: ["process"] }, undefined],
+  ]);
+
+  // 「一覧を開く」は、起きた順の表ならそのタブを、ほかは「履歴」を開く。
+  for (const [index, tab] of [
+    [2, "運転の記録"],
+    [1, "履歴（すべて）"],
+  ] as const) {
+    await parts.nth(index).getByRole("button", { name: "一覧を開く" }).click();
+    await expect(tabOf(page, tab)).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Escape");
+  }
+
+  // 種別を持たない版へ戻ったら、知らせて、隠さずに全部を出す。
+  await setSnapshot(page, snapshot([]));
+  await expect
+    .poll(seqs, { timeout: 15_000 })
+    .toEqual(Array(5).fill([40, 39, 38, 37]));
+  await expect(
+    parts.getByText("表に分けずにすべての警報を出しています"),
+  ).toHaveCount(4);
+});
+
 test("a table of events asks for its classes, follows them, and leads to the unacknowledged alarm", async ({
   page,
 }) => {

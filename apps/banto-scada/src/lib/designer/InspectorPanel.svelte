@@ -1906,7 +1906,7 @@
                     name="eventListTitle"
                     aria-label="警報の一覧の見出し"
                     maxlength="200"
-                    placeholder={selected.shape.source === "alarmCurrent" &&
+                    placeholder={selected.shape.source !== "operationHistory" &&
                     selected.shape.table
                       ? "空なら出す表の名前"
                       : `空なら「${EVENT_LIST_SOURCES[selected.shape.source].title}」`}

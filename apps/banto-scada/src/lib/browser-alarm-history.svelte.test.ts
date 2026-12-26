@@ -6,6 +6,7 @@ import {
   ALARM_UNAVAILABLE_LABELS,
 } from "./alarm-banner";
 import { END_REASON_TEXT } from "./alarm-list";
+import { ALARM_ROW_KINDS } from "./alarm-tables";
 import { createBrowserAlarmHistory } from "./browser-alarm-history.svelte";
 import type { BrowserAlarmDisplay } from "./browser-alarms";
 
@@ -105,6 +106,34 @@ describe("browser alarm history", () => {
     answer = () => Promise.resolve(page("c2"));
     expect(await read()).toMatchObject([{ historyId: "c2/h1" }]);
     expect(asked).toEqual(["c1", "c1", "c2"]);
+  });
+
+  it("asks for the classes of the table only", async () => {
+    const asked: unknown[] = [];
+    const { options, receive } = createBrowserAlarmHistory((_, conditions) => {
+      asked.push(conditions);
+      return Promise.resolve(page("c1"));
+    }, "p");
+    receive(display(1));
+    const read = options.feed()!.history!;
+    await read(query);
+    await read({
+      ...query,
+      kind: "occurred",
+      labels: { class: ["major"] },
+      labelMissing: ["class"],
+    });
+    expect(asked).toEqual([
+      {},
+      { labels: { class: ["major"] }, missing: ["class"] },
+    ]);
+  });
+
+  it("splits by the same kinds of event as the server", () => {
+    const list = /ALARM_ROW_KINDS: &\[&str\] = &\[([^\]]*)\]/.exec(source)![1];
+    expect([...list.matchAll(/"(\w+)"/g)].map(([, kind]) => kind)).toEqual(
+      ALARM_ROW_KINDS,
+    );
   });
 
   it("lets the server pass every reason the table has a text for", () => {

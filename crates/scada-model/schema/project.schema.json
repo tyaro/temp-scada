@@ -2752,6 +2752,7 @@
       "properties": {
         "type": { "const": "eventList" },
         "source": { "const": "alarmHistory" },
+        "table": { "$ref": "#/$defs/id" },
         "title": { "$ref": "#/$defs/eventListTitle" },
         "columns": {
           "type": "array",

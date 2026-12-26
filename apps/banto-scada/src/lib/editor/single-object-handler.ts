@@ -37,7 +37,7 @@ import {
 import type { SingleObjectCommand } from "./commands";
 import { newId, copySymbol } from "./model-helpers";
 import { isImageEditCommand, applyImageEdit } from "./image-handler";
-import { eventListContent } from "../event-list";
+import { eventListContent, eventListTableId } from "../event-list";
 import { unhandledCommand } from "./unhandled-command";
 
 /** The caller checked locks; the existing object lookup precedes every single-object edit. */
@@ -501,9 +501,11 @@ export function applySingleObjectCommand(
         );
       if (eventListSource && eventListSource !== object.shape.source) {
         const { type, title, style } = object.shape;
+        const table = eventListTableId(object.shape);
         object.shape = {
           type,
           ...eventListContent(eventListSource),
+          ...(table && eventListSource !== "operationHistory" ? { table } : {}),
           ...(title ? { title } : {}),
           style,
         };
@@ -518,8 +520,8 @@ export function applySingleObjectCommand(
         else delete shape.ack;
       }
       if (eventListTable !== undefined) {
-        if (shape.source !== "alarmCurrent")
-          throw new Error("出す表は今出ている警報の一覧にだけ設定できます");
+        if (shape.source === "operationHistory")
+          throw new Error("出す表は警報の一覧にだけ設定できます");
         if (eventListTable) shape.table = eventListTable;
         else delete shape.table;
       }

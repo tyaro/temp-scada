@@ -266,6 +266,19 @@ fn acked_event(
 /// The rows a history part reads at once (`ALARM_HISTORY_PAGE` of the screen).
 const ALARM_HISTORY_ROWS: u32 = 100;
 
+/// The events of an alarm (`ALARM_ROW_KINDS` of the screen): a table of
+/// classes has no other rows, which carry no labels either.
+const ALARM_ROW_KINDS: &[&str] = &[
+    "occurred",
+    "reoccurred",
+    "returned",
+    "acked",
+    "autoAcked",
+    "unavailableStarted",
+    "unavailableEnded",
+    "ended",
+];
+
 /// The reasons the history table has a text for (`alarm-banner.ts` and
 /// `alarm-list.ts` of the screen; `browser-alarm-history.svelte.test.ts` there
 /// keeps the two alike).
@@ -579,11 +592,22 @@ pub(super) async fn respond(
         if let Some(shown) = part {
             shared.alarm_connection_of(shown)?;
         }
-        let query = if part.is_some() {
-            crate::AlarmHistoryQuery {
+        let query = if let Action::AlarmHistory {
+            labels, missing, ..
+        } = &action
+        {
+            let query = crate::AlarmHistoryQuery {
+                kind: (!labels.is_empty() || !missing.is_empty())
+                    .then(|| ALARM_ROW_KINDS.join(",")),
                 limit: Some(ALARM_HISTORY_ROWS),
+                labels: labels.clone(),
+                label_missing: missing.clone(),
                 ..Default::default()
-            }
+            };
+            query
+                .check_labels()
+                .map_err(|message| ServerError::new(crate::ErrorCode::InvalidRequest, message))?;
+            query
         } else {
             crate::AlarmHistoryQuery {
                 kind: Some("acked".into()),

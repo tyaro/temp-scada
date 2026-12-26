@@ -145,10 +145,21 @@ describe("event list editing", () => {
     const all = update(next, { eventListTable: null });
     expect(last(all).shape).not.toHaveProperty("table");
     expect(remove(all).alarms?.tables).toBeUndefined();
-    // 出すものを替えると外れる。
+    // 警報の履歴へ替えても表は残り、操作の履歴では外れる。
+    const history = update(next, { eventListSource: "alarmHistory" });
+    expect(last(history).shape).toMatchObject({
+      source: "alarmHistory",
+      table: TABLE,
+    });
+    expect(() => remove(history)).toThrow("この表は警報の一覧で使用中です");
     expect(
-      last(update(next, { eventListSource: "alarmHistory" })).shape,
+      last(update(history, { eventListTable: null })).shape,
     ).not.toHaveProperty("table");
+    const operations = update(history, { eventListSource: "operationHistory" });
+    expect(last(operations).shape).not.toHaveProperty("table");
+    expect(() => update(operations, { eventListTable: TABLE })).toThrow(
+      "出す表は警報の一覧にだけ設定できます",
+    );
 
     const text = copyObjects(next, screenId, [last(next).id], "origin");
     expect(parseClipboard(text).project.alarms).toEqual({

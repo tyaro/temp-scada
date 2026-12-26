@@ -1,7 +1,17 @@
 import { ALARM_CONNECTION_CHANGED } from "./alarm-list/alarm-history-source.svelte";
 import { browserAlarmView, type BrowserAlarmDisplay } from "./browser-alarms";
 import type { provideAlarmHistory } from "./alarm-list/alarm-history-source.svelte";
+import type { AlarmHistoryQuery } from "./project-file-service";
 import { historyReadsOf, type ServerAlarmHistory } from "./server-alarm-feed";
+
+/** 殻（`browser.js`）の読み手。出来事の種類は、条件があれば server が警報のものに絞る。 */
+export type BrowserAlarmHistoryRead = (
+  connectionId: string,
+  conditions: {
+    readonly labels?: AlarmHistoryQuery["labels"];
+    readonly missing?: AlarmHistoryQuery["labelMissing"];
+  },
+) => Promise<unknown>;
 
 /**
  * ブラウザの運転端末で、画面に置く「警報の履歴」を読むための供給元。
@@ -9,8 +19,8 @@ import { historyReadsOf, type ServerAlarmHistory } from "./server-alarm-feed";
  * 仕様: docs/design/graphics/event-list-part.md の「端末ごとの違い」
  */
 export function createBrowserAlarmHistory(
-  /** 画面の写しの接続の id を付けて読む。 */
-  read: (connectionId: string) => Promise<unknown>,
+  /** 画面の写しの接続の id と、出す表の種別の条件を付けて読む。 */
+  read: BrowserAlarmHistoryRead,
   projectId: string,
 ) {
   let snapshot = $state.raw<ReturnType<typeof browserAlarmView>["snapshot"]>();
@@ -21,10 +31,13 @@ export function createBrowserAlarmHistory(
   let connection: string | null = null;
   const feed = {
     // 行は写しの適用の名前で描くので、写しと同じ接続の行だけを採る。
-    history: async () => {
+    history: async ({ labels, labelMissing }: AlarmHistoryQuery) => {
       const shown = connection;
       if (shown === null) throw new Error(ALARM_CONNECTION_CHANGED);
-      const page = (await read(shown)) as ServerAlarmHistory;
+      const page = (await read(shown, {
+        ...(labels ? { labels } : {}),
+        ...(labelMissing ? { missing: labelMissing } : {}),
+      })) as ServerAlarmHistory;
       if (page.connectionId !== shown || connection !== shown)
         throw new Error(ALARM_CONNECTION_CHANGED);
       return historyReadsOf(page);

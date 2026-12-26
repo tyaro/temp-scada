@@ -903,6 +903,65 @@
     "error": "警報の一覧に出す警報の表が見つかりません"
   },
   {
+    "name": "the history of a table",
+    "target": "/screens/0/objects",
+    "valid": true,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c406",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "style": { "fontSize": 14 },
+        "source": "alarmHistory",
+        "columns": ["time", "kind", "name"],
+        "table": "0199f6aa-0000-7000-8000-0000000000a1"
+      }
+    },
+    "tables": [
+      {
+        "id": "0199f6aa-0000-7000-8000-0000000000a1",
+        "name": "故障",
+        "classes": [],
+        "view": "events"
+      }
+    ]
+  },
+  {
+    "name": "the history of a table that is not there",
+    "target": "/screens/0/objects",
+    "valid": false,
+    "object": {
+      "id": "0199f6aa-0000-7000-8000-00000000c407",
+      "order": 961,
+      "x": 10,
+      "y": 10,
+      "width": 640,
+      "height": 240,
+      "rotation": 0,
+      "shape": {
+        "type": "eventList",
+        "style": { "fontSize": 14 },
+        "source": "alarmHistory",
+        "columns": ["time", "kind", "name"],
+        "table": "0199f6aa-0000-7000-8000-0000000000a1"
+      }
+    },
+    "tables": [
+      {
+        "id": "0199f6aa-0000-7000-8000-0000000000a2",
+        "name": "故障",
+        "classes": [],
+        "view": "events"
+      }
+    ],
+    "error": "警報の一覧に出す警報の表が見つかりません"
+  },
+  {
     "name": "operations have no table",
     "target": "/screens/0/objects",
     "valid": false,

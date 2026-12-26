@@ -7,6 +7,7 @@
     type AlarmListCurrent,
   } from "../alarm-list";
   import { createAlarmAck } from "./alarm-ack.svelte";
+  import { createAlarmPartTable } from "./alarm-part-table.svelte";
   import {
     alarmAckScope,
     getAlarmAckHost,
@@ -16,10 +17,7 @@
   import { inAlarmTable } from "../alarm-tables";
   import {
     alarmCurrentListOf,
-    alarmLabelViewOf,
     alarmOriginalLang,
-    alarmTableName,
-    alarmViewApplied,
     alarmViewProjectId,
     alarmViewBlink,
   } from "../alarm-view-state.svelte";
@@ -53,37 +51,24 @@
   const all: AlarmListCurrent = $derived(
     sample ? sampleAlarmList() : alarmCurrentListOf(locale),
   );
-  // 出す表（docs/design/runtime/alarm-labels.md の L5）。
-  const tables = $derived(
-    shape.table && !sample ? alarmLabelViewOf(locale).tables : [],
-  );
-  const table = $derived(tables.find(({ id }) => id === shape.table));
-  /**
-   * 種別が分からず表に分けられない。黙って隠さず、すべての警報を出す。警報が 0 件でも
-   * 知らせる（指定した表が 0 件なのか、分けていないのかを見分けるため）。
-   */
-  const unsplit = $derived(
-    !!shape.table && !sample && !table && alarmViewApplied(),
-  );
+  /** 出す表。分けられないときは黙って隠さず、すべての警報を出し、0 件でも知らせる。 */
+  const part = createAlarmPartTable({
+    id: () => shape.table,
+    sample: () => sample,
+    locale: () => locale,
+    ui: () => ui,
+    title: () => m.event_list_alarm_current({}, { locale: ui }),
+  });
+  const table = $derived(part.table);
   const current: AlarmListCurrent = $derived({
     ...all,
-    notices: unsplit
+    notices: part.unsplitNotice
       ? [...all.notices, m.event_list_unsplit({}, { locale: ui })]
       : all.notices,
     rows: table
-      ? all.rows.filter((row) => inAlarmTable(row.labels, table, tables))
+      ? all.rows.filter((row) => inAlarmTable(row.labels, table, part.tables))
       : all.rows,
   });
-  const title = $derived(
-    table
-      ? { text: table.name, lang: table.lang }
-      : {
-          text:
-            (sample && shape.table && alarmTableName(shape.table)) ||
-            m.event_list_alarm_current({}, { locale: ui }),
-          lang: ui,
-        },
-  );
   /**
    * 件数を言えるか。監視できていないときや、理由だけがあって行の無いとき（停止中など）は、
    * 0 件と読ませない。履歴に書けないなどの注意だけなら、行のとおりに数える。
@@ -271,8 +256,8 @@
   {height}
   {sample}
   {ui}
-  title={title.text}
-  titleLang={title.lang}
+  title={part.title.text}
+  titleLang={part.title.lang}
   {brief}
   engineRow={current.engineRow}
   notices={current.notices}
