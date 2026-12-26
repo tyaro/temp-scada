@@ -756,7 +756,7 @@ test("a break shows that the list stopped, and what was missed is read and joine
   await setSnapshot(page, placed(40));
   await openHistory(page);
   await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(31, 40));
-  const stopped = dialog(page).locator("[data-history-stopped]");
+  const stopped = dialog(page).locator("[data-history-progress]");
   await expect(stopped).toHaveCount(0);
   await setSnapshot(page, { ...placed(40), connected: false, current: false });
   await expect(stopped).toHaveText(
@@ -793,14 +793,14 @@ test("a failed join is not repeated at once, and the history can be read by hand
   await page.evaluate(() => (window as any).__serverAlarm.failNextHistory());
   await setSnapshot(page, placed(45, 2));
   const list = dialog(page);
-  await expect(list.locator("[data-history-stopped]")).toBeVisible();
+  await expect(list.locator("[data-history-progress]")).toBeVisible();
   await deliver(page, 1, [historyEvent(46)], 2);
   expect(await historyCalls(page)).toHaveLength(2);
   expect(await shownSeqs(page)).toEqual([40, 39]);
   await setHistory(page, newestFirst(39, 46));
   await list.getByRole("button", { name: "照会", exact: true }).click();
   await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(39, 46));
-  await expect(list.locator("[data-history-stopped]")).toHaveCount(0);
+  await expect(list.locator("[data-history-progress]")).toHaveCount(0);
 });
 
 test("a recreated history replaces the rows, even while the mirror is still the old one", async ({
@@ -857,6 +857,61 @@ test("the rows do not move while reading below the top", async ({ page }) => {
   await expect(fresh).toHaveCount(0);
 });
 
+test("a break too long to join while reading below starts the list again from the top", async ({
+  page,
+}) => {
+  await openPreview(page);
+  await setHistory(page, newestFirst(1, 200));
+  await setSnapshot(page, placed(200));
+  await openHistory(page);
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(101, 200));
+  const table = dialog(page).getByRole("table", { name: "警報の履歴" });
+  const top = () => table.evaluate((t) => t.parentElement!.scrollTop);
+  await table.evaluate((t) => (t.parentElement!.scrollTop = 300));
+  await expect.poll(top).toBe(300);
+  // 下を見ていることを、行が動かないことで確かめてから切る。
+  await deliver(page, 1, [historyEvent(201)]);
+  await expect(dialog(page).locator("[data-history-new]")).toBeVisible();
+  await setHistory(page, newestFirst(1, 900));
+  await setSnapshot(page, placed(900, 2));
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(401, 900));
+  await expect.poll(top).toBe(0);
+  await dialog(page).getByRole("button", { name: "続きを読む" }).click();
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(301, 900));
+});
+
+test("the list says it is not complete until the missed events are joined", async ({
+  page,
+}) => {
+  await openPreview(page);
+  await setHistory(page, newestFirst(31, 40));
+  await setSnapshot(page, placed(40));
+  await openHistory(page);
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(31, 40));
+  const progress = dialog(page).locator("[data-history-progress]");
+  await setSnapshot(page, { ...placed(40), connected: false, current: false });
+  await expect(progress).toHaveAttribute("data-history-progress", "stopped");
+  await setHistory(page, newestFirst(31, 190));
+  await page.evaluate(() => (window as any).__serverAlarm.holdHistory(true));
+  await setSnapshot(page, placed(190, 2));
+  await expect.poll(() => historyCalls(page)).toHaveLength(2);
+  await expect(progress).toHaveText(
+    "つながりました。間の出来事を読み込んでいます。",
+  );
+  expect(await shownSeqs(page)).toEqual(seqsDown(31, 40));
+  // 2 頁目を待つ間も消えない。
+  await page.evaluate(() => {
+    const server = (window as any).__serverAlarm;
+    server.holdHistory(true);
+    server.releaseHistory();
+  });
+  await expect.poll(() => historyCalls(page)).toHaveLength(3);
+  await expect(progress).toHaveAttribute("data-history-progress", "filling");
+  await page.evaluate(() => (window as any).__serverAlarm.releaseHistory());
+  await expect.poll(() => shownSeqs(page)).toEqual(seqsDown(31, 190));
+  await expect(progress).toHaveCount(0);
+});
+
 test("without a place in the history, the window reads only when asked", async ({
   page,
 }) => {
@@ -868,7 +923,7 @@ test("without a place in the history, the window reads only when asked", async (
   await deliver(page, 1, [historyEvent(41)]);
   await setHistory(page, newestFirst(39, 41));
   expect(await shownSeqs(page)).toEqual([40, 39]);
-  await expect(dialog(page).locator("[data-history-stopped]")).toHaveCount(0);
+  await expect(dialog(page).locator("[data-history-progress]")).toHaveCount(0);
   await dialog(page).getByRole("button", { name: "照会", exact: true }).click();
   await expect.poll(() => shownSeqs(page)).toEqual([41, 40, 39]);
   expect((await historyCalls(page)).every((q) => !("before" in q))).toBe(true);
@@ -882,7 +937,7 @@ test("an alarm server put back to an older version stops the adding without a fa
   await setSnapshot(page, placed(40));
   await openHistory(page);
   await expect.poll(() => shownSeqs(page)).toEqual([40, 39]);
-  const stopped = dialog(page).locator("[data-history-stopped]");
+  const stopped = dialog(page).locator("[data-history-progress]");
   await setSnapshot(page, { ...placed(40), connected: false, current: false });
   await expect(stopped).toBeVisible();
   const older = snapshot([condition(PUMP, "active_acked", "older", 1)]);

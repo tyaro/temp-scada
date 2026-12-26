@@ -513,12 +513,14 @@
           {#if history.issue}<p class="notice" role="alert">
               {alarmHistoryIssueText(history.issue, ui)}
             </p>{/if}
-          {#if history.stopped}<p
+          {#if history.progress}<p
               class="notice"
               role="status"
-              data-history-stopped
+              data-history-progress={history.progress}
             >
-              {m.alarm_history_stopped({}, { locale: ui })}
+              {history.progress === "filling"
+                ? m.alarm_history_filling({}, { locale: ui })
+                : m.alarm_history_stopped({}, { locale: ui })}
             </p>{/if}
           {#if hold.freshText}<button
               type="button"

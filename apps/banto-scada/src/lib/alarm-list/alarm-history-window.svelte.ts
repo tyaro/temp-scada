@@ -272,6 +272,19 @@ export function createAlarmHistoryWindow(options: {
     return () => clearTimeout(timer);
   });
 
+  /**
+   * 足し続けている表が、今は最新でない理由。`stopped` は切断・再同期中と、間を埋めるのに
+   * 失敗して待っている間。`filling` は、つながった後に欠けた間を読んでいる（つなぎ終える
+   * まで出す）。
+   */
+  const progress = $derived.by((): "stopped" | "filling" | null => {
+    if (!loaded || !seen) return null;
+    if (!live || rejoinFailed) return "stopped";
+    return live.id !== seen.id || !eventsAfter(live, seen.seq)
+      ? "filling"
+      : null;
+  });
+
   function add(newer: readonly AlarmHistoryRead[]) {
     if (!newer.length) return;
     // 自分で「続きを読む」を重ねた行は、数を増やさないだけで減らさない。
@@ -307,8 +320,10 @@ export function createAlarmHistoryWindow(options: {
       if (joined) add(reads);
       else {
         // 読み切れない。間の空いた表にせず、続きは「続きを読む」でたどる。
+        // 下を見ていて持ち続けている行も、続きがつながらないので一緒に捨てる。
         rows = reads;
         more = true;
+        listing = {};
       }
       seen = { id: tail.id, seq: tail.seq };
       rejoinFailed = false;
@@ -346,9 +361,8 @@ export function createAlarmHistoryWindow(options: {
     get loaded() {
       return loaded;
     },
-    /** 足し続けている表が、今は進んでいない（切断・再同期中・間を埋められない）。 */
-    get stopped() {
-      return loaded && seen !== null && (!live || rejoinFailed);
+    get progress() {
+      return progress;
     },
     load,
   };
