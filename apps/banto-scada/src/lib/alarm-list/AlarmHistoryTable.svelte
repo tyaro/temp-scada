@@ -31,6 +31,7 @@
     labelLang = "",
     unacked,
     onopencurrent,
+    currentTab = "",
     locale,
     part = false,
     scroller = $bindable(),
@@ -46,6 +47,8 @@
     /** 今も未確認の警報の id。その行に「現在（すべて）で開く」を出す。 */
     unacked?: ReadonlySet<string>;
     onopencurrent?: (alarmId: string) => void;
+    /** 移る先のタブの名前。 */
+    currentTab?: string;
     locale: DisplayLocale;
     /** 画面に置く一覧。枠いっぱいに出す。 */
     part?: boolean;
@@ -107,7 +110,10 @@
                   type="button"
                   class="open"
                   onclick={() => onopencurrent(row.alarmId)}
-                  >{m.alarm_list_open_current({}, { locale })}</button
+                  >{m.alarm_list_open_current(
+                    { tab: currentTab },
+                    { locale },
+                  )}</button
                 >{/if}</td
             >
           {:else}

@@ -2436,3 +2436,96 @@ test("the tables and the names of another Project are not used", async ({
     "1",
   );
 });
+
+/** 区分だけを使い、表の無い Project で、履歴を A棟 に絞る。 */
+async function openFilteredHistory(page: Page, hold = false) {
+  const value = labelledProject();
+  delete value.alarms.tables;
+  await openPreview(page, value);
+  await setHistory(
+    page,
+    Array.from({ length: 500 }, (_, i) =>
+      labelledEvent(500 - i, "occurred", "m1", {
+        class: "major",
+        area: i % 2 ? "B棟" : "A棟",
+      }),
+    ),
+  );
+  const conditions = [
+    labelled("m1", "active_unacked", 5, { class: "major", area: "A棟" }),
+  ];
+  await setSnapshot(page, labelledSnapshot(conditions, 500));
+  await page.getByRole("button", { name: "アラーム一覧", exact: true }).click();
+  await tabOf(page, "履歴").click();
+  await expect.poll(() => historyCalls(page)).toHaveLength(1);
+  await expect.poll(async () => (await shownSeqs(page))[1]).toBe(499);
+  await expect(hiddenUnacked(page)).toHaveCount(0);
+  const history = dialog(page).locator("#alarm-list-panel-history");
+  await history.locator("[data-label-filter=area] input").fill("A棟");
+  if (hold)
+    await page.evaluate(() => (window as any).__serverAlarm.holdHistory("any"));
+  await history.getByRole("button", { name: "照会", exact: true }).click();
+  await expect.poll(() => historyCalls(page)).toHaveLength(2);
+  expect((await historyCalls(page))[1].labels).toEqual({ area: ["A棟"] });
+  return { history, conditions };
+}
+
+test("a filter whose field is gone after going back to an older server is dropped with its rows", async ({
+  page,
+}) => {
+  const { history, conditions } = await openFilteredHistory(page);
+  await expect.poll(async () => (await shownSeqs(page))[1]).toBe(498);
+  // 表が無くても、絞っている間は隠れ得る未確認を知らせる。
+  await expect(hiddenUnacked(page)).toHaveAttribute(
+    "data-alarm-hidden-unacked",
+    "1",
+  );
+  await expect(
+    history.getByRole("button", { name: "現在で開く" }).first(),
+  ).toBeVisible();
+
+  // 値の候補だけが変わっても、取り直さない。
+  await setSnapshot(
+    page,
+    labelledSnapshot(
+      [labelled("m1", "active_unacked", 5, { class: "major", area: "C棟" })],
+      500,
+    ),
+  );
+  await expect(history.locator('datalist option[value="C棟"]')).toHaveCount(1);
+  expect(await historyCalls(page)).toHaveLength(2);
+
+  // 同じ接続のまま、履歴の位置の無い版へ戻る。
+  await setSnapshot(page, snapshot(conditions));
+  await expect(history.locator("[data-label-filter]")).toHaveCount(0);
+  await expect.poll(() => historyCalls(page)).toHaveLength(3);
+  await expect.poll(async () => (await shownSeqs(page))[1]).toBe(499);
+  await expect(hiddenUnacked(page)).toHaveCount(0);
+  const first = await shownSeqs(page);
+  await history.getByRole("button", { name: "続きを読む" }).click();
+  await expect
+    .poll(async () => (await shownSeqs(page)).length)
+    .toBeGreaterThan(first.length);
+  const all = await shownSeqs(page);
+  expect(all).toEqual(all.map((_, i) => 500 - i));
+  await history.getByRole("button", { name: "照会", exact: true }).click();
+  await expect.poll(() => historyCalls(page)).toHaveLength(5);
+  for (const call of (await historyCalls(page)).slice(2)) {
+    expect(call.labels ?? {}).toEqual({});
+    expect(call.label_missing ?? []).toEqual([]);
+  }
+});
+
+test("an answer to a filter that is gone meanwhile is not shown", async ({
+  page,
+}) => {
+  const { history, conditions } = await openFilteredHistory(page, true);
+  await setSnapshot(page, snapshot(conditions));
+  await expect(history.locator("[data-label-filter]")).toHaveCount(0);
+  await page.evaluate(() => (window as any).__serverAlarm.releaseHistory());
+  await expect.poll(() => historyCalls(page)).toHaveLength(3);
+  await expect
+    .poll(async () => (await shownSeqs(page)).slice(0, 2))
+    .toEqual([500, 499]);
+  expect((await historyCalls(page))[2].labels ?? {}).toEqual({});
+});

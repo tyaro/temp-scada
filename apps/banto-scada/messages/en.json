@@ -316,7 +316,7 @@
   "alarm_list_current_all": "Current (all)",
   "alarm_list_history_all": "History (all)",
   "alarm_list_hidden_unacked": "{count} unacknowledged alarms are not shown here. Show all",
-  "alarm_list_open_current": "Open in Current (all)",
+  "alarm_list_open_current": "Open in {tab}",
   "alarm_label_class": "Class",
   "alarm_label_none": "None",
   "alarm_label_retired": " (no longer used)",

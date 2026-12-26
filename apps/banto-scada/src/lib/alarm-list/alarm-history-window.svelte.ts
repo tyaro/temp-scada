@@ -55,6 +55,8 @@ export function createAlarmHistoryWindow(options: {
   synced: () => boolean;
   /** 見せている起きた順の表。「履歴」なら null。替われば読み直す。 */
   table?: () => AlarmTableTab | null;
+  /** 今の写しで絞れる項目のキー。欄の消えた項目の条件は外す。 */
+  labelKeys?: () => readonly string[];
   /** 警報名の言語。別の Project の行は、原文の言語が分からない（空）。 */
   originalLangOf: (projectId: string | null | undefined) => DisplayLocale | "";
 }) {
@@ -75,6 +77,8 @@ export function createAlarmHistoryWindow(options: {
   let loaded = $state(false);
   /** 表示中の行を取った照会の条件。「続きを読む」と続きの追加はこれを使う。 */
   let submitted = $state.raw<Filters | null>(null);
+  /** 最後に始めた照会の条件（応答を待つ間も、使えない条件を見つけるために持つ）。 */
+  let asked = $state.raw<Filters | null>(null);
   /** 表示中の照会の印。照会し直すたびに替わる（保持している行を捨てる）。 */
   let listing = $state.raw({});
   /** `rows` に入れ終えた履歴の位置（絞り込む前の通番）。無ければ続きを足さない。 */
@@ -125,8 +129,26 @@ export function createAlarmHistoryWindow(options: {
   // 写しのたびに作り直されるので、中身が同じ間は同じ表とみなす。
   const tableKey = $derived(JSON.stringify(options.table?.() ?? null));
   const table = $derived(JSON.parse(tableKey) as AlarmTableTab | null);
+  // 古い版へ戻るか項目が消えると、欄も消えて条件を解けなくなる。その項目の条件を外し、
+  // 使った行・カーソル・遅れて届く応答も捨てて取り直す。同期が済むまでは決めない。
+  let unfiltered = $state.raw(Symbol());
+  const allowed = $derived(new Set(options.labelKeys?.() ?? []));
+  const usable = (labels: AlarmLabelChoice): AlarmLabelChoice =>
+    Object.fromEntries(
+      Object.entries(labels).filter(([key]) => allowed.has(key)),
+    );
+  $effect.pre(() => {
+    if (!current) return;
+    const stale = (used: Filters | null) =>
+      !!used && Object.keys(used.labels).some((key) => !allowed.has(key));
+    if (stale(filters)) filters.labels = usable(filters.labels);
+    if (![submitted, asked, reload].some(stale)) return;
+    submitted = asked = reload = null;
+    unfiltered = Symbol();
+  });
   const target = $derived({
     opening,
+    unfiltered,
     table,
     feed,
     viewer,
@@ -194,7 +216,11 @@ export function createAlarmHistoryWindow(options: {
     if (!feed?.history || busy) return;
     const last = next ? rows.at(-1)?.read : undefined;
     // 続きと取り直しは最後に照会した条件で取る（入力欄を変えただけでは別の照会と混ぜない）。
-    const used = again ?? (next && submitted ? submitted : { ...filters });
+    const used =
+      again ??
+      (next && submitted
+        ? submitted
+        : { ...filters, labels: usable(filters.labels) });
     const built = alarmHistoryQuery(
       used,
       last?.seq ?? null,
@@ -217,6 +243,7 @@ export function createAlarmHistoryWindow(options: {
       ? { ...built.query, beforeSeq: at.seq + 1, historyId: at.id }
       : built.query;
     busy = true;
+    asked = used;
     issue = null;
     // 利用者の照会・続きでは案内を下ろす（取り直しの照会では残す）。
     if (!again) {
@@ -400,6 +427,10 @@ export function createAlarmHistoryWindow(options: {
     },
     get replaced() {
       return replaced;
+    },
+    /** 出ている行は、種別か区分で絞ったもの。 */
+    get labelled() {
+      return Object.keys(submitted?.labels ?? {}).length > 0;
     },
     get loaded() {
       return loaded;

@@ -239,6 +239,7 @@
     open: () => open,
     shown: () => panel === "history" && !emptyTable,
     table: () => historyTable,
+    labelKeys: () => labelView.fields.map((field) => field.key),
     feed: () => feed,
     snapshot: () => snapshot,
     viewer: () => viewer,
@@ -302,13 +303,15 @@
       listed.rows.filter((row) => row.unacked).map((row) => row.conditionId),
     ),
   );
-  /** この画面に出ていない未確認の数。履歴のタブは、表があるときだけ数える。 */
+  /** 履歴のタブが、一部の警報だけを見せ得る（表があるか、種別・区分で絞っている）。 */
+  const historyPartial = $derived(tables.length > 0 || history.labelled);
+  /** この画面に出ていない未確認の数。 */
   const hiddenUnacked = $derived(
     sharedProvisional
       ? 0
       : panel === "current"
         ? unackedIds.size - current.rows.filter((row) => row.unacked).length
-        : tables.length
+        : historyPartial
           ? unackedIds.size
           : 0,
   );
@@ -722,7 +725,8 @@
             rows={historyRows}
             {labelFields}
             labelLang={currentLang}
-            unacked={tables.length ? unackedIds : undefined}
+            unacked={historyPartial ? unackedIds : undefined}
+            currentTab={tabs[0].name}
             onopencurrent={showAll}
             empty={history.loaded
               ? m.alarm_history_empty({}, { locale: ui })

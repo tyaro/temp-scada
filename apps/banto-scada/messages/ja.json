@@ -316,7 +316,7 @@
   "alarm_list_current_all": "現在（すべて）",
   "alarm_list_history_all": "履歴（すべて）",
   "alarm_list_hidden_unacked": "ここに出ていない未確認の警報が {count} 件あります。すべて見る",
-  "alarm_list_open_current": "現在（すべて）で開く",
+  "alarm_list_open_current": "{tab}で開く",
   "alarm_label_class": "種別",
   "alarm_label_none": "なし",
   "alarm_label_retired": "（使わない項目）",
