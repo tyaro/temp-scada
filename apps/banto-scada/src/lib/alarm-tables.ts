@@ -20,6 +20,8 @@ export interface AlarmLabelField {
   readonly name: string | null;
   /** 名前の言語。分からなければ空。 */
   readonly lang: AlarmNameLang;
+  /** 訳の無い値の言語。見出しが訳でも、値は原文のまま。 */
+  readonly valueLang: AlarmNameLang;
   /** 「使わない」にした項目。履歴の絞り込みにだけ残す。 */
   readonly retired: boolean;
   /** 選べる値。`name` は表示の名前。 */
@@ -95,6 +97,7 @@ export function alarmLabelView(
       key: ALARM_CLASS_LABEL,
       name: null,
       lang: original,
+      valueLang: original,
       retired: false,
       values: [
         ...classes.map((row) => ({
@@ -111,6 +114,7 @@ export function alarmLabelView(
     fields.push({
       key: row.key,
       ...named(row),
+      valueLang: original,
       // 適用中の定義がまだ使っていれば、使っている項目として出す。
       retired: !!row.retired && !inUse.has(row.key),
       values: valuesOf(row.key),
@@ -121,6 +125,7 @@ export function alarmLabelView(
         key,
         name: key,
         lang: original,
+        valueLang: original,
         retired: false,
         values: valuesOf(key),
       });
@@ -180,7 +185,7 @@ export function alarmLabelText(
   if (value === undefined) return { text: "", lang: "" };
   if (raw) return { text: value, lang: "" };
   const known = field.values.find((item) => item.value === value);
-  return { text: known?.name ?? value, lang: known?.lang ?? field.lang };
+  return { text: known?.name ?? value, lang: known?.lang ?? field.valueLang };
 }
 
 /** 警報の出来事の種類。未接続・定義の適用など、警報でないものは含まない。 */

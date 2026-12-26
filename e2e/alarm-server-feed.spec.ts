@@ -2530,7 +2530,7 @@ test("an answer to a filter that is gone meanwhile is not shown", async ({
   expect((await historyCalls(page))[2].labels ?? {}).toEqual({});
 });
 
-test("the tables and the fields are named in the operating language, without reading the history again", async ({
+test("the tables and the fields are named in the operating language, and the values stay original", async ({
   page,
 }) => {
   const value = labelledProject();
@@ -2540,15 +2540,24 @@ test("the tables and the fields are named in the operating language, without rea
   value.alarms.tables[0].nameTranslations = { en: "Faults" };
   value.alarms.tables[1].nameTranslations = { en: "Operation log" };
   await openPreview(page, value);
-  await setHistory(page, [
-    labelledEvent(40, "occurred", "p1", { class: "process", area: "A棟" }),
-  ]);
+  await setHistory(
+    page,
+    Array.from({ length: 150 }, (_, i) =>
+      labelledEvent(150 - i, "occurred", "p1", {
+        class: "process",
+        area: "旧工場",
+      }),
+    ),
+  );
   await setSnapshot(
     page,
-    labelledSnapshot([
-      labelled("m1", "active_unacked", 5, { class: "major", area: "A棟" }),
-      labelled("c1", "active_unacked", 3, { class: "care" }),
-    ]),
+    labelledSnapshot(
+      [
+        labelled("m1", "active_unacked", 5, { class: "major", area: "A棟" }),
+        labelled("c1", "active_unacked", 3, { class: "care" }),
+      ],
+      150,
+    ),
   );
   await page.getByRole("button", { name: "運転表示", exact: true }).click();
   await page.getByLabel("表示言語").selectOption("en");
@@ -2578,10 +2587,130 @@ test("the tables and the fields are named in the operating language, without rea
   expect(await japaneseIn(dialog(page))).toEqual([]);
 
   await tabOf(page, "Operation log").click();
-  await expect.poll(() => shownSeqs(page)).toEqual([40]);
+  await expect.poll(async () => (await shownSeqs(page)).length).toBe(100);
   await expect(hiddenUnacked(page)).toHaveText(
     "2 unacknowledged alarms are not shown here. Show all",
   );
   expect(await japaneseIn(dialog(page))).toEqual([]);
+  // 今の定義に無い過去の値は、見出しが訳でも原文の言語。
+  const past = dialog(page).locator(
+    '[data-alarm-event="150"] [data-alarm-label="area"]',
+  );
+  await expect(past).toHaveText("旧工場");
+  await expect(past).toHaveAttribute("lang", "ja");
   expect(await historyCalls(page)).toHaveLength(1);
+});
+
+// 開いたまま言語が替わるのは運転専用の画面。編集側の窓は言語を開くときに決めるので、
+// 窓を直接載せて、画面の言語を替える。
+test("a language change while the history is shown renames the tabs and columns, and keeps the rows", async ({
+  page,
+}) => {
+  const value = labelledProject();
+  value.alarms.labelKeys[0].nameTranslations = { en: "Area" };
+  value.alarms.tables[1].nameTranslations = { en: "Operation log" };
+  await page.goto("/");
+  await page.evaluate(
+    async ({ alarms, projectId }) => {
+      const load = (path: string) => import(/* @vite-ignore */ path);
+      const { mount } = await load("/@id/svelte");
+      const { appLanguage } = await load("/src/lib/localization.svelte.ts");
+      const list = await load("/src/lib/alarm-list/AlarmListWindow.svelte");
+      const asked: unknown[] = [];
+      Object.assign(window, {
+        __asked: asked,
+        __speak: (locale: string) => (appLanguage.locale = locale),
+      });
+      appLanguage.locale = "en";
+      const nothing = () => {};
+      mount(list.default, {
+        target: document.body,
+        props: {
+          open: true,
+          get locale() {
+            return appLanguage.locale;
+          },
+          originalLocale: "ja",
+          snapshot: {
+            monitored: { projectId },
+            applied: {
+              projectId,
+              projectRevision: 1,
+              appliedAtMs: 0,
+              displays: {},
+            },
+            engine: {
+              session: { id: "s", generation: 1 },
+              seq: 1,
+              unavailable: null,
+              conditions: {},
+            },
+            status: "running",
+            pendingConditionChanges: false,
+            pendingDisplayChanges: false,
+            pendingUnknown: false,
+            historyWriteFailure: null,
+            rereadFailure: null,
+            server: { current: true, history: { id: "h", seq: 150 } },
+          },
+          feed: {
+            history: async (query: { beforeSeq: number | null }) => {
+              asked.push(query);
+              const last = Math.min(150, (query.beforeSeq ?? 151) - 1);
+              return Array.from({ length: Math.min(100, last) }, (_, i) => ({
+                seq: last - i,
+                historyId: "h",
+                sessionId: "",
+                event: {
+                  atMs: 1000 + last - i,
+                  conditionId: "p1",
+                  kind: "occurred",
+                  detail: {},
+                },
+                display: null,
+                projectId,
+                labels: { class: "process", area: "旧工場" },
+              }));
+            },
+          },
+          snapshotCurrent: true,
+          viewer: "a",
+          synced: true,
+          historyTail: {
+            id: "h",
+            generation: 1,
+            from: 150,
+            seq: 150,
+            events: [],
+          },
+          projectId,
+          projectRevision: 1,
+          alarms,
+          onclose: nothing,
+          onrefresh: nothing,
+          onstopbuzzer: async () => null,
+        },
+      });
+    },
+    { alarms: value.alarms, projectId: PROJECT },
+  );
+  const asked = () => page.evaluate(() => (window as any).__asked.length);
+  const heading = dialog(page)
+    .locator("#alarm-list-panel-history th[scope=col]")
+    .last();
+  await tabOf(page, "Operation log").click();
+  await expect.poll(async () => (await shownSeqs(page)).length).toBe(100);
+  await dialog(page).getByRole("button", { name: "Read more" }).click();
+  await expect.poll(async () => (await shownSeqs(page)).length).toBe(150);
+  await expect(heading).toHaveText("Area");
+  expect(await asked()).toBe(2);
+
+  await page.evaluate(() => (window as any).__speak("ja"));
+  await expect(tabOf(page, "運転の記録")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(heading).toHaveText("エリア");
+  expect(await shownSeqs(page)).toHaveLength(150);
+  expect(await asked()).toBe(2);
 });

@@ -44,7 +44,12 @@
       !values.some(({ value }) => value === chosen)
       ? [
           ...values,
-          { value: chosen, name: chosen, lang: field.lang, retired: false },
+          {
+            value: chosen,
+            name: chosen,
+            lang: field.valueLang,
+            retired: false,
+          },
         ]
       : values;
   };

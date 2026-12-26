@@ -122,7 +122,10 @@ describe("表と列", () => {
       text: "重故障",
       lang: "ja",
     });
-    expect(alarmLabelText(own, { class: "major" }, true).text).toBe("major");
+    expect(alarmLabelText(own, { class: "major" }, true)).toEqual({
+      text: "major",
+      lang: "",
+    });
   });
 
   it("名前は訳で出し、訳の無い名前と区分の値は原文のまま出す", () => {
@@ -154,6 +157,13 @@ describe("表と列", () => {
       text: "A棟",
       lang: "ja",
     });
+    // 今の定義に無い過去の値も、見出しの訳の言語にしない。
+    expect(alarmLabelText(fields[1], { area: "旧工場" })).toEqual({
+      text: "旧工場",
+      lang: "ja",
+    });
+    expect(alarmLabelText(fields[0], { class: "gone" }).lang).toBe("ja");
+    expect(alarmLabelText(fields[1], { area: "x" }, true).lang).toBe("");
     for (const locale of ["ja", null] as const)
       expect(at(locale).tables[0].name).toBe("故障");
   });
