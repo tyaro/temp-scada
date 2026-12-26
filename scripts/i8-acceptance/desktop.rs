@@ -237,7 +237,10 @@ impl Window {
                 .env("WEBVIEW2_USER_DATA_FOLDER", dir.join("wv"))
                 .env(
                     "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                    "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1",
+                    match std::env::var_os("I8_LABELS") {
+                        Some(_) => "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1 --mute-audio",
+                        None => "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1",
+                    },
                 )
                 .stdin(Stdio::piped())
                 .spawn()
@@ -326,6 +329,14 @@ async fn dual_desktop(plant: &mut Plant, key: &str) {
     std::fs::create_dir(&dir).unwrap();
     let (draft, secret, issuer_task) = registration(plant, None).await;
     assert!(plant.addr().ip().is_loopback());
+    let labels = std::env::var_os("I8_LABELS").is_some();
+    let steady = match labels {
+        true => {
+            classed_definitions(plant, &root).await;
+            Some(same_address(plant.addr()).await)
+        }
+        false => None,
+    };
 
     let link = if std::env::var_os("I8_PENDING").is_some() {
         Some(
@@ -339,7 +350,11 @@ async fn dual_desktop(plant: &mut Plant, key: &str) {
     } else {
         None
     };
-    let address = link.as_ref().map_or(plant.addr(), |(addr, _)| *addr);
+    let address = link
+        .as_ref()
+        .map(|(addr, _)| *addr)
+        .or(steady.as_ref().map(|(addr, _)| *addr))
+        .unwrap_or(plant.addr());
     let mut app = Window::start(
         &dir,
         "embedded",
@@ -351,6 +366,12 @@ async fn dual_desktop(plant: &mut Plant, key: &str) {
     )
     .unwrap();
     grant_operator(plant).await;
+    if let Some((_, target)) = steady {
+        classed_steps(plant, &root, &target).await;
+        app.finished().await;
+        issuer_task.abort();
+        return;
+    }
     let wait = |name: &str| {
         let path = root.join(name);
         async move {
@@ -401,4 +422,52 @@ async fn dual_desktop(plant: &mut Plant, key: &str) {
         task.abort();
     }
     issuer_task.abort();
+}
+
+/// Applies the coordinator's list, with its classes, over the first one.
+async fn classed_definitions(plant: &Plant, root: &std::path::Path) {
+    let list: Vec<Value> =
+        serde_json::from_slice(&std::fs::read(root.join("definitions.json")).unwrap()).unwrap();
+    let hash = definitions::definitions_hash(&list).unwrap();
+    let path = format!("/api/v1/definitions/{}", plant.hub().hub_id);
+    let eng = login(plant.addr(), "eng", "eng-password-1").await;
+    let read = get(plant.addr(), &plant.key, &path).await;
+    let body = json!({
+        "project_id": read["project_id"], "revision": 2, "hash": hash, "definitions": list,
+    });
+    // The refusal of another version names the one of now.
+    let put = async |etag: &str| {
+        let condition = [("If-Match", etag)];
+        call(plant.addr(), "PUT", &path, &eng, &condition, Some(&body)).await
+    };
+    let (code, refused) = put("\"none\"").await;
+    assert_eq!(code, 412, "{refused}");
+    let (code, answer) = put(refused["current_etag"].as_str().unwrap()).await;
+    assert_eq!(code, 200, "{answer}");
+}
+
+/// Follows the numbered steps of labels.mjs: the signal of the simulated
+/// PLC, or a restart of the alarm server at the same address.
+async fn classed_steps(
+    plant: &mut Plant,
+    root: &std::path::Path,
+    target: &std::sync::Mutex<SocketAddr>,
+) {
+    for step in 1.. {
+        let file = root.join(format!("step-{step}"));
+        while !file.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        match std::fs::read_to_string(&file).unwrap().as_str() {
+            "on" => plant.plc_at(T_ON),
+            "off" => plant.plc_at(T_OFF),
+            "restart" => {
+                plant.restart_alarm_server().await;
+                *target.lock().unwrap() = plant.addr();
+            }
+            "end" => return,
+            other => panic!("unknown step {other}"),
+        }
+        std::fs::write(root.join(format!("did-{step}")), "").unwrap();
+    }
 }

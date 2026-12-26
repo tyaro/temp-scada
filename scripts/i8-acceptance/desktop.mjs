@@ -8,6 +8,7 @@ import {
 } from "./privacy.mjs";
 import { prepareEditors, editorConflict, releaseEditor } from "./editors.mjs";
 import { closeWindow, connect, embedded, shared } from "./dual.mjs";
+import { browserTerminal, labelScreens, prepareLabels } from "./labels.mjs";
 import { chromium, expect } from "@playwright/test";
 import { spawn, execFileSync } from "node:child_process";
 import {
@@ -101,6 +102,9 @@ project.screens[0].objects.push({
     style: { fontSize: 14, fontWeight: "bold" },
   },
 });
+const labels = process.argv.includes("--labels");
+if (labels && process.argv.length !== 3) throw Error("use --labels alone");
+if (labels) prepareLabels(root, project, alarmId);
 writeFileSync(join(root, "process.project.json"), JSON.stringify(project));
 // Package only public test inputs and the test executable. Never copy a
 // started profile or the embedded server's enrollment to the other PC.
@@ -175,7 +179,9 @@ if (editors) {
   prepareEditors(root, project);
 }
 const tray = attended || process.argv.includes("--tray");
-const dual = pending || tray || process.argv.includes("--dual");
+const dual = labels || pending || tray || process.argv.includes("--dual");
+delete env.I8_LABELS;
+if (labels) env.I8_LABELS = "1";
 const wifi = process.argv.includes("--wifi");
 delete env.I8_EMBEDDED_EXE;
 delete env.I8_WIFI_PAIR;
@@ -198,7 +204,15 @@ const audit = dual ? null : auditOutput();
 const stdio = audit ? ["ignore", "pipe", "pipe"] : "inherit";
 const server = spawn(
   "pwsh",
-  ["-NoProfile", "-File", "scripts/i8-acceptance/run.ps1", "-Desktop"],
+  [
+    "-NoProfile",
+    "-File",
+    "scripts/i8-acceptance/run.ps1",
+    "-Desktop",
+    ...(process.env.I8_INDUSTRIAL
+      ? ["-Industrial", process.env.I8_INDUSTRIAL]
+      : []),
+  ],
   { env, stdio, windowsHide: true },
 );
 audit?.child(server);
@@ -228,7 +242,7 @@ async function exercise(p) {
   await openList();
   const dialog = p.getByRole("dialog", { name: "アラーム一覧" });
   const row = dialog.locator(`[data-alarm-row="${alarmId}"]`);
-  const all = dialog.getByRole("button", { name: "すべて ACK", exact: true });
+  const all = dialog.getByRole("button", { name: /^表示中の \d+ 件を ACK$/ });
   await check(dialog).toBeVisible();
   const banner = p.locator("[data-alarm-banner]");
   const badge = p.locator("[data-alarm-badge]");
@@ -436,6 +450,8 @@ async function runtime() {
       root,
     );
     await waitFile("number");
+  } else if (labels) {
+    ({ browser, page } = await browserTerminal(chromium, root));
   } else {
     app = spawn(
       desktop,
@@ -519,12 +535,16 @@ async function runtime() {
         );
       },
     };
-    await Promise.all([
-      embedded(local.p, ready, signal, tray ? trayActions : undefined),
-      wifi ? undefined : shared(page, signal),
-    ]);
-    signal("verified");
-    await waitFile("confirmed");
+    if (labels) await labelScreens(root, local.p, page, process.env.I8_SHOTS);
+    else
+      await Promise.all([
+        embedded(local.p, ready, signal, tray ? trayActions : undefined),
+        wifi ? undefined : shared(page, signal),
+      ]);
+    if (!labels) {
+      signal("verified");
+      await waitFile("confirmed");
+    }
     const peerList =
       tray && page ? page.getByRole("dialog", { name: "アラーム一覧" }) : null;
     if (peerList) {
@@ -576,7 +596,7 @@ async function runtime() {
       );
       await expect(lastReceived.getByRole("checkbox")).toBeDisabled();
       await expect(
-        peerList.getByRole("button", { name: "すべて ACK" }),
+        peerList.getByRole("button", { name: /^表示中の \d+ 件を ACK$/ }),
       ).toBeDisabled();
       console.log(
         "PASS shared Runtime marks monitoring unavailable, keeps the last alarm and disables ACK after server shutdown",

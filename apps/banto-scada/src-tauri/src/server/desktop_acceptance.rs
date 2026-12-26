@@ -195,11 +195,16 @@ fn embedded_runtime() {
                 )
                 .unwrap();
                 fs::write(root.join("port"), addr.port().to_string()).unwrap();
+                // The classes are looked at in a browser terminal (#480 L6).
+                let terminal = match std::env::var_os("I8_LABELS") {
+                    Some(_) => "[Web] I8-Browser",
+                    None => "I8-WebView",
+                };
                 tokio::time::timeout(Duration::from_secs(420), async {
                     loop {
                         for peer in host.pairings().unwrap() {
                             if peer.peer == remote
-                                && peer.terminal_name == "I8-WebView"
+                                && peer.terminal_name == terminal
                                 && peer.terminal_confirmed
                             {
                                 if let Ok(number) = fs::read_to_string(root.join("number")) {
