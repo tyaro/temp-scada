@@ -7,6 +7,11 @@ import {
 import type { AlarmServerSession } from "../alarm-server-session";
 import { untrack } from "svelte";
 import { AlarmMirror, type AlarmSnapshot } from "../alarm-mirror";
+import {
+  tailOfChange,
+  tailOfSnapshot,
+  type AlarmHistoryTail,
+} from "./alarm-history-tail";
 import { alarmHealthy, alarmStatusLabel } from "./alarm-status";
 import { AlarmRefreshQueue } from "../alarm-refresh-queue";
 import { alarmSoundFallbackNotice } from "../alarm-settings";
@@ -62,6 +67,8 @@ export function createAlarmFeedController(options: {
   let snapshotFeed = $state.raw<AlarmFeed | null>(null);
   /** 受けた知らせの数（現在の行が変わらないものも含む）。履歴の読み直しの合図に使う。 */
   let received = $state(0);
+  /** 配信で届いた履歴の続き（#480 L1）。写しと同じ時点のものだけを見せる。 */
+  let historyTail = $state.raw<AlarmHistoryTail | null>(null);
   let readError = $state<string | null>(null);
   let subscribeError = $state<string | null>(null);
   /** 購読が張れていなければ張り直す（feed ごとの effect が入れる）。 */
@@ -124,8 +131,10 @@ export function createAlarmFeedController(options: {
     const feed = options.feed();
     missedNotice = noMissed;
     snapshotFeed = null;
+    historyTail = null;
     if (!feed) return;
     const mirror = new AlarmMirror();
+    let tail: AlarmHistoryTail | null = null;
     /**
      * 購読が張れた時点で始まっていた読取の数。これより後に始まった読取の結果を
      * 受け取ったら同期できた（張れるまでは無限大で、どの結果でも終わらない）。
@@ -139,6 +148,7 @@ export function createAlarmFeedController(options: {
         if (mirror.acceptSnapshot(next)) {
           snapshot = mirror.current;
           snapshotFeed = feed;
+          historyTail = tail = tailOfSnapshot(tail, next);
         }
         if (seq > syncAfter) resyncing = false;
       },
@@ -161,8 +171,11 @@ export function createAlarmFeedController(options: {
             if (disposed) return;
             received += 1;
             const decision = mirror.acceptChange(change);
-            if (decision === "refresh") current.refresh();
-            else if (decision === "applied") snapshot = mirror.current;
+            tail = tailOfChange(tail, change);
+            // 取り直すときは、続きも新しい写しと一緒に見せる（行の名前を今の定義で引く）。
+            if (decision === "refresh") return current.refresh();
+            if (decision === "applied") snapshot = mirror.current;
+            historyTail = tail;
           },
           () => {
             if (!disposed) received += 1;
@@ -242,6 +255,9 @@ export function createAlarmFeedController(options: {
     },
     get received() {
       return received;
+    },
+    get historyTail() {
+      return historyTail;
     },
     /** 変化を受け取れていて、写しが追いついている。 */
     get synced() {

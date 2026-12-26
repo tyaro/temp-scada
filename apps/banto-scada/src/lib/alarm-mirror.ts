@@ -101,6 +101,11 @@ export interface ServerAlarmInfo {
    * 行を出したときの id で送る（#548 オーナー。行と id を別々に取り直さない）。
    */
   readonly connectionId: string | null;
+  /**
+   * この写しを取ったときの履歴の位置（#480 L1）。後の change の `events` は `seq` + 1 から
+   * 続く。change を当てても進めない（続きは `alarm-history-tail.ts` が持つ）。古い版には無い。
+   */
+  readonly history?: { readonly id: string; readonly seq: number };
   readonly engine: ServerAlarmEngineInfo | null;
   /** server が警報サーバーから最後に受けた時刻（Unix ms）。 */
   readonly lastReceivedMs: number | null;
@@ -137,6 +142,8 @@ export interface AlarmChange {
   readonly conditions: Readonly<Record<string, AlarmConditionState | null>>;
   readonly engineUnavailable: string | null;
   readonly applied?: AlarmSnapshot["applied"];
+  /** scada-server の写しだけ: この変化で履歴に書かれた出来事（古い順）。 */
+  readonly events?: readonly import("./project-file-service").AlarmEventRead[];
   /** scada-server の写しだけ: change の `engine`。 */
   readonly serverEngine?: ServerAlarmEngineInfo;
 }

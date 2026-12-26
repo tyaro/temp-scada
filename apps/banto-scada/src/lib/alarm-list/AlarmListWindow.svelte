@@ -8,9 +8,19 @@
   import { GATE_TEXTS } from "../provisional-gate";
   import { silenceNoteText, type SilenceNote } from "./silence";
   import * as m from "../paraglide/messages.js";
-  import { alarmReasonOf, createAlarmAck } from "./alarm-ack.svelte";
+  import { createAlarmAck } from "./alarm-ack.svelte";
   import AlarmCurrentTable from "./AlarmCurrentTable.svelte";
   import AlarmHistoryTable from "./AlarmHistoryTable.svelte";
+  import {
+    alarmEventIdentity,
+    type AlarmHistoryRead,
+  } from "./alarm-history-source.svelte";
+  import type { AlarmHistoryTail } from "./alarm-history-tail";
+  import {
+    createAlarmHistoryWindow,
+    withOlder,
+  } from "./alarm-history-window.svelte";
+  import { createEventHold } from "../event-hold.svelte";
   import { trackAlarmSession } from "./alarm-session-view.svelte";
   import type { AlarmSnapshot } from "../alarm-mirror";
   import type { DisplayLocale } from "../localization.svelte";
@@ -20,23 +30,19 @@
     alarmAckRefusalText,
     alarmAckResultText,
     alarmBuzzerText,
-    alarmHistoryQuery,
     alarmHistoryReplacedText,
     alarmHistoryRow,
     alarmListCurrent,
     alarmMissedText,
     alarmEventKindText,
     alarmHistoryIssueText,
-    type AlarmHistoryContext,
-    type AlarmHistoryIssue,
-    type AlarmHistoryReplaced,
     type AlarmListFilter,
   } from "../alarm-list";
   import {
     alarmSettingsEntryReason,
     alarmSoundFallbackNotice,
   } from "../alarm-settings";
-  import type { AlarmEventRead, AlarmFeed } from "../project-file-service";
+  import type { AlarmFeed } from "../project-file-service";
   import {
     alarmServerAckRefusalText,
     alarmSessionText,
@@ -52,6 +58,8 @@
     snapshot,
     feed,
     readError = null,
+    historyTail = null,
+    synced = true,
     missed = null,
     ondismissmissed,
     projectId,
@@ -78,6 +86,9 @@
     snapshotCurrent: boolean;
     /** 見ている利用者とログインの印。替わったら、履歴の行・選択・ACK の結果を捨てる。 */
     viewer: string;
+    /** 配信で届いた履歴の続きと、配信が追いついているか（#480 L1）。 */
+    historyTail?: AlarmHistoryTail | null;
+    synced?: boolean;
     /** この端末の取りこぼしの間（#480 P6b-2c）。消すか履歴を開くまで出す。 */
     missed?: { readonly fromMs: number; readonly toMs: number } | null;
     ondismissmissed?: () => void;
@@ -135,96 +146,47 @@
   const scadaAck = $derived(snapshot?.server?.scadaAck === true);
   let buzzerIssue = $state<SilenceNote | null>(null);
 
-  let historyFrom = $state(""),
-    historyTo = $state(""),
-    historyKind = $state("");
-  /** 取った行と、そのときの今の適用（言語が替わっても文を作り直せるように持つ）。 */
-  let historyReads = $state.raw<
-    {
-      read: AlarmEventRead;
-      context: AlarmHistoryContext;
-      /** 警報名の言語。別の Project の行は、原文の言語が分からない（空）。 */
-      lang: DisplayLocale | "";
-    }[]
-  >([]);
+  const history = createAlarmHistoryWindow({
+    open: () => open,
+    shown: () => tab === "history",
+    feed: () => feed,
+    snapshot: () => snapshot,
+    viewer: () => viewer,
+    tail: () => historyTail,
+    synced: () => synced,
+    originalLangOf,
+  });
+  let historyScroller = $state<HTMLDivElement>();
+  // 先頭より下を見ている間は、届いた出来事で表を動かさない（画面の部品と同じ）。
+  const hold = createEventHold<AlarmHistoryRead>({
+    owner: () => history.listing,
+    latest: () => history.rows,
+    identity: alarmEventIdentity,
+    renew: (held) => withOlder(held, history.rows),
+    page: ALARM_HISTORY_PAGE,
+    scroller: () => historyScroller,
+    locale: () => ui,
+  });
+  // 照会し直した表は先頭から見せる。
+  $effect(() => {
+    history.listing;
+    if (historyScroller) historyScroller.scrollTop = 0;
+  });
   const historyRows = $derived(
-    historyReads.map(({ read, context, lang }) => ({
+    (hold.rows ?? []).map(({ read, context, lang }) => ({
       ...alarmHistoryRow(read, context, ui),
       lang,
     })),
   );
-  let historyMore = $state(false);
-  let historyBusy = $state(false);
-  let historyIssue = $state.raw<AlarmHistoryIssue | null>(null);
-  /** 続きをたどる間に警報サーバーの履歴が作り直された（§5.3）。先頭から読み直せたら
-   * `reread`。次に利用者が照会するか照会先が変わるまで残す。 */
-  let historyReplaced = $state<AlarmHistoryReplaced>(null);
   const historyReplacedText = $derived(
-    alarmHistoryReplacedText(historyReplaced, ui),
+    alarmHistoryReplacedText(history.replaced, ui),
   );
-  let historyLoaded = $state(false);
-  /** 表示中の行を取った照会の条件。「続きを読む」はこれを使う。 */
-  let historySubmitted: { from: string; to: string; kind: string } | null =
-    null;
-  /**
-   * 表示中の履歴の照会先（feed と監視中の Project）。host は監視中の Project の DB を
-   * 照会するので、照会先が変われば行・カーソルを捨て、古い照会の応答も採らない。
-   */
-  // 同じ Project を開き直しても閉じていた間の警報を先頭から取り直す。
-  // 閉じる前の照会が遅れて戻っても次の窓に行・カーソルを渡さない。
-  let historyWindow = $state.raw(Symbol());
-  $effect(() => {
-    if (!open) {
-      historyWindow = Symbol();
-      historyIssue = null;
-    }
-  });
-  // 同じ Project でも接続先・Hub が替われば別の照会。通常の配信では
-  // 同じ値を保ち、A → B → A と戻っても最初の A の応答は受け取らない。
-  const historyProject = $derived(snapshot?.monitored?.projectId ?? null);
-  const historyHub = $derived(snapshot?.server?.hubId ?? null);
-  const historyConnection = $derived(snapshot?.server?.connectionId ?? null);
-  const currentOwner = $derived({
-    window: historyWindow,
-    feed,
-    viewer,
-    projectId: historyProject,
-    hubId: historyHub,
-    connectionId: historyConnection,
-  });
-  type HistoryOwner = typeof currentOwner;
-  let historyOwner: HistoryOwner | null = null;
-  // 照会先が変わったら表示中の行・カーソルを捨てる（取り直しは下の effect）。
-  $effect(() => {
-    const owner = currentOwner;
-    if (historyOwner === owner) return;
-    historyIssue = null;
-    historyReads = [];
-    historyMore = false;
-    historyLoaded = false;
-    historySubmitted = null;
-    historyOwner = null;
-    historyReplaced = null;
-  });
-  /** 自動で照会した照会先。照会先ごとに 1 回だけ自動で照会する（失敗で繰り返さない）。 */
-  let historyAutoOwner: HistoryOwner | null = null;
   // 画面の部品の「一覧を開く」は、その部品と同じ表を開く。
   $effect(() => {
     if (!open) return;
     const next = takeAlarmListTab();
     if (next) untrack(() => showTab(next));
   });
-  // 「履歴」タブを開いていて、まだ行の無い照会先なら照会する。前の照会先の照会が
-  // 終わるのを待ってから始める（historyBusy が下りると再評価される）。窓を閉じて
-  // いる間に照会先が変わった場合も、履歴タブのまま開き直したときに照会する。
-  $effect(() => {
-    const owner = currentOwner;
-    if (!open || tab !== "history" || historyLoaded || historyBusy) return;
-    if (historyAutoOwner === owner) return;
-    historyAutoOwner = owner;
-    untrack(() => void loadHistory(false));
-  });
-
   const current = $derived(
     alarmListCurrent(
       snapshot,
@@ -247,82 +209,6 @@
     scope: () => viewer,
   });
 
-  async function loadHistory(
-    more: boolean,
-    again: { from: string; to: string; kind: string } | null = null,
-  ) {
-    if (!feed?.history || historyBusy) return;
-    const last = more ? historyReads.at(-1)?.read : undefined;
-    // 続きと取り直しは最後に照会した条件で取る（入力欄を変えただけでは別の照会と混ぜない）。
-    const filters =
-      again ??
-      (more && historySubmitted
-        ? historySubmitted
-        : { from: historyFrom, to: historyTo, kind: historyKind });
-    const built = alarmHistoryQuery(
-      filters,
-      last?.seq ?? null,
-      last?.historyId,
-    );
-    if ("issue" in built) {
-      historyIssue = built.issue;
-      return;
-    }
-    // 続きは同じ照会先でだけ取る（ほかの Project の DB へカーソルを送らない）。
-    const owner = currentOwner;
-    if (more && historyOwner !== owner) return;
-    historyBusy = true;
-    historyIssue = null;
-    // 利用者の照会・続きでは案内を下ろす（取り直しの照会では残す）。
-    if (!again) historyReplaced = null;
-    let restart: typeof filters | null = null;
-    try {
-      const answer = await feed.history(built.query);
-      // 照会の間に照会先が変わったら、応答は採らない（新しい照会先で取り直す）。
-      if (owner !== currentOwner) return;
-      // 照会先が変わる前に取った行の続きは、捨てた行には足さない。
-      if (more && historyOwner !== owner) return;
-      // scada-server の行は、今の適用と同じ Project の行だけ今の名前で引く（§5.3）。
-      const context = {
-        projectId: snapshot?.applied?.projectId ?? null,
-        displays: snapshot?.applied?.displays,
-      };
-      const rows = answer.map((read) => ({
-        read,
-        context,
-        // この端末の Engine の行は、監視中の Project の記録から読んだもの。
-        lang: originalLangOf(
-          read.projectId === undefined ? owner.projectId : read.projectId,
-        ),
-      }));
-      if (again && historyReplaced === "reading") historyReplaced = "reread";
-      historyReads = more ? [...historyReads, ...rows] : rows;
-      historySubmitted = filters;
-      historyOwner = owner;
-      historyMore = answer.length >= ALARM_HISTORY_PAGE;
-      historyLoaded = true;
-    } catch (error) {
-      if (owner === currentOwner) {
-        if (
-          more &&
-          (error as { code?: unknown })?.code === "alarm_history_changed"
-        ) {
-          // 履歴が作り直された。古い行に続きをつながず、先頭から取り直す。
-          historyReads = [];
-          historyMore = false;
-          historyLoaded = false;
-          restart = filters;
-          historyReplaced = "reading";
-        } else {
-          historyIssue = { failed: alarmReasonOf(error) };
-        }
-      }
-    } finally {
-      historyBusy = false;
-    }
-    if (restart) await loadHistory(false, restart);
-  }
-
   /** 消音と任意の ACK に、画面が表示中の確認者を使う。 */
   async function silenceBuzzer() {
     if (!feed?.silenceBuzzer) return;
@@ -342,12 +228,10 @@
    */
   function showMissedHistory() {
     // 照会の最中は押せない（条件だけ変えて案内を消し、照会されないのを防ぐ。#547 Codex）。
-    if (!missed || historyBusy) return;
-    historyFrom = "";
-    historyTo = "";
-    historyKind = "";
+    if (!missed || history.busy) return;
+    Object.assign(history.filters, { from: "", to: "", kind: "" });
     showTab("history");
-    void loadHistory(false);
+    void history.load(false);
   }
   function tabKey(event: KeyboardEvent) {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -446,8 +330,8 @@
           <span>{alarmMissedText(missed, ui)}</span>
           <button
             type="button"
-            disabled={historyBusy}
-            title={historyBusy
+            disabled={history.busy}
+            title={history.busy
               ? m.alarm_missed_busy({}, { locale: ui })
               : undefined}
             onclick={showMissedHistory}
@@ -575,7 +459,7 @@
             class="toolbar"
             onsubmit={(event) => {
               event.preventDefault();
-              void loadHistory(false);
+              void history.load(false);
             }}
           >
             <label class="banto-field banto-field--stacked"
@@ -585,7 +469,7 @@
                 class="banto-field-control"
                 type="datetime-local"
                 step="1"
-                bind:value={historyFrom}
+                bind:value={history.filters.from}
               /></label
             >
             <label class="banto-field banto-field--stacked"
@@ -595,20 +479,22 @@
                 class="banto-field-control"
                 type="datetime-local"
                 step="1"
-                bind:value={historyTo}
+                bind:value={history.filters.to}
               /></label
             >
             <label class="banto-field banto-field--stacked"
               ><span class="banto-field-label"
                 >{m.alarm_history_kind({}, { locale: ui })}</span
-              ><select class="banto-field-control" bind:value={historyKind}
+              ><select
+                class="banto-field-control"
+                bind:value={history.filters.kind}
                 ><option value="">{m.alarm_list_all({}, { locale: ui })}</option
                 >{#each ALARM_EVENT_KINDS as [value] (value)}<option {value}
                     >{alarmEventKindText(value, ui)}</option
                   >{/each}</select
               ></label
             >
-            <button type="submit" disabled={historyBusy}
+            <button type="submit" disabled={history.busy}
               >{m.alarm_history_search({}, { locale: ui })}</button
             >
           </form>
@@ -624,21 +510,36 @@
             >
               {historyReplacedText}
             </p>{/if}
-          {#if historyIssue}<p class="notice" role="alert">
-              {alarmHistoryIssueText(historyIssue, ui)}
+          {#if history.issue}<p class="notice" role="alert">
+              {alarmHistoryIssueText(history.issue, ui)}
             </p>{/if}
+          {#if history.stopped}<p
+              class="notice"
+              role="status"
+              data-history-stopped
+            >
+              {m.alarm_history_stopped({}, { locale: ui })}
+            </p>{/if}
+          {#if hold.freshText}<button
+              type="button"
+              class="fresh"
+              data-history-new
+              onclick={hold.showLatest}>{hold.freshText}</button
+            >{/if}
           <AlarmHistoryTable
+            bind:scroller={historyScroller}
+            onscroll={hold.scrolled}
             rows={historyRows}
-            empty={historyLoaded
+            empty={history.loaded
               ? m.alarm_history_empty({}, { locale: ui })
               : ""}
             locale={ui}
           />
-          {#if historyMore}
+          {#if history.more}
             <button
               type="button"
-              disabled={historyBusy}
-              onclick={() => loadHistory(true)}
+              disabled={history.busy}
+              onclick={() => history.load(true)}
               >{m.alarm_history_more({}, { locale: ui })}</button
             >
           {/if}
@@ -731,6 +632,9 @@
   }
   .missed span {
     flex: 1 1 24rem;
+  }
+  .fresh {
+    justify-self: start;
   }
   .results {
     margin: 0;

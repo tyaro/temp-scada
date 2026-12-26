@@ -960,6 +960,8 @@
       snapshotCurrent={alarms.snapshotCurrent}
       viewer={viewerKey(authSession.view)}
       readError={alarms.readError}
+      historyTail={alarms.historyTail}
+      synced={alarms.synced}
       missed={alarms.missed}
       ondismissmissed={alarms.dismissMissed}
       projectId={project.manifest.projectId}
