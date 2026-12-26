@@ -857,6 +857,35 @@ test("the rows do not move while reading below the top", async ({ page }) => {
   await expect(fresh).toHaveCount(0);
 });
 
+test("a failed reload of a recreated history is tried again after a while", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await openPreview(page);
+  await setHistory(page, newestFirst(39, 40));
+  await setSnapshot(page, placed(40));
+  await openHistory(page);
+  await expect.poll(() => shownSeqs(page)).toEqual([40, 39]);
+  await setHistory(page, newestFirst(1, 3), "new");
+  await page.evaluate(() => (window as any).__serverAlarm.failNextHistory());
+  await setSnapshot(page, placed(3, 2, "new"));
+  await expect.poll(() => historyCalls(page)).toHaveLength(2);
+  await expect(dialog(page).getByRole("alert")).toBeVisible();
+  // すぐには繰り返さない。待つ間に届いた出来事も、読み直せた後に抜けない。
+  await deliver(page, 1, [historyEvent(4)], 2);
+  expect(await historyCalls(page)).toHaveLength(2);
+  expect(await shownSeqs(page)).toEqual([]);
+  await setHistory(page, newestFirst(1, 4), "new");
+  await page.clock.fastForward(31_000);
+  await expect.poll(() => shownSeqs(page)).toEqual([4, 3, 2, 1]);
+  await expect(dialog(page).locator("[data-history-replaced]")).toContainText(
+    "先頭から読み直しました",
+  );
+  await deliver(page, 2, [historyEvent(5)], 2);
+  await expect.poll(() => shownSeqs(page)).toEqual([5, 4, 3, 2, 1]);
+  expect(await historyCalls(page)).toHaveLength(3);
+});
+
 test("a break too long to join while reading below starts the list again from the top", async ({
   page,
 }) => {

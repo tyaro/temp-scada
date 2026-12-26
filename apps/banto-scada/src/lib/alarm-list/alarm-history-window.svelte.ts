@@ -67,6 +67,11 @@ export function createAlarmHistoryWindow(options: {
   let seen = $state.raw<{ id: string; seq: number } | null>(null);
   /** 位置から読めなかった履歴。同じ id では試し直さない。 */
   let refused: string | null = null;
+  /**
+   * 履歴が作り直されて行を捨てた後の、読み直す条件。読めるまで持ち、失敗しても時間を
+   * 置いて試し直す（`loaded` は下りているので、それでは見分けられない）。
+   */
+  let reload = $state.raw<Filters | null>(null);
   /** 自動の取り直し（間を埋めるのを含む）に失敗した。時間を置いて試し直す。 */
   let rejoinFailed = $state(false);
 
@@ -117,6 +122,7 @@ export function createAlarmHistoryWindow(options: {
     if (owner === next) return;
     issue = null;
     drop();
+    reload = null;
     submitted = null;
     owner = null;
     replaced = null;
@@ -188,7 +194,10 @@ export function createAlarmHistoryWindow(options: {
     busy = true;
     issue = null;
     // 利用者の照会・続きでは案内を下ろす（取り直しの照会では残す）。
-    if (!again) replaced = null;
+    if (!again) {
+      replaced = null;
+      reload = null;
+    }
     let restart = false;
     try {
       const answer = await feed.history(query);
@@ -204,6 +213,7 @@ export function createAlarmHistoryWindow(options: {
         seen = at;
         listing = {};
         rejoinFailed = false;
+        reload = null;
       }
       submitted = used;
       owner = from;
@@ -214,6 +224,7 @@ export function createAlarmHistoryWindow(options: {
       if (isReplaced(error) && next) {
         // 履歴が作り直された。古い行に続きをつながず、先頭から取り直す。
         drop();
+        reload = used;
         restart = true;
         replaced = "reading";
       } else if (isReplaced(error) && at) {
@@ -231,6 +242,12 @@ export function createAlarmHistoryWindow(options: {
     if (restart) await load(false, used);
   }
 
+  $effect(() => {
+    const used = reload;
+    if (!options.open() || !used || busy || rejoinFailed) return;
+    untrack(() => void load(false, used));
+  });
+
   // 届いた出来事を先頭に足す。間が欠けていれば、履歴の口で埋める。
   $effect(() => {
     const tail = live;
@@ -247,9 +264,9 @@ export function createAlarmHistoryWindow(options: {
     if (at.id !== tail.id) {
       untrack(() => {
         replaced = "reading";
-        const used = submitted;
+        reload = submitted;
         drop();
-        void load(false, used);
+        void load(false, reload);
       });
       return;
     }
