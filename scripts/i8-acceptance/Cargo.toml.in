@@ -19,7 +19,7 @@ opt-level = 3
 [dependencies]
 scada-model = { path = "@SCADA@/crates/scada-model" }
 scada-host = { path = "@SCADA@/crates/scada-host", features = ["test-support"] }
-banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "2fdca231d6775fd7c18e5c130edf332d3f82c1eb" }
+banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "8021908af0ad7b73a0f013c9854aff4f8330987f" }
 scada-server = { path = "@SCADA@/crates/scada-server" }
 banto-alarm-server-core = { path = "@IND@/apps/banto-alarm-server/core" }
 banto-hub-core = { path = "@IND@/apps/banto-hub/core" }
@@ -29,10 +29,10 @@ banto-collect = { path = "@IND@/crates/banto-collect" }
 banto-broker = { path = "@IND@/crates/banto-broker" }
 banto-plc-sim = { path = "@IND@/crates/banto-plc-sim" }
 banto-drivers = { path = "@IND@/crates/banto-drivers" }
-banto-identity = { git = "https://github.com/tyaro/banto.git", tag = "v13.0.0" }
-banto-server = { git = "https://github.com/tyaro/banto.git", tag = "v13.0.0" }
-banto-admin-services = { git = "https://github.com/tyaro/banto.git", tag = "v13.0.0" }
-banto-storage = { git = "https://github.com/tyaro/banto.git", tag = "v13.0.0" }
+banto-identity = { git = "https://github.com/tyaro/banto.git", tag = "v14.0.0" }
+banto-server = { git = "https://github.com/tyaro/banto.git", tag = "v14.0.0" }
+banto-admin-services = { git = "https://github.com/tyaro/banto.git", tag = "v14.0.0" }
+banto-storage = { git = "https://github.com/tyaro/banto.git", tag = "v14.0.0" }
 axum = "0.8"
 tower = { version = "0.5", features = ["util"] }
 hyper-util = { version = "0.1", features = ["server-auto", "tokio", "service"] }
