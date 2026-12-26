@@ -437,6 +437,8 @@ export interface AlarmCurrentShape extends EventListBase {
 }
 export interface AlarmHistoryShape extends EventListBase {
   source: "alarmHistory";
+  /** 出す警報の表（`alarms.tables` の id）。無ければすべての警報。 */
+  table?: string;
   columns: AlarmHistoryColumn[];
 }
 export interface OperationHistoryShape extends EventListBase {

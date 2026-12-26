@@ -4,6 +4,7 @@
   import {
     ALARM_HISTORY_PAGE,
     alarmHistoryIssueText,
+    alarmHistoryQuery,
     alarmHistoryRow,
   } from "../alarm-list";
   import { alarmCurrentListOf } from "../alarm-view-state.svelte";
@@ -20,6 +21,7 @@
     getAlarmHistory,
     type AlarmHistoryRead,
   } from "./alarm-history-source.svelte";
+  import { createAlarmPartTable } from "./alarm-part-table.svelte";
   import AlarmHistoryTable from "./AlarmHistoryTable.svelte";
   import EventListFrame from "./EventListFrame.svelte";
   let {
@@ -38,17 +40,39 @@
 
   const displayLocale = getDisplayLocale();
   const ui = $derived<DisplayLocale>(displayLocale?.() ?? "ja");
+  const locale = $derived(displayLocale?.() ?? null);
+  /** 出す表。分けられないときは黙って隠さず、すべての警報の履歴を出す。 */
+  const part = createAlarmPartTable({
+    id: () => shape.table,
+    sample: () => sample,
+    locale: () => locale,
+    ui: () => ui,
+    title: () => m.alarm_history_table({}, { locale: ui }),
+  });
+  const table = $derived(part.table);
+  /** 載せる種別の無い表。照会すると全部引いてしまう。 */
+  const emptyTable = $derived(!!table && !table.rest && !table.classes.length);
+  // 窓の「履歴」と同じ条件。表の種別で絞り、表では警報の出来事だけを引く。
+  const asked = $derived(
+    alarmHistoryQuery({ from: "", to: "", kind: "" }, null, undefined, table),
+  );
+  /** 照会の条件の文字列（中身が同じ間は同じ照会）。照会できなければ null。 */
+  const query = $derived(
+    "query" in asked && !emptyTable ? JSON.stringify(asked.query) : null,
+  );
   const source = getAlarmHistory();
   const available = $derived(sample || source?.available === true);
   $effect(() => {
-    if (!sample) return source?.watch();
+    if (!sample && query !== null) return source?.watch(query);
   });
 
-  const answer = $derived(source?.state);
+  const answer = $derived(query === null ? undefined : source?.stateOf(query));
+  /** 照会先か条件が替わるたびに別のものになる。 */
+  const owner = $derived({ source: source?.owner, query });
   const latest = $derived(answer?.rows ?? null);
   let scroller = $state<HTMLDivElement>();
   const hold = createEventHold<AlarmHistoryRead>({
-    owner: () => source?.owner,
+    owner: () => owner,
     latest: () => latest,
     identity: alarmEventIdentity,
     page: ALARM_HISTORY_PAGE,
@@ -79,6 +103,8 @@
     !available
       ? [m.event_list_history_unavailable({}, { locale: ui })]
       : [
+          ...(emptyTable ? [m.alarm_table_empty({}, { locale: ui })] : []),
+          ...("issue" in asked ? [alarmHistoryIssueText(asked.issue, ui)] : []),
           ...(answer?.stale
             ? [
                 answer.okAtMs === null || !answer.rows
@@ -90,6 +116,9 @@
               ]
             : []),
           ...(monitoring?.notices ?? []),
+          ...(part.unsplitNotice || (part.unsplit && rows.length)
+            ? [m.event_list_unsplit({}, { locale: ui })]
+            : []),
         ],
   );
   const brief = $derived(
@@ -131,12 +160,13 @@
   {height}
   {sample}
   {ui}
-  title={m.alarm_history_table({}, { locale: ui })}
+  title={part.title.text}
+  titleLang={part.title.lang}
   {brief}
   engineRow={monitoring?.engineRow ?? null}
   {notices}
   changed={[rows, hold.freshText]}
-  tab="history"
+  tab={table?.view === "events" ? table.id : "history"}
   {counts}
   {scroller}
   {onnavigate}

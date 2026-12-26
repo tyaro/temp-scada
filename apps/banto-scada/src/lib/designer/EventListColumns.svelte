@@ -68,33 +68,33 @@
       >{/each}</select
   ></label
 >
+{#if shape.source !== "operationHistory" && tables.length}
+  <label class="source"
+    >出す表<select
+      aria-label="出す表"
+      data-immediate
+      {disabled}
+      value={shape.table ?? ""}
+      onchange={(event) => {
+        const eventListTable = event.currentTarget.value || null;
+        if (
+          !edit({
+            type: "update",
+            screenId,
+            objectId,
+            patch: { eventListTable },
+          })
+        )
+          event.currentTarget.value = shape.table ?? "";
+      }}
+      ><option value="">すべての警報</option
+      >{#each tables as table (table.id)}<option value={table.id}
+          >{table.name}</option
+        >{/each}</select
+    ></label
+  >
+{/if}
 {#if shape.source === "alarmCurrent"}
-  {#if tables.length}
-    <label class="source"
-      >出す表<select
-        aria-label="出す表"
-        data-immediate
-        {disabled}
-        value={shape.table ?? ""}
-        onchange={(event) => {
-          const eventListTable = event.currentTarget.value || null;
-          if (
-            !edit({
-              type: "update",
-              screenId,
-              objectId,
-              patch: { eventListTable },
-            })
-          )
-            event.currentTarget.value = shape.table ?? "";
-        }}
-        ><option value="">すべての警報</option
-        >{#each tables as table (table.id)}<option value={table.id}
-            >{table.name}</option
-          >{/each}</select
-      ></label
-    >
-  {/if}
   <label class="ack"
     ><input
       type="checkbox"

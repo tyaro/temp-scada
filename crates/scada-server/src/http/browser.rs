@@ -163,6 +163,13 @@ enum Action {
         /// The connection of the mirror the screen shows: rows of another one
         /// would be drawn under its names.
         connection: crate::AlarmConnectionId,
+        /// The classes of the part's table (`alarm-labels.md` L5b): any of the
+        /// values of a key, all of the keys.
+        #[serde(default)]
+        labels: std::collections::BTreeMap<String, Vec<String>>,
+        /// The keys whose rows without a value are read too.
+        #[serde(default)]
+        missing: Vec<String>,
     },
     Operation {
         binding: String,

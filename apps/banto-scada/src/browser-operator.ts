@@ -32,7 +32,10 @@ import {
   browserAlarmView,
   type BrowserAlarmDisplay,
 } from "./lib/browser-alarms";
-import { createBrowserAlarmHistory } from "./lib/browser-alarm-history.svelte";
+import {
+  createBrowserAlarmHistory,
+  type BrowserAlarmHistoryRead,
+} from "./lib/browser-alarm-history.svelte";
 import type { ReadSource } from "./lib/designer/controllers/read-presentation.svelte";
 
 type Terminal = { id: string; personal?: PersonalLanguage };
@@ -80,7 +83,7 @@ export async function open(
   },
   terminal?: Terminal,
   /** The newest page of the alarm history; throws an Error of the refusal's code. */
-  readAlarmHistory?: (connection: string) => Promise<unknown>,
+  readAlarmHistory?: BrowserAlarmHistoryRead,
 ) {
   // An embedded diagram follows its host page.
   await restoreLanguage(embed ? undefined : terminal, message);

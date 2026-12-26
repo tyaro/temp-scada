@@ -808,6 +808,20 @@ async fn a_browser_person_reads_the_alarm_history_and_only_the_own_language() {
     assert_eq!(page["events"].as_array().unwrap().len(), 2);
     assert!(!page.to_string().contains("someone"));
     assert_eq!(*queries.lock().unwrap(), ["limit=100"]);
+    // A part of a table of classes reads the alarm events of the classes only.
+    let mut table = history.clone();
+    table["labels"] = json!({"class": ["major", "care"]});
+    table["missing"] = json!(["class"]);
+    assert_eq!(send(table.clone(), &cookies).await.status(), 200);
+    assert_eq!(
+        queries.lock().unwrap().pop().unwrap(),
+        "kind=occurred%2Creoccurred%2Creturned%2Cacked%2CautoAcked%2CunavailableStarted\
+         %2CunavailableEnded%2Cended&limit=100&label.class=major&label.class=care\
+         &label_missing=class"
+    );
+    table["labels"] = json!({"no key": ["major"]});
+    assert_eq!(send(table, &cookies).await.status(), 400);
+    assert_eq!(queries.lock().unwrap().len(), 1);
     // The screen still shows the earlier connection: nothing is read from the
     // new one, although it would answer.
     let changed = async |body: &Value| {

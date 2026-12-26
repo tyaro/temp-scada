@@ -1,14 +1,19 @@
-import { getContext, onMount, setContext, untrack } from "svelte";
-import { ALARM_HISTORY_PAGE, type AlarmHistoryContext } from "../alarm-list";
+import { getContext, onDestroy, onMount, setContext, untrack } from "svelte";
+import type { AlarmHistoryContext } from "../alarm-list";
 import { alarmOriginalLang } from "../alarm-view-state.svelte";
 import {
   createEventReader,
   EMPTY_EVENT_READ,
+  type EventReader,
   type EventIdentity,
   type EventReaderState,
 } from "../event-reader";
 import type { DisplayLocale } from "../localization.svelte";
-import type { AlarmEventRead, AlarmFeed } from "../project-file-service";
+import type {
+  AlarmEventRead,
+  AlarmFeed,
+  AlarmHistoryQuery,
+} from "../project-file-service";
 import { alarmReasonOf } from "./alarm-ack.svelte";
 import type { AlarmFeedController } from "./alarm-feed-controller.svelte";
 
@@ -33,8 +38,9 @@ export const alarmEventIdentity = ({
 });
 
 /**
- * 画面に置く「警報の履歴」の行。1 つの画面（App・Runtime の窓）に 1 つ作り、置いた部品の
- * すべてが同じ行を見る。見えている部品がある間だけ読み、無くなれば行を捨てる。
+ * 画面に置く「警報の履歴」の行。1 つの画面（App・Runtime の窓）に 1 つ作り、照会の条件
+ * （出す表で決まる。`AlarmHistoryQuery` の JSON）が同じ部品は同じ行を見る。条件ごとに、
+ * 見えている部品がある間だけ読み、無くなれば行を捨てる。
  * 仕様: docs/design/graphics/event-list-part.md の「行を共有する範囲」
  */
 export interface AlarmHistorySource {
@@ -45,9 +51,9 @@ export interface AlarmHistorySource {
    * 通信が戻るたびに別のものになる。前の印の行は見せない。
    */
   readonly owner: object;
-  readonly state: EventReaderState<readonly AlarmHistoryRead[]>;
-  /** 部品が見えている間、読み続けさせる。返る関数で終える。 */
-  watch(): () => void;
+  stateOf(query: string): EventReaderState<readonly AlarmHistoryRead[]>;
+  /** 部品が見えている間、その条件で読み続けさせる。返る関数で終える。 */
+  watch(query: string): () => void;
 }
 
 /** 部品の初期化中に呼ぶ（`$effect` を持つ）。 */
@@ -62,7 +68,13 @@ export function provideAlarmHistory(options: {
   viewer: () => string;
 }): void {
   const { alarms } = options;
-  let watchers = $state(0);
+  /**
+   * 条件ごとの、見えている部品の数。数は普通の Map で数え、写しを `watchers` へ渡す。
+   * `$effect` の後始末の中では `$state` が更新前の値を返すので、そこから数え直すと、
+   * 同時に条件を替えたほかの部品の分が消える。
+   */
+  const counts = new Map<string, number>();
+  let watchers = $state.raw<ReadonlyMap<string, number>>(new Map());
   /** 通信が戻るたびに進める。切れていた間の行に、続きをつながない。 */
   let link = $state(0);
   let wasSynced: boolean | null = null;
@@ -98,24 +110,24 @@ export function provideAlarmHistory(options: {
     link,
   });
 
-  let answer = $state.raw<{
-    owner: object;
-    state: EventReaderState<readonly AlarmHistoryRead[]>;
-  } | null>(null);
-  let signal: (() => void) | null = null;
-  const watching = $derived(watchers > 0);
-  $effect(() => {
-    const target = owner;
-    if (!watching || !target.ready || !target.feed?.history) return;
-    const reader = createEventReader<readonly AlarmHistoryRead[]>({
+  type State = EventReaderState<readonly AlarmHistoryRead[]>;
+  let answers = $state.raw<
+    ReadonlyMap<string, { readonly owner: object; readonly state: State }>
+  >(new Map());
+  const put = (query: string, value: { owner: object; state: State } | null) =>
+    untrack(() => {
+      const next = new Map(answers);
+      if (value) next.set(query, value);
+      else next.delete(query);
+      answers = next;
+    });
+  const readers = new Map<string, { owner: object; reader: EventReader }>();
+  const readerOf = (query: string, target: typeof owner) =>
+    createEventReader<readonly AlarmHistoryRead[]>({
       read: async () => {
-        const reads = await target.feed!.history!({
-          beforeSeq: null,
-          fromMs: null,
-          toMs: null,
-          kind: null,
-          limit: ALARM_HISTORY_PAGE,
-        });
+        const reads = await target.feed!.history!(
+          JSON.parse(query) as AlarmHistoryQuery,
+        );
         const applied = alarms.snapshot?.applied;
         const context = {
           projectId: applied?.projectId ?? null,
@@ -137,23 +149,43 @@ export function provideAlarmHistory(options: {
           "alarm_permission_denied",
           ALARM_CONNECTION_CHANGED,
         ].includes(alarmReasonOf(error)),
-      onchange: (state) => (answer = { owner: target, state }),
+      onchange: (state) => put(query, { owner: target, state }),
     });
-    signal = reader.signal;
-    return () => {
-      reader.dispose();
-      signal = null;
-      answer = null;
-    };
+  const stop = (query: string) => {
+    readers.get(query)?.reader.dispose();
+    readers.delete(query);
+    put(query, null);
+  };
+  // 条件が増減しても、ほかの条件の読み手は続ける。照会先が替わればすべて作り直す。
+  $effect(() => {
+    const target = owner;
+    const wanted = target.ready && target.feed?.history ? watchers : new Map();
+    for (const [query, { owner }] of [...readers])
+      if (owner !== target || !wanted.has(query)) stop(query);
+    untrack(() => {
+      for (const query of wanted.keys())
+        if (!readers.has(query))
+          readers.set(query, {
+            owner: target,
+            reader: readerOf(query, target),
+          });
+    });
   });
+  onDestroy(() => {
+    for (const { reader } of readers.values()) reader.dispose();
+    readers.clear();
+  });
+  const signal = () => {
+    for (const { reader } of readers.values()) reader.signal();
+  };
   // 現在の行が変わらない知らせも合図にする。
   $effect(() => {
     alarms.received;
-    signal?.();
+    signal();
   });
   onMount(() => {
     const visible = () => {
-      if (!document.hidden) signal?.();
+      if (!document.hidden) signal();
     };
     document.addEventListener("visibilitychange", visible);
     return () => document.removeEventListener("visibilitychange", visible);
@@ -166,12 +198,19 @@ export function provideAlarmHistory(options: {
     get owner() {
       return owner;
     },
-    get state() {
+    stateOf(query) {
+      const answer = answers.get(query);
       return answer?.owner === owner ? answer.state : EMPTY_EVENT_READ;
     },
-    watch() {
-      untrack(() => (watchers += 1));
-      return () => untrack(() => (watchers -= 1));
+    watch(query) {
+      const add = (count: number) => {
+        const total = (counts.get(query) ?? 0) + count;
+        if (total) counts.set(query, total);
+        else counts.delete(query);
+        watchers = new Map(counts);
+      };
+      add(1);
+      return () => add(-1);
     },
   });
 }

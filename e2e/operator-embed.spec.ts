@@ -661,6 +661,39 @@ test("a browser terminal draws the alarm history of a screen part (event-list S6
   await expect(part).toContainText("forbidden");
 });
 
+test("a browser terminal reads the alarm history of the table of a screen part (#480 L5b)", async ({
+  page,
+}) => {
+  const { terminal, part, open } = await historyTerminal(page);
+  terminal.position = { id: "h", seq: 1 };
+  const { edit } = terminal;
+  terminal.edit = (project) => {
+    edit!(project);
+    project.alarms.classes = [
+      { key: "major", name: "重故障", severity: "high", ackMode: "manual" },
+    ];
+    project.alarms.tables = [
+      {
+        id: "0199f6ab-0000-7000-8000-00000000a001",
+        name: "故障",
+        classes: ["major"],
+        view: "current",
+      },
+    ];
+    project.screens[0].objects.at(-1).shape.table = project.alarms.tables[0].id;
+  };
+  await open();
+  await expect(part.locator("[data-event-list-title]")).toHaveText("故障");
+  await expect(part).toContainText("該当する警報イベントはありません");
+  expect(terminal.historyReads[0]).toEqual({
+    action: "alarmHistory",
+    binding: "session",
+    connection: "c",
+    labels: { class: ["major"] },
+    missing: ["class"],
+  });
+});
+
 test("a browser terminal splits the current alarms into the table of a screen part (#480 L5a)", async ({
   page,
 }) => {

@@ -106,6 +106,16 @@ test("the table of the list is chosen in the Inspector", async ({ page }) => {
   // その場で確定するので、未適用の入力は残らない。
   await expect(page.locator(".apply-state")).toHaveCount(0);
   await expect(list.locator("[data-alarm-row]")).toHaveCount(3);
+  // 警報の履歴でも同じ表を選んだまま。操作の履歴には無い。
+  const source = page.getByLabel("出すもの", { exact: true });
+  await source.selectOption("alarmHistory");
+  await expect(choose).toHaveValue(TABLE);
+  await expect(title).toHaveText("故障");
+  await source.selectOption("operationHistory");
+  await expect(choose).toHaveCount(0);
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+  await expect(choose).toHaveValue(TABLE);
   await page.keyboard.press("Control+z");
   await expect(title).toHaveText("警報の一覧");
   await expect(choose).toHaveValue("");
