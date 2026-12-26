@@ -94,7 +94,7 @@ I8an の共通認証 ACK の役割判定は `crates/scada-host/src/shared_identi
 
 [I8i・I8j の復旧試験](../project/i8-acceptance.md) は `scripts/i8-acceptance/recovery.rs` で端末・警報サーバー・Hub の断と復旧を検証する。画面の ACK 可否は `server-alarm-feed.ts` の写しの鮮度と `alarm-list.ts` で判定する。回帰は `server-alarm-feed.test.ts` と `e2e/alarm-server-feed.spec.ts`。
 
-種別・表・区分（#480 L6）の結合試験は同じ `run.ps1` の標準試験に含む `scripts/i8-acceptance/labels.rs`（[記録](../project/i8-acceptance.md#種別表区分の受入480-l62026-12-27)）。
+種別・表・区分（#480 L6）の結合試験は同じ `run.ps1` の標準試験に含む `scripts/i8-acceptance/labels.rs`、alpha.11 と alpha.12 の間の更新・切り戻しは `rollback.ps1` と `rollback.rs`（[記録](../project/i8-acceptance.md#種別表区分の受入480-l62026-12-27)）。
 
 [I8g の結合試験](../project/i8-acceptance.md) は `scripts/i8-acceptance/run.ps1` で模擬 PLC から共有端末の ACK と履歴までを検証する。2026-12-12 にループバックで合格。
 
