@@ -254,6 +254,7 @@
         <label
           >キー<input
             name="key"
+            aria-label={`追加する${label}のキー`}
             required
             maxlength="32"
             pattern={ALARM_KEY_PATTERN}
@@ -263,7 +264,14 @@
           /></label
         >
       {/if}
-      <label>名前<input name="name" required maxlength="64" {disabled} /></label
+      <label
+        >名前<input
+          name="name"
+          aria-label={`追加する${label}の名前`}
+          required
+          maxlength="64"
+          {disabled}
+        /></label
       >
       <button type="submit" {disabled}>{label}を追加</button>
     </form>

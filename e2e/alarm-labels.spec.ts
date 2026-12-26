@@ -27,8 +27,8 @@ const details = (page: Page) =>
   page.getByRole("form", { name: "警報の定義の詳細", exact: true });
 async function add(page: Page, what: string, name: string, key?: string) {
   const form = labels(page).getByRole("form", { name: `${what}の追加` });
-  if (key) await form.getByLabel("キー").fill(key);
-  await form.getByLabel("名前", { exact: true }).fill(name);
+  if (key) await form.getByLabel(`追加する${what}のキー`).fill(key);
+  await form.getByLabel(`追加する${what}の名前`).fill(name);
   await form.getByRole("button", { name: `${what}を追加` }).click();
 }
 const row = (page: Page, key: string) =>
