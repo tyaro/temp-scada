@@ -9,7 +9,9 @@
 //! A `status` does not advance `seq`; it is dropped unless its `version` is
 //! newer than the position's (the largest of the snapshot and what was
 //! applied), so a queued old status does not roll back a newer snapshot's
-//! `engine`. `resync` always means a new snapshot.
+//! `engine`. `resync` always means a new snapshot. When the snapshot named
+//! its place in the history (`history_seq`), the `events` of the changes
+//! continue from it one by one; a hole means a new snapshot too.
 //!
 //! When the answer is [`StreamStep::Refetch`] the position is cleared: until
 //! the next snapshot, everything asks for one again.
@@ -27,6 +29,8 @@ pub(crate) enum RefetchReason {
     OtherSession,
     /// One or more `seq` were skipped.
     SeqGap { expected: u64, received: u64 },
+    /// The `events` skipped (or repeated) a serial number of the history.
+    HistoryGap { expected: i64, received: i64 },
     /// The alarm server asked for it (`resync`).
     Resync(ResyncReason),
 }
@@ -49,6 +53,8 @@ struct Position {
     session_id: String,
     seq: u64,
     version: u64,
+    /// The last serial number of the history (none: an older alarm server).
+    history_seq: Option<i64>,
 }
 
 /// The receiver's position in the stream.
@@ -76,6 +82,7 @@ impl StreamOrder {
             session_id: snapshot.session_id.clone(),
             seq: snapshot.seq,
             version: snapshot.version,
+            history_seq: snapshot.history().map(|(_, seq)| seq),
         });
     }
 
@@ -91,6 +98,18 @@ impl StreamOrder {
                 if change.seq <= position.seq {
                     StreamStep::Discard
                 } else if change.seq == position.seq + 1 {
+                    if let Some(last) = position.history_seq.as_mut() {
+                        for event in &change.events {
+                            if event.seq != *last + 1 {
+                                let expected = *last + 1;
+                                return self.refetch(RefetchReason::HistoryGap {
+                                    expected,
+                                    received: event.seq,
+                                });
+                            }
+                            *last = event.seq;
+                        }
+                    }
                     position.seq = change.seq;
                     position.version = position.version.max(change.version);
                     StreamStep::Apply
@@ -173,6 +192,8 @@ mod tests {
             seq,
             version,
             hub_id: Some("hub-1".into()),
+            history_id: None,
+            history_seq: None,
             engine: engine(),
             applied: None,
             conditions: Vec::new(),
@@ -231,6 +252,53 @@ mod tests {
         assert_eq!(order.change(&change(3, "s", 11, 21)), StreamStep::Apply);
         assert_eq!(order.change(&change(3, "s", 11, 21)), StreamStep::Discard);
         assert_eq!(order.change(&change(3, "s", 12, 22)), StreamStep::Apply);
+    }
+
+    fn with_events(seq: u64, events: &[i64]) -> Change {
+        let mut change = change(3, "s", seq, seq + 10);
+        change.events = events
+            .iter()
+            .map(|n| {
+                serde_json::from_value(serde_json::json!({
+                    "seq": n, "event_id": format!("e{n}"), "wall_time_ms": 1, "kind": "occurred",
+                }))
+                .unwrap()
+            })
+            .collect();
+        change
+    }
+
+    #[test]
+    fn events_continue_from_the_history_position_or_a_new_snapshot_is_taken() {
+        let start = |id: Option<&str>, seq: Option<i64>| {
+            let mut snapshot = snapshot(3, "s", 10, 20);
+            snapshot.history_id = id.map(str::to_owned);
+            snapshot.history_seq = seq;
+            let mut order = StreamOrder::new();
+            order.snapshot(&snapshot);
+            order
+        };
+        let mut order = start(Some("h"), Some(40));
+        assert_eq!(order.change(&with_events(11, &[41, 42])), StreamStep::Apply);
+        // A change without events keeps the place.
+        assert_eq!(order.change(&with_events(12, &[])), StreamStep::Apply);
+        assert_eq!(order.change(&with_events(13, &[43])), StreamStep::Apply);
+        assert_eq!(
+            order.change(&with_events(14, &[44, 46])),
+            StreamStep::Refetch(RefetchReason::HistoryGap {
+                expected: 45,
+                received: 46
+            })
+        );
+        assert_eq!(
+            order.change(&with_events(15, &[47])),
+            StreamStep::Refetch(RefetchReason::NoSnapshot)
+        );
+        // An older alarm server gives no position: nothing is checked.
+        for (id, seq) in [(None, None), (Some("h"), None), (None, Some(40))] {
+            let mut order = start(id, seq);
+            assert_eq!(order.change(&with_events(11, &[7, 9])), StreamStep::Apply);
+        }
     }
 
     #[test]

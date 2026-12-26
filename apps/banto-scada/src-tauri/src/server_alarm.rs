@@ -76,9 +76,18 @@ struct Mirror {
     key: MirrorKey,
     position: Position,
     hub_id: Option<String>,
+    history: Option<HistoryPosition>,
     engine: AlarmEngineStatus,
     applied: Option<AlarmAppliedDefinitions>,
     conditions: BTreeMap<String, MirrorCondition>,
+}
+
+/// The last event of the alarm server's history that the mirror includes
+/// (#480 L1, design `alarm-labels.md` §6.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HistoryPosition {
+    pub id: String,
+    pub seq: i64,
 }
 
 /// The screen's position (`AlarmSnapshot.engine.session` / `seq`).
@@ -99,6 +108,10 @@ pub struct ViewMirror {
     pub session: ViewSession,
     pub seq: u64,
     pub hub_id: Option<String>,
+    /// Where the `events` of the changes that follow continue from (none:
+    /// the server or the alarm server is older).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history: Option<HistoryPosition>,
     pub engine: AlarmEngineStatus,
     pub applied: Option<AlarmAppliedDefinitions>,
     pub conditions: Vec<MirrorCondition>,
@@ -284,6 +297,7 @@ impl ServerAlarmFeed {
             session: self.view_session(),
             seq: self.view_seq,
             hub_id: mirror.hub_id.clone(),
+            history: mirror.history.clone(),
             engine: mirror.engine.clone(),
             applied: mirror.applied.clone(),
             conditions: mirror.conditions.values().cloned().collect(),
@@ -465,6 +479,10 @@ impl ServerAlarmFeed {
                 version: snapshot.version,
             },
             hub_id: snapshot.hub_id,
+            history: snapshot
+                .history_id
+                .zip(snapshot.history_seq)
+                .map(|(id, seq)| HistoryPosition { id, seq }),
             engine: snapshot.engine,
             applied: snapshot.applied,
             conditions: snapshot
@@ -518,6 +536,9 @@ impl ServerAlarmFeed {
         mirror.position.seq = change.seq;
         mirror.position.version = mirror.position.version.max(change.version);
         mirror.engine = change.engine.clone();
+        if let (Some(history), Some(last)) = (mirror.history.as_mut(), change.events.last()) {
+            history.seq = last.seq;
+        }
         if change.applied.is_some() {
             mirror.applied = change.applied.clone();
         }
