@@ -371,7 +371,7 @@ B・C は Hub の口（DB Command と、引数つきの Dataset の照会）が�
 - **B3**: 登録の口・DB 操作専用キーの登録・結果の区分と §4.9 の回復。適用を受け始める。[banto-industrial#1692](https://github.com/tyaro/banto-industrial/issues/1692) を待つ。
 - **B4**: Editor（定義の編集・試し読み・版の照合）と Runtime（結果不明の表示・調査の手順）。
 - **B5**: 一覧と CSV。Dataset の口（同じ #1692）を待つ。
-- **B6**: 隔離した Hub と PostgreSQL での受入。
+- **B6**: 隔離した Hub と PostgreSQL での受入。使った Hub の版を記録し、alpha.12 と、途中の取引の残りを直した版（banto-industrial#1687 を含む次の版）を分けて見る。
 
 B0〜B2 は上流を待たずに進められる。
 
