@@ -519,6 +519,23 @@ it("matches the alarm server definition fingerprint and ignores the terminal buz
   ).toBe("a49738f4fe953633a60d2ecf783e51a32b582c9897398070a71e9e2ae9affef7");
 });
 
+it("ignores the translations, which are never sent to the alarm server", async () => {
+  expect(
+    await alarmDefinitionsFingerprint([
+      {
+        id: "a1",
+        name: "炉",
+        nameTranslations: { en: "Furnace" },
+        messageTranslations: { en: "Too hot" },
+        enabled: true,
+        onDelayMs: 1000,
+        severity: "high",
+        source: { kind: "bit", tag: "T1", activeWhen: true },
+      },
+    ]),
+  ).toBe("a49738f4fe953633a60d2ecf783e51a32b582c9897398070a71e9e2ae9affef7");
+});
+
 describe("the alarm texts in the language shown (#607)", () => {
   const base = snapshot({
     pump: condition({ active: true, acked: false, seq: 1 }),
