@@ -18,7 +18,8 @@ use scada_server::{
     HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter, MaySend, ReadTogetherError,
     RunOutcome, RunRecord, ServerCore, WriteValue, AUTOMATION_DB, BATCH_ANSWER_LOST,
     BATCH_CONTRACT_CHANGED, BATCH_DUPLICATE, BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT,
-    BATCH_VALUE_NOT_FIT, HUB_SETTINGS_CHANGED, RUN_INTERRUPTED, UNSUPPORTED_ACTION,
+    BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT, HUB_SETTINGS_CHANGED, RUN_INTERRUPTED,
+    UNSUPPORTED_ACTION,
 };
 use serde_json::{json, Value};
 use support::reader::{catalog_json, status_json, MockReader};
@@ -552,6 +553,36 @@ async fn a_value_its_column_does_not_hold_is_not_recorded() {
     assert!(plant.entries().is_empty());
 }
 
+/// The Hub's tag is of another type since the apply: what its column can hold
+/// was checked for the old one. Other tags may change.
+#[tokio::test(start_paused = true)]
+async fn a_tag_of_another_type_than_applied_is_not_recorded() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    let retype = |tag: &str, to: &str| {
+        let mut script = plant.reader.script();
+        let row = script.catalog.tags.iter_mut();
+        let row = row.into_iter().find(|t| t.external_name == tag).unwrap();
+        std::mem::replace(&mut row.data_type, to.into())
+    };
+    for (tag, recorded) in [("V70", false), ("LOT", false), ("ERR", true)] {
+        let before = retype(tag, "u16");
+        plant.set("REQ", 1.0).await;
+        assert_eq!(plant.entries().len(), usize::from(recorded), "{tag}");
+        let (run, batch) = last(&core);
+        if recorded {
+            assert_eq!(plant.writes(), ["DONE=1"]);
+        } else {
+            assert_eq!(run.reason.as_deref(), Some(BATCH_TAG_TYPE_CHANGED));
+            assert_eq!(batch, None);
+            assert_eq!(plant.writes(), ["ERR=2", "NG=1"]);
+        }
+        plant.set("REQ", 0.0).await;
+        plant.writes();
+        retype(tag, &before);
+    }
+}
+
 /// The Hub's version is another one: that is asked once, and nothing more is
 /// read nor sent, also after a restart, until the definition is applied again.
 #[tokio::test(start_paused = true)]
@@ -575,6 +606,11 @@ async fn a_changed_command_is_not_sent_to_before_the_next_apply() {
         assert_eq!(plant.writes(), ["ERR=3", "NG=1"]);
         plant.set("REQ", 0.0).await;
         plant.writes();
+        if request == 0 {
+            // However many runs of others came since: this one is not kept.
+            let db = rusqlite::Connection::open(profile.path().join(AUTOMATION_DB)).unwrap();
+            db.execute_batch("DELETE FROM runs;").unwrap();
+        }
     }
     *plant.answer.lock().unwrap() = DbExecuteOutcome::Success;
     apply(&core).await.unwrap();

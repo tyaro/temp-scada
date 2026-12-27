@@ -25,6 +25,9 @@ use crate::relay::{same_hub_id, WriteValue};
 
 /// The reason of a batch with a value its column cannot hold.
 pub const BATCH_VALUE_NOT_FIT: &str = "batch_value_not_fit";
+/// The reason of a batch with a tag whose type in the Hub is not the one it
+/// was applied with: the definition is to be applied again.
+pub const BATCH_TAG_TYPE_CHANGED: &str = "batch_tag_type_changed";
 /// The reason of a batch that was recorded before.
 pub const BATCH_DUPLICATE: &str = "batch_duplicate";
 /// The reason of a batch whose DB Command is not the one applied any more:
@@ -134,7 +137,7 @@ pub enum BatchType {
 pub struct BatchTarget {
     pub contract_version: String,
     pub record_name: String,
-    pub batch_id: BatchType,
+    pub batch_id: BatchFit,
     /// In the definition's order.
     pub values: Vec<BatchFit>,
 }
@@ -323,7 +326,11 @@ impl BatchTarget {
                     )
                 })
         };
-        let id = typed(&schema.batch_id, batch_id, "バッチの識別")?;
+        let fit = |column: BatchType, tag: &str| BatchFit {
+            column,
+            tag: tags.get(tag).cloned().unwrap_or_default(),
+        };
+        let id = fit(typed(&schema.batch_id, batch_id, "バッチの識別")?, batch_id);
         let fields: HashMap<&str, &DbCommandField> = schema
             .values
             .iter()
@@ -336,10 +343,8 @@ impl BatchTarget {
                 let field = fields.get(name).ok_or_else(|| {
                     format!("DB Command「{command}」に、計測値「{name}」はありません")
                 })?;
-                Ok(BatchFit {
-                    column: typed(field, &column.tag, &format!("計測値「{name}」"))?,
-                    tag: tags.get(&column.tag).cloned().unwrap_or_default(),
-                })
+                let column_type = typed(field, &column.tag, &format!("計測値「{name}」"))?;
+                Ok(fit(column_type, &column.tag))
             })
             .collect::<Result<_, String>>()?;
         // The Hub takes no record with a value missing, not even a null one.
@@ -364,6 +369,23 @@ impl BatchTarget {
         })
     }
 
+    /// Whether the tags are still of the types the columns were checked
+    /// against. Other changes of the Hub's tags do not matter.
+    pub(super) fn has_types(
+        &self,
+        batch_id: &str,
+        columns: &[BatchColumn],
+        now: &HashMap<String, String>,
+    ) -> bool {
+        let same = |tag: &str, fit: &BatchFit| now.get(tag) == Some(&fit.tag);
+        same(batch_id, &self.batch_id)
+            && columns.len() == self.values.len()
+            && columns
+                .iter()
+                .zip(&self.values)
+                .all(|(column, fit)| same(&column.tag, fit))
+    }
+
     /// What the ledger keeps of `request`, made from `batch_id`.
     pub(super) fn entry(
         &self,
@@ -380,7 +402,7 @@ impl BatchTarget {
             command: command.to_owned(),
             contract_version: request.contract_version.clone(),
             record_name: request.record_name.clone(),
-            batch_id: sent_id(batch_id, self.batch_id),
+            batch_id: sent_id(batch_id, self.batch_id.column),
             values: values.collect(),
         }
     }
@@ -400,7 +422,7 @@ impl BatchTarget {
             contract_version: self.contract_version.clone(),
             correlation_id: run_id.to_owned(),
             record_name: self.record_name.clone(),
-            batch_id: self.batch_id.batch_id(batch_id).ok_or(None)?,
+            batch_id: self.batch_id.column.batch_id(batch_id).ok_or(None)?,
             triggered_at: at
                 .ok_or(None)?
                 .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),

@@ -676,3 +676,38 @@ fn a_record_that_cannot_be_shortened_is_still_used() {
     assert_eq!(ledger.runs(99).unwrap().len(), 2);
     insert(&ledger, "after").unwrap();
 }
+
+/// The refusal is kept when its run is not, and only for its revision.
+#[test]
+fn a_changed_command_is_known_after_its_run_is_deleted() {
+    let dir = Dir::new();
+    let mut ledger = dir.open();
+    ledger
+        .begin_execution(&run("r1", "a", 1), "hub-1", &tags("REQ"))
+        .unwrap();
+    let revision = run("r1", "a", 1).revision;
+    assert!(!ledger.contract_changed("a", revision).unwrap());
+    let reason = Some(BATCH_CONTRACT_CHANGED);
+    ledger
+        .finish_execution("REQ", "r1", RunOutcome::Failed, 0, reason)
+        .unwrap();
+    ledger
+        .conn()
+        .unwrap()
+        .execute_batch("DELETE FROM executions;")
+        .unwrap();
+    // Another automation goes on.
+    for i in 0..20 {
+        let id = format!("other{i}");
+        ledger
+            .insert_run(&run(&id, "b", 2), RunOutcome::Succeeded, None)
+            .unwrap();
+    }
+    prune_runs(ledger.conn().unwrap(), 8).unwrap();
+    assert_eq!(ledger.run_outcome("r1").unwrap(), None);
+    drop(ledger);
+    let ledger = dir.open();
+    assert!(ledger.contract_changed("a", revision).unwrap());
+    assert!(!ledger.contract_changed("a", revision + 1).unwrap());
+    assert!(!ledger.contract_changed("b", revision).unwrap());
+}

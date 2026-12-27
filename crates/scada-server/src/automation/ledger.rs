@@ -11,6 +11,8 @@
 //!   [`RUNS_KEPT`] are kept ([`prune_runs`]).
 //! - `stopped`: the stopped automations (§4.10), by id and, for handshake
 //!   ones, also by request tag.
+//! - `batch_halts`: the batch records whose DB Command is not the one of the
+//!   revision any more (§4.5): kept however many runs follow;
 //! - `batches`: what a batch record (§4.5) was about to send, by run: kept
 //!   to compare with the database when its answer is not known. The values
 //!   of a recorded one are dropped, as the database has them.
@@ -673,6 +675,14 @@ impl Ledger {
             )
             .map_err(|e| record_failed(&e))?;
         }
+        if reason == Some(BATCH_CONTRACT_CHANGED) {
+            tx.execute(
+                "INSERT OR REPLACE INTO batch_halts (automation_id, revision) \
+                 SELECT automation_id, revision FROM runs WHERE id = ?1",
+                [run_id],
+            )
+            .map_err(|e| record_failed(&e))?;
+        }
         tx.commit().map_err(|e| record_failed(&e))
     }
 
@@ -923,9 +933,9 @@ impl Ledger {
     ) -> Result<bool, ServerError> {
         self.conn()?
             .query_row(
-                "SELECT EXISTS (SELECT 1 FROM runs WHERE automation_id = ?1 AND revision = ?2 \
-                 AND outcome = 'failed' AND reason = ?3)",
-                params![automation_id, ms(revision), BATCH_CONTRACT_CHANGED],
+                "SELECT EXISTS (SELECT 1 FROM batch_halts \
+                 WHERE automation_id = ?1 AND revision = ?2)",
+                params![automation_id, ms(revision)],
                 |row| row.get(0),
             )
             .map_err(|e| record_failed(&e))
@@ -1507,6 +1517,10 @@ fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
     // Not a change of the form: a server without it opens the ledger too.
     conn.execute_batch(&format!(
         "CREATE INDEX IF NOT EXISTS runs_results ON runs (automation_id, seq) WHERE {RESULTS};
+         CREATE TABLE IF NOT EXISTS batch_halts (
+             automation_id TEXT PRIMARY KEY,
+             revision INTEGER NOT NULL
+         );
          CREATE TABLE IF NOT EXISTS batches (
              run_id TEXT PRIMARY KEY,
              command TEXT NOT NULL,

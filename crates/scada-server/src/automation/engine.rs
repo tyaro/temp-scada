@@ -42,7 +42,7 @@ use tokio::time::Instant;
 
 use self::handshake::{Open, StepEnd, Watching};
 use super::batch::{self, BatchPlan};
-use super::batch_db::{self, BATCH_CONTRACT_CHANGED, BATCH_VALUE_NOT_FIT};
+use super::batch_db::{self, BATCH_CONTRACT_CHANGED, BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT};
 use super::definition::{Action, Automation, BatchColumn, Constant, Definition, Source, Trigger};
 use super::ledger::{
     now_ms, NewRun, OpenExecution, RunOutcome, StoppedAutomation, RUN_INTERRUPTED,
@@ -894,6 +894,9 @@ impl Run {
         };
         if !same_hub(Some(&read.hub_id), read.generation) {
             return Err(ErrorCode::HubChanged.as_str().into());
+        }
+        if !target.has_types(batch_id, columns, &read.types) {
+            return Err(BATCH_TAG_TYPE_CHANGED.into());
         }
         let (batch_id, values) = plan.take(&read.values)?;
         let request = target.request(&self.id, &batch_id, self.triggered_at_ms, &values);

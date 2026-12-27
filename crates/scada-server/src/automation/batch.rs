@@ -15,7 +15,7 @@ use banto_tagclient::{ErrorKind, ReadValue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::batch_db::BATCH_VALUE_NOT_FIT;
+use super::batch_db::{BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT};
 use super::definition::BatchColumn;
 use super::engine::SOURCE_NOT_GOOD;
 use crate::error::ErrorCode;
@@ -203,7 +203,13 @@ const TAG_KINDS: [ErrorKind; 7] = [
 
 /// Whether the reason says that the tags' values could not be used.
 pub(super) fn is_of_the_values(reason: &str) -> bool {
-    [BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT, BATCH_VALUE_NOT_FIT].contains(&reason)
+    [
+        BATCH_ID_CHANGED,
+        BATCH_ID_NOT_EXACT,
+        BATCH_TAG_TYPE_CHANGED,
+        BATCH_VALUE_NOT_FIT,
+    ]
+    .contains(&reason)
         || TAG_KINDS.iter().any(|kind| kind.as_str() == reason)
 }
 

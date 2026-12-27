@@ -430,7 +430,7 @@ async fn the_ledger_keeps_what_is_sent() {
     let target = BatchTarget {
         contract_version: "v-1".into(),
         record_name: "line_a".into(),
-        batch_id: BatchType::Int64,
+        batch_id: fit(BatchType::Int64, "i64"),
         values: columns.map(|(fit, _)| fit).into(),
     };
     let id = BatchId::Int(42);

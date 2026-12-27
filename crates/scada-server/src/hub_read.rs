@@ -29,6 +29,7 @@
 //!   older query (pinned to an older place) changes nothing.
 //! - One query reads all its steps at one place ([`HubReader::pinned`]).
 
+use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -853,6 +854,8 @@ pub(crate) struct GroupsRead {
     pub hub_id: String,
     pub generation: u64,
     pub values: Vec<Vec<ReadValue>>,
+    /// The types of the catalog's tags while they were read, by name.
+    pub types: HashMap<String, String>,
 }
 
 /// Why [`read_groups`] answered nothing.
@@ -900,8 +903,7 @@ pub(crate) async fn read_groups(
             Ok(read) => read,
             Err(_) => Err(HubReadError::Unreachable("timeout".into())),
         };
-        read.map(|catalog| (catalog.revision, catalog.run_id))
-            .map_err(|error| read_failed(shared, epoch, seq, &error))
+        read.map_err(|error| read_failed(shared, epoch, seq, &error))
     };
     let first = status().await;
     let together = first.as_ref().is_ok_and(HubStatus::supports_read_together);
@@ -928,13 +930,19 @@ pub(crate) async fn read_groups(
     if !same_hub_id(&before.0, &after.0) || before.1 != after.1 {
         return Err(hub_changed().into());
     }
-    if settings_before != settings_after {
+    let place = |catalog: &CatalogSnapshot| (catalog.revision, catalog.run_id);
+    if place(&settings_before) != place(&settings_after) {
         return Err(GroupsFailed::SettingsChanged);
     }
     Ok(GroupsRead {
         hub_id: after.0,
         generation: after.1,
         values,
+        types: settings_after
+            .tags
+            .into_iter()
+            .map(|tag| (tag.external_name, tag.data_type))
+            .collect(),
     })
 }
 
