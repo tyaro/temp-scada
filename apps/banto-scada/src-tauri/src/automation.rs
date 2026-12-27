@@ -117,7 +117,7 @@ pub enum BatchTryAnswer {
 }
 
 /// One trial at a time: each reads up to 256 tags of the PLC.
-static BATCH_TRIALS: Semaphore = Semaphore::const_new(1);
+pub(crate) static BATCH_TRIALS: Semaphore = Semaphore::const_new(1);
 
 /// All of `from`; `None` over `limit`, of which no more than one byte is read.
 fn read_within(from: impl Read, limit: u64) -> Option<Vec<u8>> {
@@ -279,6 +279,10 @@ pub async fn server_automations_saved(
 }
 
 /// `project_digest` is the file's the screen showed the automation of.
+///
+/// The file and the Admin's session are checked once it is this trial's turn,
+/// so that nothing is read for a session or a Project of before the wait, and
+/// the session again before the answer.
 #[tauri::command]
 pub async fn server_automation_batch_try(
     mode: State<'_, AppMode>,
@@ -290,7 +294,8 @@ pub async fn server_automation_batch_try(
     automation_id: String,
 ) -> Result<BatchTryAnswer, Guarded<ServerError>> {
     mode.require_editor().map_err(Guarded::Mode)?;
-    SettingsAdmin::server(&auth).await?;
+    let admin = SettingsAdmin::server(&auth).await?;
+    let _turn = BATCH_TRIALS.acquire().await;
     let text = match saved_of(&files, file_id).await {
         Ok((text, saved)) if saved.project_digest == project_digest => text,
         Ok(_) => {
@@ -300,15 +305,16 @@ pub async fn server_automation_batch_try(
         }
         Err(reason) => return Ok(BatchTryAnswer::Refused { reason }),
     };
-    let _turn = BATCH_TRIALS.acquire().await;
     let trying = server
-        .with_core(|core| Ok(core.try_automation_batch(text, automation_id)))
-        .await
-        .map_err(Guarded::Inner)?;
-    Ok(match trying.await {
+        .change_core(&admin, |core| {
+            Ok(core.try_automation_batch(text, automation_id))
+        })
+        .await?;
+    let answer = match trying.await {
         Ok(trial) => BatchTryAnswer::Tried { trial },
         Err(error) => BatchTryAnswer::Rejected { error },
-    })
+    };
+    admin.hold(async { Ok(answer) }).await
 }
 
 /// `revision` is the applied one the screen showed, 0 without any: the user
