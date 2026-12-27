@@ -240,12 +240,15 @@ describe("automation form", () => {
     ).toThrow("バッチの識別には");
   });
 
-  it("keeps the values of a batch record the field cannot write", () => {
-    const values = [{ column: "speed", tag: "PLC\tIN" }];
-    const odd = { ...batch, action: { ...batch.action, values } } as Automation;
-    expect(change({ name: "別の名前" }, odd)).toMatchObject({
-      automation: { name: "別の名前", action: { values } },
-    });
+  it("opens no batch record whose tag names would break the lines of the field", () => {
+    const open = (tag: string) => {
+      const values = [{ column: "speed", tag }];
+      const automation = { ...batch, action: { ...batch.action, values } };
+      parseProject(JSON.stringify({ ...sample, automations: [automation] }));
+    };
+    expect(() => open(" PLC IN ")).not.toThrow();
+    for (const tag of ["A\tB", "A\t", "\tA", "A\nb B", "A\r\nb B", "A\r"])
+      expect(() => open(tag), JSON.stringify(tag)).toThrow();
   });
 
   it("drops the fields that are not shown", () => {

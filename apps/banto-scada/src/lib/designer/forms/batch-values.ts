@@ -2,7 +2,7 @@
  * バッチ記録の「記録する値」の欄（S10b B4-1）。1 行に列の名前とタグを書く。256 行まで
  * あるので、表計算の 2 列をそのまま貼れるように、書き出しはタブ区切り。読むときは、
  * 名前の後のタブ・カンマ・空白で区切る。タグの外部名は前後の空白も名前の一部なので、
- * 削らない。この欄で書けない名前（タブ・改行を含む）は、別の名前に変えずに断る。
+ * 削らない。タブと改行を含む名前は schema（`alarmTag`）が断るので、区切りと混ざらない。
  */
 export interface BatchValue {
   column: string;
@@ -34,28 +34,6 @@ export function appendBatchValue(text: string, value: BatchValue): string {
   return `${kept}${kept ? "\n" : ""}${batchValuesText([value])}`;
 }
 
-/**
- * 編集した欄を読む。`before` は編集の前の値。書き換えていなければそのまま返す。改行を
- * 含むタグの名前は欄では 2 行に割れるので、その列の行が残っている間は断る。
- */
-export function editedBatchValues(
-  text: string,
-  before: readonly BatchValue[],
-): BatchValue[] {
-  const lines = (value: string) => value.replace(/\r\n?/g, "\n");
-  if (lines(text) === lines(batchValuesText(before))) return [...before];
-  const values = parseBatchValues(text);
-  const broken = before.find(
-    ({ column, tag }) =>
-      /[\r\n]/.test(tag) && values.some((value) => value.column === column),
-  );
-  if (broken)
-    throw new Error(
-      `列 ${broken.column} のタグの名前は改行を含むため、ここでは書けません。この行を消して適用してから、書き直してください`,
-    );
-  return values;
-}
-
 export function parseBatchValues(text: string): BatchValue[] {
   const values: BatchValue[] = [];
   const lines = new Map<string, number>();
@@ -68,7 +46,7 @@ export function parseBatchValues(text: string): BatchValue[] {
       throw new Error(`${at}に、列の名前とタグを並べて書いてください`);
     if (tag.includes("\t"))
       throw new Error(
-        `${at}に、列の名前とタグのほかの値かタブがあります（タブを含むタグの名前は、ここでは書けません）`,
+        `${at}に、列の名前とタグのほかの値かタブがあります（タグの名前にタブは使えません）`,
       );
     if ([...tag].length > MAX_TAG)
       throw new Error(`${at}のタグは ${MAX_TAG} 文字までにしてください`);

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   appendBatchValue,
   batchValuesText,
-  editedBatchValues,
   MAX_BATCH_VALUES,
   parseBatchValues,
 } from "./batch-values";
@@ -67,39 +66,12 @@ describe("記録する値の欄", () => {
   });
 
   it("足しても、書いてあるタグの名前を変えない", () => {
-    for (const tag of ["A ", " A", "A\u3000", "A\u00a0 ", "A\u2028"])
+    for (const tag of ["A ", " A", "A\u3000", "A\u00a0 ", "A\u2028", "\vA\f"])
       for (const end of ["", "\n", "\n \n"]) {
         const before = [{ column: "a", tag }];
         const added = { column: "b", tag };
         const text = appendBatchValue(batchValuesText(before) + end, added);
-        expect(editedBatchValues(text, before)).toEqual([...before, added]);
+        expect(parseBatchValues(text)).toEqual([...before, added]);
       }
-  });
-
-  it("書けないタグの名前は、変えなければ残し、別の名前にはしない", () => {
-    const added = { column: "z", tag: "Z" };
-    for (const tag of [
-      "A\t",
-      "\tA",
-      "A\tB",
-      "A\nb B",
-      "A\r\nb B",
-      "A\n",
-      "A\nB",
-    ]) {
-      const before = [{ column: "a", tag }];
-      // textarea は改行を \n にそろえる。
-      const text = batchValuesText(before).replace(/\r\n?/g, "\n");
-      expect(editedBatchValues(text, before)).toEqual(before);
-      expect(
-        () => editedBatchValues(appendBatchValue(text, added), before),
-        JSON.stringify(tag),
-      ).toThrow();
-      expect(editedBatchValues("z\tZ", before)).toEqual([added]);
-      if (/\t/.test(tag))
-        expect(() =>
-          editedBatchValues(appendBatchValue("", { column: "a", tag }), []),
-        ).toThrow("タブ");
-    }
   });
 });

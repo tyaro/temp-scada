@@ -5,7 +5,7 @@ import {
   type AutomationHandshake,
   type AutomationTrigger,
 } from "../../automations";
-import { batchValuesText, editedBatchValues, hubName } from "./batch-values";
+import { batchValuesText, hubName, parseBatchValues } from "./batch-values";
 
 type Fields = Pick<FormData, "get">;
 const text = (data: Fields, key: string) => String(data.get(key) ?? "").trim();
@@ -75,15 +75,12 @@ function handshakeOf(data: Fields): AutomationHandshake {
   };
 }
 
-function batchRecordOf(data: Fields, base: Automation): Automation["action"] {
+function batchRecordOf(data: Fields): Automation["action"] {
   return {
     kind: "batchRecord",
     command: hubName(text(data, "command"), "DB Command の名前"),
     batchId: requiredTag(data, "batchId", "バッチの識別のタグ"),
-    values: editedBatchValues(
-      String(data.get("batchValues") ?? ""),
-      base.action.kind === "batchRecord" ? base.action.values : [],
-    ),
+    values: parseBatchValues(String(data.get("batchValues") ?? "")),
   };
 }
 
@@ -92,7 +89,7 @@ function actionOf(data: Fields, base: Automation): Automation["action"] {
   // 画面の切替（D 段）はまだここで作れない。ある定義は、ほかの処理に替えない限りそのまま残す。
   if (base.action.kind === "showScreen" && kind === "showScreen")
     return base.action;
-  if (kind === "batchRecord") return batchRecordOf(data, base);
+  if (kind === "batchRecord") return batchRecordOf(data);
   const target = requiredTag(data, "target", "書込先のタグ");
   const value = (() => {
     switch (text(data, "valueKind")) {
