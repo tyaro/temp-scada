@@ -10,6 +10,7 @@
   import { triggerText } from "../../native/automation/automations";
   import type { createDraftGuard } from "./drafts.svelte";
   import { automationFormValues } from "./forms/automation-form";
+  import { appendBatchValue, MAX_BATCH_VALUES } from "./forms/batch-values";
 
   /** 作業タブ「自動の処理」（S10b A3-3）。一覧で追加・複製・削除・有効の切替、選んだ行を詳細で編集する。 */
   let {
@@ -98,7 +99,33 @@
     });
   }
   function choose(id: string) {
-    if (id !== selectedId) guard(() => (selectedId = id));
+    if (id !== selectedId)
+      guard(() => {
+        selectedId = id;
+        addColumn = "";
+        addTag = "";
+      });
+  }
+  let valuesArea = $state<HTMLTextAreaElement>();
+  let addColumn = $state("");
+  let addTag = $state("");
+  /** 「記録する値」の末尾へ 1 行足す。欄への入力と同じく、変更の適用で確定する。 */
+  function addValue() {
+    if (!valuesArea || !addColumn.trim() || !addTag.trim()) return;
+    valuesArea.value = appendBatchValue(valuesArea.value, {
+      column: addColumn.trim(),
+      tag: addTag,
+    });
+    valuesArea.dispatchEvent(new Event("input", { bubbles: true }));
+    valuesArea.scrollTop = valuesArea.scrollHeight;
+    addColumn = "";
+    addTag = "";
+  }
+  function addKey(event: KeyboardEvent) {
+    if (event.key !== "Enter") return;
+    // Enter でフォームごと適用しない。
+    event.preventDefault();
+    if (!event.isComposing && event.keyCode !== 229) addValue();
   }
   // IME の変換中は、確定の Enter や submit で適用しない。
   let composing = false;
@@ -121,9 +148,8 @@
 <div class="automation-settings">
   <div class="list">
     <p class="hint">
-      PLC の合図や時刻に応じて、画面を閉じていても server
-      がタグへ書き込みます。編集と保存だけでは動かず、「server
-      へ適用」で動き始めます。
+      PLC の合図や時刻に応じて、画面を閉じていても server がタグへ書き込むか、DB
+      に記録します。編集と保存だけでは動かず、「server へ適用」で動き始めます。
     </p>
     <div class="actions" role="group" aria-label="自動の処理の追加">
       <button disabled={disabled || full} onclick={add}>処理を追加</button>
@@ -341,33 +367,101 @@
           </fieldset>
           <fieldset>
             <legend>処理</legend>
-            {#if row.action.kind !== "write"}
-              <label class="banto-field banto-field--stacked"
-                ><span class="banto-field-label">すること</span><select
-                  class="banto-field-control"
-                  name="action"
-                  aria-label="すること"
-                  {disabled}
-                  ><option value={row.action.kind}
-                    >{row.action.kind === "showScreen"
-                      ? "画面の切替"
-                      : "バッチ記録"}</option
-                  ><option value="write">タグへ書き込む</option></select
-                ></label
-              >
-
+            <label class="banto-field banto-field--stacked"
+              ><span class="banto-field-label">すること</span><select
+                class="banto-field-control"
+                name="action"
+                aria-label="すること"
+                {disabled}
+                ><option value="write">タグへ書き込む</option><option
+                  value="batchRecord">バッチ記録（DB に 1 行残す）</option
+                >{#if row.action.kind === "showScreen"}<option
+                    value="showScreen">画面の切替</option
+                  >{/if}</select
+              ></label
+            >
+            <p class="hint when-screen">
+              画面の切替は、この版の server
+              では実行できません（合図が来ると、失敗として記録します）。
+            </p>
+            <div class="when-batch">
               <p class="hint">
-                {#if row.action.kind === "showScreen"}
-                  画面の切替は、この版の server
-                  では実行できません（合図が来ると、失敗として記録します）。
-                {:else}
-                  バッチ記録は、この版ではまだ使えません。この処理があると「server
-                  へ適用」が断られます。
-                {/if}
+                要求の合図を受けたら、server がタグを読み直し、Hub の DB Command
+                で 1 行保存してから完了を返します。合図は「bit
+                の立ち上がり」、完了は「返す」にしてください。PLC
+                は、値とバッチの識別を置いてから要求を立て、応答まで変えないでください。
               </p>
-            {:else}
-              <input type="hidden" name="action" value="write" />
-            {/if}
+              <label class="banto-field banto-field--stacked"
+                ><span class="banto-field-label">DB Command の名前</span><input
+                  class="banto-field-control"
+                  name="command"
+                  maxlength="63"
+                  spellcheck="false"
+                  autocomplete="off"
+                  placeholder="batch_log"
+                  {disabled}
+                /></label
+              >
+              <label class="banto-field banto-field--stacked"
+                ><span class="banto-field-label">バッチの識別のタグ</span><input
+                  class="banto-field-control"
+                  name="batchId"
+                  list={listId}
+                  data-explicit-apply
+                  maxlength="1024"
+                  spellcheck="false"
+                  {disabled}
+                /></label
+              >
+              <p class="hint">
+                番号か文字列のタグです。同じバッチの記録は 1
+                回だけなので、番号は使い回さないでください。
+              </p>
+              <label class="banto-field banto-field--stacked"
+                ><span class="banto-field-label">記録する値</span><textarea
+                  class="banto-field-control values"
+                  name="batchValues"
+                  data-explicit-apply
+                  rows="8"
+                  spellcheck="false"
+                  wrap="off"
+                  {disabled}
+                  bind:this={valuesArea}></textarea></label
+              >
+              <p class="hint">
+                1 行に「列の名前」と「タグ」を並べます（{MAX_BATCH_VALUES}
+                行まで）。表計算の 2 列をそのまま貼れます。列の名前は DB Command の計測値の名前で、過不足なく書きます。
+              </p>
+              <div class="add-value" role="group" aria-label="記録する値の追加">
+                <input
+                  aria-label="足す列の名前"
+                  placeholder="列の名前"
+                  data-immediate
+                  maxlength="63"
+                  spellcheck="false"
+                  autocomplete="off"
+                  {disabled}
+                  bind:value={addColumn}
+                  onkeydown={addKey}
+                />
+                <input
+                  aria-label="足すタグ"
+                  placeholder="タグ"
+                  list={listId}
+                  data-immediate
+                  maxlength="1024"
+                  spellcheck="false"
+                  {disabled}
+                  bind:value={addTag}
+                  onkeydown={addKey}
+                />
+                <button
+                  type="button"
+                  disabled={disabled || !addColumn.trim() || !addTag.trim()}
+                  onclick={addValue}>1 行足す</button
+                >
+              </div>
+            </div>
             <div class="when-write">
               <label class="banto-field banto-field--stacked"
                 ><span class="banto-field-label">書込先のタグ</span><input
@@ -483,12 +577,34 @@
     .when-rising,
   form:not(:has([name="handshake"] option[value="yes"]:checked))
     .when-handshake,
-  form:has([name="action"] option[value="showScreen"]:checked) .when-write,
-  form:has([name="action"] option[value="batchRecord"]:checked) .when-write,
+  form:not(:has([name="action"] option[value="write"]:checked)) .when-write,
+  form:not(:has([name="action"] option[value="batchRecord"]:checked))
+    .when-batch,
+  form:not(:has([name="action"] option[value="showScreen"]:checked))
+    .when-screen,
   form:not(:has([name="valueKind"] option[value="number"]:checked))
     .when-number,
   form:not(:has([name="valueKind"] option[value="tag"]:checked)) .when-source {
     display: none;
+  }
+  .values {
+    font-family: Consolas, ui-monospace, monospace;
+    font-size: 13px;
+    tab-size: 24;
+    resize: vertical;
+  }
+  .add-value input {
+    min-width: 0;
+    padding: 6px 10px;
+    border: 1px solid var(--banto-border);
+    border-radius: 6px;
+    background: var(--banto-surface);
+    color: var(--banto-text);
+    font: inherit;
+    font-size: 13px;
+  }
+  fieldset .add-value {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   }
   fieldset {
     border: 1px solid var(--banto-border);

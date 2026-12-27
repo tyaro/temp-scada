@@ -312,6 +312,71 @@ for (const theme of ["light", "dark"] as const)
     await expect(status).toContainText("未登録");
   });
 
+for (const theme of ["light", "dark"] as const)
+  test(`a batch record is made from an automation, pasted and added to, and saved (${theme})`, async ({
+    page,
+  }) => {
+    await open(page, [REQUEST]);
+    await chooseTheme(page, theme);
+    await table(page)
+      .getByRole("button", { name: "受付 を選ぶ", exact: true })
+      .click();
+    const form = details(page);
+    const field = (name: string) => form.getByLabel(name, { exact: true });
+    const submit = form.getByRole("button", {
+      name: "処理の変更を適用",
+      exact: true,
+    });
+    await expect(field("DB Command の名前")).toBeHidden();
+    await field("すること").selectOption("batchRecord");
+    await expect(field("書込先のタグ")).toBeHidden();
+    await field("DB Command の名前").fill("batch_log");
+    await field("バッチの識別のタグ").fill("PLC.LOT");
+    const values = field("記録する値");
+    await values.fill("speed\tPLC.SPEED\ntemp");
+    // 直す行を言い、入力はそのまま残る。
+    await submit.click();
+    await expect(page.getByTestId("project-status")).toContainText(
+      "記録する値の 2 行目に",
+    );
+    await expect(values).toHaveValue("speed\tPLC.SPEED\ntemp");
+    // タグの名前の末尾の空白は、足しても名前の一部のまま。
+    await values.fill("speed\tPLC.SPEED ");
+    // 1 行ずつも足せる。Enter でフォームごと適用しない。
+    await field("足す列の名前").fill("temp");
+    await field("足すタグ").fill("PLC.TEMP");
+    await field("足すタグ").press("Enter");
+    await expect(values).toHaveValue("speed\tPLC.SPEED \ntemp\tPLC.TEMP");
+    await expect(field("足す列の名前")).toHaveValue("");
+    await values.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: test.info().outputPath(`batch-form-${theme}.png`),
+    });
+    await submit.click();
+    await save(page);
+    expect(await state(page, "saved.automations[0].action")).toEqual({
+      kind: "batchRecord",
+      command: "batch_log",
+      batchId: "PLC.LOT",
+      values: [
+        { column: "speed", tag: "PLC.SPEED " },
+        { column: "temp", tag: "PLC.TEMP" },
+      ],
+    });
+
+    // 要る合図を外すと断る。書込みへも戻せる。
+    await field("完了を PLC に返すか").selectOption("no");
+    await submit.click();
+    await expect(page.getByTestId("project-status")).toContainText(
+      "バッチ記録では、合図を",
+    );
+    await field("すること").selectOption("write");
+    await field("書込先のタグ").fill("PLC.OUT");
+    await submit.click();
+    await save(page);
+    expect(await state(page, "saved.automations[0].action.kind")).toBe("write");
+  });
+
 test("refusals are told apart from a lost answer, and nothing is sent again by itself", async ({
   page,
 }) => {
@@ -517,7 +582,9 @@ test("a batch record is kept as it is while its other fields are edited", async 
     "batchRecord",
   );
   await expect(form.getByLabel("書込先のタグ", { exact: true })).toBeHidden();
-  await expect(form).toContainText("バッチ記録は、この版ではまだ使えません");
+  await expect(form.getByLabel("記録する値", { exact: true })).toHaveValue(
+    "speed\tPLC.A",
+  );
   await form.getByLabel("名前", { exact: true }).fill("ロットの記録");
   await form
     .getByRole("button", { name: "処理の変更を適用", exact: true })

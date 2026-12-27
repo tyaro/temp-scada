@@ -196,6 +196,61 @@ describe("automation form", () => {
       automation,
       tags,
     );
+  it("makes a batch record of a write, and a write of a batch record", () => {
+    const fields = {
+      action: "batchRecord",
+      command: "batch_log",
+      batchId: "PLC.BATCH",
+      batchValues: "speed\tPLC.IN",
+    };
+    const made = change(fields);
+    expect(made).toEqual({
+      type: "update-automation",
+      automation: { ...batch, action: batch.action },
+    });
+    const back = change({ action: "write", target: "PLC.OUT" }, batch);
+    expect(back).toMatchObject({
+      automation: { action: { kind: "write", target: "PLC.OUT" } },
+    });
+
+    // The signal it needs is said before anything of the hidden fields.
+    for (const [key, value] of [
+      ["handshake", "no"],
+      ["trigger", "period"],
+    ])
+      expect(() =>
+        change({ ...fields, periodMs: "1000", [key]: value }),
+      ).toThrow("完了を PLC に「返す」");
+    for (const [key, value, message] of [
+      ["command", "", "DB Command の名前を入力"],
+      ["command", "Batch-Log", "DB Command の名前は、英小文字"],
+      ["batchId", " ", "バッチの識別のタグを入力"],
+      ["batchValues", "speed", "記録する値の 1 行目"],
+    ])
+      expect(() => change({ ...fields, [key]: value })).toThrow(message);
+    expect(() =>
+      change(fields, handshake, [
+        ...["PLC.REQ", "PLC.DONE", "PLC.NG", "PLC.BATCH"].map((name) => ({
+          externalName: name,
+          type: "bit",
+        })),
+        { externalName: "PLC.ERR", type: "i16" },
+        { externalName: "PLC.IN", type: "f32" },
+      ]),
+    ).toThrow("バッチの識別には");
+  });
+
+  it("opens no batch record whose tag names would break the lines of the field", () => {
+    const open = (tag: string) => {
+      const values = [{ column: "speed", tag }];
+      const automation = { ...batch, action: { ...batch.action, values } };
+      parseProject(JSON.stringify({ ...sample, automations: [automation] }));
+    };
+    expect(() => open(" PLC IN ")).not.toThrow();
+    for (const tag of ["A\tB", "A\t", "\tA", "A\nb B", "A\r\nb B", "A\r"])
+      expect(() => open(tag), JSON.stringify(tag)).toThrow();
+  });
+
   it("drops the fields that are not shown", () => {
     const { handshake: _, ...rest } = handshake;
     expect(change({ trigger: "period", periodMs: "1000" })).toEqual({
