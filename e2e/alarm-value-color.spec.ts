@@ -343,6 +343,8 @@ for (const theme of ["light", "dark"] as const) {
   test(`the pair and the outline follow the screen background in ${theme}`, async ({
     page,
   }) => {
+    // アプリを 4 回開き直すので、CI では 20〜30 秒かかる。
+    test.setTimeout(90_000);
     const withBackground = (background: string) => {
       const project = structuredClone(sample);
       project.screens[1].background = background;
