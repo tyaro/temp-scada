@@ -22,7 +22,7 @@ use crate::api::{
     ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse, WriterStatus,
 };
 use crate::automation::apply::{AutomationApplyError, AutomationsApplied, PreparedAutomations};
-use crate::automation::batch::BatchRecorder;
+use crate::automation::batch_db::BatchRecorder;
 use crate::automation::ledger::{
     AppliedDefinition, BatchRow, OpenExecution, RunRecord, StoppedAutomation,
 };

@@ -9,13 +9,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use banto_tagclient::{ErrorKind, ReadValue, TagClientConnectionState};
+use banto_tagclient::{
+    DbBatchId, DbCommandRequest, DbCommandSchema, DbExecuteOutcome, DbNotSentReason,
+    DbUnknownReason, DbValue, ErrorKind, ReadValue, TagClientConnectionState,
+};
 use scada_server::{
-    AutomationApplyError, BatchAnswer, BatchEntry, BatchFuture, BatchId, BatchRecorder, BatchRow,
-    ExecutionLease, ExecutionState, HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter,
+    AutomationApplyError, BatchFuture, BatchId, BatchRecorder, BatchRow, ExecutionLease,
+    ExecutionState, HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter, MaySend,
     ReadTogetherError, RunOutcome, RunRecord, ServerCore, WriteValue, AUTOMATION_DB,
-    BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT, HUB_SETTINGS_CHANGED, RUN_INTERRUPTED,
-    UNSUPPORTED_ACTION,
+    BATCH_ANSWER_LOST, BATCH_DUPLICATE, BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT, BATCH_VALUE_NOT_FIT,
+    HUB_SETTINGS_CHANGED, RUN_INTERRUPTED, UNSUPPORTED_ACTION,
 };
 use serde_json::{json, Value};
 use support::reader::{catalog_json, status_json, MockReader};
@@ -33,15 +36,20 @@ fn status(hub_id: &str) -> banto_tagclient::HubStatus {
     serde_json::from_value(status).unwrap()
 }
 
+type Change = fn(&Plant);
+
 /// The Hub, the PLC behind it and the database.
 #[derive(Clone)]
 struct Plant {
     reader: MockReader,
     writes: Arc<Mutex<Vec<String>>>,
-    entries: Arc<Mutex<Vec<BatchEntry>>>,
-    answer: Arc<Mutex<BatchAnswer>>,
+    entries: Arc<Mutex<Vec<DbCommandRequest>>>,
+    schema: Arc<Mutex<DbCommandSchema>>,
+    answer: Arc<Mutex<DbExecuteOutcome>>,
     /// Holds the answer of the database.
     hold: Arc<Mutex<Option<Arc<Semaphore>>>>,
+    /// What changes while the next record waits for its connection.
+    connect: Arc<Mutex<Option<Change>>>,
 }
 
 fn good(tag: &str) -> ReadValue {
@@ -75,8 +83,10 @@ impl Plant {
             reader,
             writes: Arc::default(),
             entries: Arc::default(),
-            answer: Arc::new(Mutex::new(BatchAnswer::Recorded)),
+            schema: Arc::new(Mutex::new(schema())),
+            answer: Arc::new(Mutex::new(DbExecuteOutcome::Success)),
             hold: Arc::default(),
+            connect: Arc::default(),
         };
         plant.read_as(|_, _, tags| all_good(tags));
         for bit in ["REQ", "DONE", "NG"] {
@@ -119,7 +129,7 @@ impl Plant {
     }
 
     /// What the database was sent since the last call.
-    fn entries(&self) -> Vec<BatchEntry> {
+    fn entries(&self) -> Vec<DbCommandRequest> {
         std::mem::take(&mut *self.entries.lock().unwrap())
     }
 
@@ -160,12 +170,55 @@ impl HubWriter for Plant {
     }
 }
 
+/// The DB Command: its values are of the type `float32`.
+fn schema() -> DbCommandSchema {
+    let field = |name: Option<String>, data_type: &str| json!({ "name": name, "type": data_type, "nullable": false });
+    let values: Vec<Value> = (0..COLUMNS)
+        .map(|i| field(Some(format!("c{i}")), "float32"))
+        .collect();
+    serde_json::from_value(json!({
+        "name": "batch_log", "contractVersion": "v-1", "recordName": "line_a",
+        "batchId": field(None, "int16"), "values": values,
+        "operations": ["schema", "execute"],
+    }))
+    .unwrap()
+}
+
 impl BatchRecorder for Plant {
-    fn record(&self, entry: BatchEntry) -> BatchFuture {
-        self.entries.lock().unwrap().push(entry);
-        let answer = self.answer.lock().unwrap().clone();
-        let hold = self.hold.lock().unwrap().clone();
+    fn hub_id(&self) -> &str {
+        HUB_A
+    }
+
+    fn schema<'a>(
+        &'a self,
+        command: &'a str,
+    ) -> BatchFuture<'a, Result<DbCommandSchema, ErrorKind>> {
+        assert_eq!(command, "batch_log");
+        let schema = self.schema.lock().unwrap().clone();
+        Box::pin(async { Ok(schema) })
+    }
+
+    fn record<'a>(
+        &'a self,
+        command: &'a str,
+        request: &'a DbCommandRequest,
+        may_send: MaySend<'a>,
+    ) -> BatchFuture<'a, DbExecuteOutcome> {
+        assert_eq!(command, "batch_log");
         Box::pin(async move {
+            // The wait for the connection.
+            let connect = self.connect.lock().unwrap().take();
+            if let Some(change) = connect {
+                change(self);
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            if !may_send().await {
+                let reason = DbNotSentReason::Cancelled;
+                return DbExecuteOutcome::NotSent { reason };
+            }
+            self.entries.lock().unwrap().push(request.clone());
+            let answer = self.answer.lock().unwrap().clone();
+            let hold = self.hold.lock().unwrap().clone();
             if let Some(hold) = hold {
                 hold.acquire().await.unwrap().forget();
             }
@@ -234,20 +287,22 @@ async fn a_batch_is_read_in_groups_recorded_and_answered() {
 
         let (run, batch) = last(&core);
         let entry = plant.entries().pop().expect("sent");
-        assert_eq!(entry.run_id, run.id);
-        assert_eq!(entry.command, "batch_log");
-        assert_eq!(entry.batch_id, BatchId::Int(42));
-        assert_eq!(entry.triggered_at_ms, run.triggered_at_ms);
-        assert_eq!(entry.hub_id, HUB_A);
+        assert_eq!(entry.correlation_id, run.id);
+        assert_eq!(entry.contract_version, "v-1");
+        assert_eq!(entry.record_name, "line_a");
+        assert!(entry.batch_id == DbBatchId::int16(42));
         assert_eq!(entry.values.len(), COLUMNS);
         for (i, value) in entry.values.iter().enumerate() {
-            assert_eq!(value.column, format!("c{i}"));
-            assert_eq!(value.value, WriteValue::Num(i as f64));
+            assert!(value == &(format!("c{i}"), DbValue::Float32(i as f32)));
         }
         assert_eq!(plant.writes(), ["DONE=1"]);
         assert_eq!((run.outcome, run.writes), (RunOutcome::Succeeded, 0));
         let batch = batch.expect("stored");
         assert_eq!(batch.batch_id, BatchId::Int(42));
+        assert_eq!(
+            (batch.contract_version, batch.record_name),
+            ("v-1".into(), "line_a".into())
+        );
         assert!(batch.sent_at_ms.is_some());
         // The database has them.
         assert_eq!(batch.values, None);
@@ -263,10 +318,6 @@ async fn a_batch_is_read_in_groups_recorded_and_answered() {
 async fn what_was_sent_is_kept_when_it_was_not_recorded_or_is_not_known() {
     let (profile, plant) = (TempProfile::new(), Plant::new());
     let core = plant.running(&profile).await;
-    let reason = || "db".to_owned();
-    *plant.answer.lock().unwrap() = BatchAnswer::NotRecorded { reason: reason() };
-    plant.set("REQ", 1.0).await;
-    assert_eq!(plant.writes(), ["ERR=3", "NG=1"]);
     let kept = |core: &ServerCore| {
         let (run, batch) = last(core);
         let batch = batch.expect("stored");
@@ -274,11 +325,23 @@ async fn what_was_sent_is_kept_when_it_was_not_recorded_or_is_not_known() {
         assert_eq!(batch.values.map(|v| v.len()), Some(COLUMNS));
         (run.outcome, run.reason)
     };
-    assert_eq!(kept(&core), (RunOutcome::Failed, Some(reason())));
-    plant.set("REQ", 0.0).await;
-    plant.writes();
+    let code = "contract_changed".to_owned();
+    for (answer, error_code, reason) in [
+        (DbExecuteOutcome::Failed { code }, 3, "db_contract_changed"),
+        (DbExecuteOutcome::Duplicate, 6, BATCH_DUPLICATE),
+    ] {
+        *plant.answer.lock().unwrap() = answer;
+        plant.set("REQ", 1.0).await;
+        assert_eq!(plant.writes(), [format!("ERR={error_code}"), "NG=1".into()]);
+        assert_eq!(kept(&core), (RunOutcome::Failed, Some(reason.into())));
+        plant.set("REQ", 0.0).await;
+        plant.writes();
+    }
 
-    *plant.answer.lock().unwrap() = BatchAnswer::Unknown { reason: reason() };
+    *plant.answer.lock().unwrap() = DbExecuteOutcome::Unknown {
+        reason: DbUnknownReason::ConnectionLost,
+        code: None,
+    };
     plant.entries();
     plant.set("REQ", 1.0).await;
     // Neither `done` nor `ng`, and not sent again.
@@ -286,7 +349,8 @@ async fn what_was_sent_is_kept_when_it_was_not_recorded_or_is_not_known() {
     assert!(plant.writes().is_empty());
     assert_eq!(plant.entries().len(), 1);
     assert_eq!(state(&core), Some(ExecutionState::Uncertain));
-    assert_eq!(kept(&core), (RunOutcome::Uncertain, Some(reason())));
+    let lost = Some(BATCH_ANSWER_LOST.to_owned());
+    assert_eq!(kept(&core), (RunOutcome::Uncertain, lost));
     plant.set("REQ", 0.0).await;
     assert_eq!(state(&core), None);
 }
@@ -444,6 +508,78 @@ async fn a_request_lost_while_reading_is_not_recorded() {
     }
 }
 
+/// The same while the record waits for its connection.
+#[tokio::test(start_paused = true)]
+async fn a_request_lost_while_connecting_is_not_recorded() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    *plant.connect.lock().unwrap() = Some(|plant| {
+        plant.put("REQ", 0.0);
+    });
+    plant.set("REQ", 1.0).await;
+    let (run, batch) = last(&core);
+    assert_eq!(run.reason.as_deref(), Some("request_withdrawn"));
+    assert_eq!(run.outcome, RunOutcome::Failed);
+    assert!(batch.expect("stored").values.is_some());
+    assert!(plant.entries().is_empty());
+    assert!(plant.writes().is_empty());
+    assert_eq!(state(&core), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_value_its_column_does_not_hold_is_not_recorded() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    for (tag, value) in [("LOT", 40_000.0), ("V70", 1e300)] {
+        plant.read_as(move |_, _, tags| {
+            let read = |t: &String| {
+                if t == tag {
+                    ReadValue::Num(value)
+                } else {
+                    good(t)
+                }
+            };
+            Ok(tags.iter().map(read).collect())
+        });
+        plant.set("REQ", 1.0).await;
+        let (run, batch) = last(&core);
+        assert_eq!(run.reason.as_deref(), Some(BATCH_VALUE_NOT_FIT));
+        assert_eq!(batch, None);
+        assert_eq!(plant.writes(), ["ERR=2", "NG=1"]);
+        plant.set("REQ", 0.0).await;
+        plant.writes();
+    }
+    assert!(plant.entries().is_empty());
+}
+
+/// What the apply fixed stays, also over a restart, whatever the DB Command
+/// is now; the next apply takes that.
+#[tokio::test(start_paused = true)]
+async fn the_version_of_the_apply_is_the_one_sent() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    plant.running(&profile).await.stop();
+    plant.schema.lock().unwrap().contract_version = "v-2".into();
+    let core = plant.start(&profile);
+    resubscribed().await;
+    plant.set("REQ", 1.0).await;
+    assert_eq!(plant.entries()[0].contract_version, "v-1");
+    plant.set("REQ", 0.0).await;
+
+    plant.schema.lock().unwrap().values.pop();
+    match apply(&core).await.unwrap_err() {
+        AutomationApplyError::Invalid { message } => {
+            assert!(message.contains("「c99」"), "{message}")
+        }
+        other => panic!("{other}"),
+    }
+    *plant.schema.lock().unwrap() = schema();
+    plant.schema.lock().unwrap().contract_version = "v-2".into();
+    apply(&core).await.unwrap();
+    resubscribed().await;
+    plant.set("REQ", 1.0).await;
+    assert_eq!(plant.entries()[0].contract_version, "v-2");
+}
+
 #[tokio::test(start_paused = true)]
 async fn nothing_is_sent_that_could_not_be_stored() {
     let (profile, plant) = (TempProfile::new(), Plant::new());
@@ -546,7 +682,10 @@ async fn a_change_while_the_ledger_waits_is_not_missed() {
             let batch = core.automation_batch(&run.id).unwrap().expect("stored");
             assert!(batch.sent_at_ms.is_some());
             assert!(batch.values.is_some());
-            assert!(plant.entries().iter().all(|entry| entry.run_id != run.id));
+            assert!(plant
+                .entries()
+                .iter()
+                .all(|entry| entry.correlation_id != run.id));
             assert!(!plant.writes().contains(&"NG=1".to_owned()));
             core.stop();
         });

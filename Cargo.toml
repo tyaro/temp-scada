@@ -13,8 +13,8 @@ publish = false
 serde_json = { version = "1", features = ["float_roundtrip"] }
 jsonschema = { version = "0.33", default-features = false }
 
-# banto-industrial v0.3.0-alpha.12 (e9429228).
+# banto-industrial main b6853f8c (v0.3.0-alpha.12 and the DB Command client, #1692).
 # Same rev in crates/scada-host and apps/banto-scada/src-tauri.
-banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "e9429228c5a0dcf433c9955a5a1474aba5cbbc2c" }
+banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "b6853f8c9dd6d305047165d7f9b982b2367559ab" }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt", "net", "sync", "time", "io-util"] }

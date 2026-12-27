@@ -28,6 +28,8 @@ impl Drop for Dir {
     }
 }
 
+static NO_TARGETS: super::BatchTargets = super::BatchTargets::new();
+
 fn definition(automations: &Value) -> NewDefinition<'_> {
     NewDefinition {
         applied_by: "管理者",
@@ -35,6 +37,7 @@ fn definition(automations: &Value) -> NewDefinition<'_> {
         project_id: "p1",
         project_digest: "sha256:0",
         automations,
+        batch_targets: &NO_TARGETS,
         zero_first: &[],
     }
 }
@@ -554,11 +557,10 @@ fn a_batch_is_stored_once_sent_once_and_goes_with_its_run() {
     let mut ledger = dir.open();
     let entry = |run_id: &str| BatchEntry {
         run_id: run_id.into(),
-        hub_id: "hub-1".into(),
-        hub_generation: 1,
         command: "batch_log".into(),
+        contract_version: "v-1".into(),
+        record_name: "line_a".into(),
         batch_id: BatchId::Text("12".into()),
-        triggered_at_ms: 1,
         values: vec![BatchValue {
             column: "a".into(),
             value: crate::relay::WriteValue::Num(0.1 + 0.2),
@@ -575,6 +577,10 @@ fn a_batch_is_stored_once_sent_once_and_goes_with_its_run() {
     drop(ledger);
     let mut ledger = dir.open();
     let row = ledger.batch("r1").unwrap().unwrap();
+    assert_eq!(
+        (row.contract_version.as_str(), row.record_name.as_str()),
+        ("v-1", "line_a")
+    );
     // A text stays one, and a number the same.
     assert_eq!(row.batch_id, BatchId::Text("12".into()));
     assert_eq!(row.values, Some(entry("r1").values));

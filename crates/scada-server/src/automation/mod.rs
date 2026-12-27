@@ -5,6 +5,7 @@
 
 pub(crate) mod apply;
 pub(crate) mod batch;
+pub(crate) mod batch_db;
 mod definition;
 pub(crate) mod engine;
 pub(crate) mod ledger;
@@ -23,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
-use batch::BatchRecorder;
+use batch_db::BatchRecorder;
 use definition::Definition;
 use engine::{ExecutionLease, SoleServer};
 use ledger::{now_ms, ExecutionState, Ledger, StoppedAutomation};
@@ -37,7 +38,7 @@ pub(crate) struct AutomationSide {
     revision: watch::Sender<u64>,
     lease: Mutex<Arc<dyn ExecutionLease>>,
     engine: Mutex<EngineSlot>,
-    // Where batch records go (stage B); none refuses such a definition.
+    // Where batch records go (§4.5); none refuses such a definition.
     recorder: Mutex<Option<Arc<dyn BatchRecorder>>>,
     // When each automation was resumed last, by id. Changed and read only
     // with the ledger locked. One with a handshake goes by `zero_first`.
