@@ -5,7 +5,7 @@ import {
   type AutomationHandshake,
   type AutomationTrigger,
 } from "../../automations";
-import { batchValuesText, hubName, parseBatchValues } from "./batch-values";
+import { batchValuesText, editedBatchValues, hubName } from "./batch-values";
 
 type Fields = Pick<FormData, "get">;
 const text = (data: Fields, key: string) => String(data.get(key) ?? "").trim();
@@ -76,18 +76,14 @@ function handshakeOf(data: Fields): AutomationHandshake {
 }
 
 function batchRecordOf(data: Fields, base: Automation): Automation["action"] {
-  const raw = String(data.get("batchValues") ?? "");
-  const before =
-    base.action.kind === "batchRecord" ? base.action.values : undefined;
   return {
     kind: "batchRecord",
     command: hubName(text(data, "command"), "DB Command の名前"),
     batchId: requiredTag(data, "batchId", "バッチの識別のタグ"),
-    // 欄で書けないタグの名前（タブを含むなど）も、変えていなければ残す。
-    values:
-      before && raw === batchValuesText(before)
-        ? before
-        : parseBatchValues(raw),
+    values: editedBatchValues(
+      String(data.get("batchValues") ?? ""),
+      base.action.kind === "batchRecord" ? base.action.values : [],
+    ),
   };
 }
 

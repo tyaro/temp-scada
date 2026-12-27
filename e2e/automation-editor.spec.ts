@@ -340,12 +340,13 @@ for (const theme of ["light", "dark"] as const)
       "記録する値の 2 行目に",
     );
     await expect(values).toHaveValue("speed\tPLC.SPEED\ntemp");
-    await values.fill("speed\tPLC.SPEED");
+    // タグの名前の末尾の空白は、足しても名前の一部のまま。
+    await values.fill("speed\tPLC.SPEED ");
     // 1 行ずつも足せる。Enter でフォームごと適用しない。
     await field("足す列の名前").fill("temp");
     await field("足すタグ").fill("PLC.TEMP");
     await field("足すタグ").press("Enter");
-    await expect(values).toHaveValue("speed\tPLC.SPEED\ntemp\tPLC.TEMP");
+    await expect(values).toHaveValue("speed\tPLC.SPEED \ntemp\tPLC.TEMP");
     await expect(field("足す列の名前")).toHaveValue("");
     await values.scrollIntoViewIfNeeded();
     await page.screenshot({
@@ -358,7 +359,7 @@ for (const theme of ["light", "dark"] as const)
       command: "batch_log",
       batchId: "PLC.LOT",
       values: [
-        { column: "speed", tag: "PLC.SPEED" },
+        { column: "speed", tag: "PLC.SPEED " },
         { column: "temp", tag: "PLC.TEMP" },
       ],
     });
