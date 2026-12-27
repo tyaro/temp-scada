@@ -4,7 +4,7 @@ import type { Project } from "./project";
 /**
  * Project 直下の `automations`（server の自動の処理の定義）の純関数。
  * 仕様: docs/design/runtime/server-automation.md §4.1・§4.2（S10b A1）
- * 形は schema（A 段で作らない `batchRecord`・`recipeWrite` も schema が断る）、
+ * 形は schema（まだ作らない `recipeWrite` も schema が断る）、
  * 重複・付け先・上限・参照はここと Rust（crates/scada-model/src/automations.rs）の同じ規則・同じ順・同じ文言。
  * 共通の契約: examples/automation-cases.json
  */
@@ -30,6 +30,15 @@ export type AutomationAction =
       screenId: string;
       terminals: "all" | string[];
       expiresMs?: number;
+    }
+  | {
+      kind: "batchRecord";
+      /** Hub の DB Command の名前。版と記録の名前は適用のときに Hub から取る。 */
+      command: string;
+      /** バッチの識別（番号・文字列）のタグの外部名。 */
+      batchId: string;
+      /** DB Command の計測値の名前と、そこへ入れるタグ。1〜256 件。 */
+      values: { column: string; tag: string }[];
     };
 export interface Automation {
   id: string;
@@ -74,10 +83,24 @@ export function newAutomation(
   };
 }
 const PLACEHOLDER_TRIGGER = "TAG.TRIGGER";
+/** どの処理の合図・ハンドシェイク・書込先にも使われていない仮の名前。 */
+function unusedTag(automations: readonly Automation[], base: string): string {
+  const used = new Set(
+    automations.flatMap((row) => [
+      triggerTag(row),
+      writeTarget(row),
+      ...handshakeTags(row),
+    ]),
+  );
+  let tag = base;
+  for (let n = 2; used.has(tag); n++) tag = `${base}${n}`;
+  return tag;
+}
 
 /**
  * 複製。有効なまま同じ書込みが 2 つ動かないように無効で作る。ハンドシェイクの要求・
  * 応答のタグは 2 つの処理で使えないので、合図を仮の名前に戻してハンドシェイクを外す。
+ * バッチ記録はハンドシェイクが要るので、外さずに要求・完了を仮の名前にする。
  */
 export function duplicateAutomation(
   automations: readonly Automation[],
@@ -93,7 +116,16 @@ export function duplicateAutomation(
     ),
     enabled: false,
   };
-  if (copy.handshake) {
+  if (copy.handshake && copy.action.kind === "batchRecord") {
+    copy.trigger = {
+      kind: "risingEdge",
+      tag: unusedTag(automations, "TAG.REQUEST"),
+    };
+    copy.handshake = {
+      done: unusedTag(automations, "TAG.DONE"),
+      requestOffTimeoutMs: copy.handshake.requestOffTimeoutMs,
+    };
+  } else if (copy.handshake) {
     delete copy.handshake;
     copy.trigger = { kind: "risingEdge", tag: PLACEHOLDER_TRIGGER };
   }
@@ -158,6 +190,16 @@ export function validateAutomations(
       throw new Error("画面の切替の処理にはハンドシェイクを付けられません");
     if (action.kind === "showScreen" && !screens.has(action.screenId))
       throw new Error("表示の要求の画面が見つかりません");
+    if (action.kind === "batchRecord") {
+      if (!automation.handshake)
+        throw new Error("バッチ記録の処理にはハンドシェイクが必要です");
+      const columns = new Set<string>();
+      for (const { column } of action.values) {
+        if (columns.has(column))
+          throw new Error(`バッチ記録の列が重複しています: ${column}`);
+        columns.add(column);
+      }
+    }
   }
   automations.forEach((automation, index) => {
     const others = automations.filter((_, other) => other !== index);
@@ -273,6 +315,14 @@ export function validateAutomationTypes(
         );
     }
     const action = automation.action;
+    if (action.kind === "batchRecord") {
+      const dataType = lookup(action.batchId);
+      if (dataType !== "string" && !Object.hasOwn(INTEGER_RANGES, dataType))
+        throw new Error(
+          "バッチの識別には整数型（i16〜u64）か文字列のタグを指定してください",
+        );
+      for (const value of action.values) lookup(value.tag);
+    }
     if (action.kind !== "write") continue;
     const targetType = lookup(action.target);
     if ("constant" in action.value) {
@@ -306,6 +356,10 @@ export function checkKnownAutomationTypes(
   if (action.kind === "write") {
     used.add(action.target);
     if ("tag" in action.value) used.add(action.value.tag);
+  }
+  if (action.kind === "batchRecord") {
+    used.add(action.batchId);
+    for (const value of action.values) used.add(value.tag);
   }
   if ([...used].every((tag) => catalog.has(tag)))
     validateAutomationTypes([automation], catalog);

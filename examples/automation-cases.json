@@ -266,8 +266,351 @@
       "warnings": []
     },
     {
-      "name": "batchRecord is not built in stage A",
+      "name": "batch record",
+      "expect": "valid",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "batch record with one value and only done",
+      "expect": "valid",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "v0",
+                "tag": "PLC.V0"
+              }
+            ]
+          }
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "one tag in two columns of a batch record",
+      "expect": "valid",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "a",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "b",
+                "tag": "PLC.A"
+              }
+            ]
+          }
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "batch record without values",
       "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch record without the batch id",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch record without the command",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch record command with a capital letter",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "Batch",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch record command over 63 characters",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch record column that is not a public name",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "回転数",
+                "tag": "PLC.A"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch record with a contract version",
+      "expect": "schema",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ],
+            "contractVersion": "1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch record without a handshake",
+      "expect": "error",
       "automations": [
         {
           "id": "0199f900-0000-7000-8000-000000000001",
@@ -279,14 +622,146 @@
           },
           "action": {
             "kind": "batchRecord",
-            "recordName": "lot",
-            "tags": ["PLC.A"]
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
           }
         }
-      ]
+      ],
+      "error": "バッチ記録の処理にはハンドシェイクが必要です"
     },
     {
-      "name": "recipeWrite is not built in stage A",
+      "name": "batch record on a timer",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "timer",
+            "at": "06:00"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": "バッチ記録の処理にはハンドシェイクが必要です"
+    },
+    {
+      "name": "column used twice in a batch record",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "speed",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": "バッチ記録の列が重複しています: speed"
+    },
+    {
+      "name": "write to the ng of a batch record",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000002",
+          "name": "処理2",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.X"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.NG",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "書込先にハンドシェイクの要求・done・ng・errorCode のタグは使えません"
+    },
+    {
+      "name": "recipeWrite is not built yet",
       "expect": "schema",
       "automations": [
         {
@@ -921,8 +1396,14 @@
           "id": "0199f900-0000-7000-8000-000000000001",
           "name": "処理1",
           "enabled": true,
-          "trigger": { "kind": "risingEdge", "tag": "PLC.A" },
-          "handshake": { "done": "PLC.DONE", "requestOffTimeoutMs": 30000 },
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.A"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000
+          },
           "action": {
             "kind": "showScreen",
             "screenId": "0199f200-0000-7000-8000-000000000002",
@@ -940,11 +1421,16 @@
           "id": "0199f900-0000-7000-8000-000000000001",
           "name": "処理1",
           "enabled": true,
-          "trigger": { "kind": "timer", "periodMs": 500.0 },
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 500.0
+          },
           "action": {
             "kind": "write",
             "target": "PLC.OUT",
-            "value": { "constant": 0 }
+            "value": {
+              "constant": 0
+            }
           }
         }
       ],
@@ -958,13 +1444,20 @@
           "id": "0199f900-0000-7000-8000-000000000001",
           "name": "処理1",
           "enabled": true,
-          "trigger": { "kind": "timer", "periodMs": 30000 },
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 30000
+          },
           "action": {
             "kind": "write",
             "target": "PLC.OUT",
-            "value": { "constant": 0 }
+            "value": {
+              "constant": 0
+            }
           },
-          "limit": { "perMinute": 1.0 }
+          "limit": {
+            "perMinute": 1.0
+          }
         }
       ],
       "error": "タイマの周期では 1 分に 2 回起動し、上限の 1 回を超えます"
@@ -977,13 +1470,20 @@
           "id": "0199f900-0000-7000-8000-000000000001",
           "name": "処理1",
           "enabled": true,
-          "trigger": { "kind": "timer", "periodMs": 60000.0 },
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 60000.0
+          },
           "action": {
             "kind": "write",
             "target": "PLC.OUT",
-            "value": { "constant": 0 }
+            "value": {
+              "constant": 0
+            }
           },
-          "limit": { "perMinute": 1.0 }
+          "limit": {
+            "perMinute": 1.0
+          }
         }
       ],
       "warnings": []
@@ -996,11 +1496,16 @@
           "id": "0199f900-0000-7000-8000-000000000001",
           "name": "処理1",
           "enabled": true,
-          "trigger": { "kind": "timer", "periodMs": 1e2 },
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 100.0
+          },
           "action": {
             "kind": "write",
             "target": "PLC.OUT",
-            "value": { "constant": 0 }
+            "value": {
+              "constant": 0
+            }
           }
         }
       ],
@@ -1014,11 +1519,16 @@
           "id": "0199f900-0000-7000-8000-000000000001",
           "name": "処理1",
           "enabled": true,
-          "trigger": { "kind": "timer", "periodMs": 1e3 },
+          "trigger": {
+            "kind": "timer",
+            "periodMs": 1000.0
+          },
           "action": {
             "kind": "write",
             "target": "PLC.OUT",
-            "value": { "constant": 0 }
+            "value": {
+              "constant": 0
+            }
           }
         }
       ],
@@ -2380,6 +2890,274 @@
         }
       ],
       "error": "カタログにタグがありません: PLC.NOPE"
+    },
+    {
+      "name": "batch record with a string batch id",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.LOT": "string",
+        "PLC.A": "f32",
+        "PLC.B": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": null
+    },
+    {
+      "name": "batch record with an integer batch id",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.LOT": "u32",
+        "PLC.A": "bit",
+        "PLC.B": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": null
+    },
+    {
+      "name": "batch id on a float",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.LOT": "f64",
+        "PLC.A": "f32",
+        "PLC.B": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": "バッチの識別には整数型（i16〜u64）か文字列のタグを指定してください"
+    },
+    {
+      "name": "batch id on a bit",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.LOT": "bit",
+        "PLC.A": "f32",
+        "PLC.B": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": "バッチの識別には整数型（i16〜u64）か文字列のタグを指定してください"
+    },
+    {
+      "name": "batch id missing from the catalog",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.A": "f32",
+        "PLC.B": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": "カタログにタグがありません: PLC.LOT"
+    },
+    {
+      "name": "batch value missing from the catalog",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.LOT": "string",
+        "PLC.A": "f32"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": "カタログにタグがありません: PLC.B"
     }
   ]
 }

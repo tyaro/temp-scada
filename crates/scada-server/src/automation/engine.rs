@@ -790,7 +790,7 @@ impl Run {
             .ok_or_else(|| ErrorCode::Internal.as_str().to_owned())?;
         match &automation.action {
             Action::Write { target, value } => self.write(automation, target, value).await,
-            Action::ShowScreen {} => Err(UNSUPPORTED_ACTION.into()),
+            Action::ShowScreen {} | Action::BatchRecord {} => Err(UNSUPPORTED_ACTION.into()),
         }
     }
 

@@ -1479,6 +1479,30 @@
               },
               "required": ["kind", "screenId", "terminals"],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": { "const": "batchRecord" },
+                "command": { "$ref": "#/$defs/hubDbName" },
+                "batchId": { "$ref": "#/$defs/automationTag" },
+                "values": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 256,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "column": { "$ref": "#/$defs/hubDbName" },
+                      "tag": { "$ref": "#/$defs/automationTag" }
+                    },
+                    "required": ["column", "tag"],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": ["kind", "command", "batchId", "values"],
+              "additionalProperties": false
             }
           ]
         },
@@ -1494,6 +1518,7 @@
       "required": ["id", "name", "enabled", "trigger", "action"],
       "additionalProperties": false
     },
+    "hubDbName": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$" },
     "alarmSeverity": { "enum": ["high", "medium", "low"] },
     "alarmMessage": { "$ref": "#/$defs/placementName" },
     "alarmDelay": { "type": "integer", "minimum": 0, "maximum": 600000 },

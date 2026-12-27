@@ -341,22 +341,29 @@
           </fieldset>
           <fieldset>
             <legend>処理</legend>
-            {#if row.action.kind === "showScreen"}
+            {#if row.action.kind !== "write"}
               <label class="banto-field banto-field--stacked"
                 ><span class="banto-field-label">すること</span><select
                   class="banto-field-control"
                   name="action"
                   aria-label="すること"
                   {disabled}
-                  ><option value="showScreen">画面の切替</option><option
-                    value="write">タグへ書き込む</option
-                  ></select
+                  ><option value={row.action.kind}
+                    >{row.action.kind === "showScreen"
+                      ? "画面の切替"
+                      : "バッチ記録"}</option
+                  ><option value="write">タグへ書き込む</option></select
                 ></label
               >
 
               <p class="hint">
-                画面の切替は、この版の server
-                では実行できません（合図が来ると、失敗として記録します）。
+                {#if row.action.kind === "showScreen"}
+                  画面の切替は、この版の server
+                  では実行できません（合図が来ると、失敗として記録します）。
+                {:else}
+                  バッチ記録は、この版ではまだ使えません。この処理があると「server
+                  へ適用」が断られます。
+                {/if}
               </p>
             {:else}
               <input type="hidden" name="action" value="write" />
@@ -477,6 +484,7 @@
   form:not(:has([name="handshake"] option[value="yes"]:checked))
     .when-handshake,
   form:has([name="action"] option[value="showScreen"]:checked) .when-write,
+  form:has([name="action"] option[value="batchRecord"]:checked) .when-write,
   form:not(:has([name="valueKind"] option[value="number"]:checked))
     .when-number,
   form:not(:has([name="valueKind"] option[value="tag"]:checked)) .when-source {

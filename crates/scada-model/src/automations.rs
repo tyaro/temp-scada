@@ -1,10 +1,10 @@
 //! Project 直下の `automations`（server の自動の処理の定義）の検査。
 //! 仕様: docs/design/runtime/server-automation.md §4.1・§4.2（S10b A1）
 //!
-//! 形（必須の欄・外部名の形式・周期と時間の範囲・処理の種類）は schema が受け持つ。A 段で作らない
-//! 処理の種類（`batchRecord`・`recipeWrite`）は schema が断る。ここでは id・名前の重複、
-//! ハンドシェイクの付け先、タイマの周期と上限、表示の要求の画面、ハンドシェイクのタグの共有と
-//! 書込先を確かめる。タグの型は Hub のカタログが要るので [`validate_types`] に分ける（A2 の適用で呼ぶ）。
+//! 形（必須の欄・外部名の形式・周期と時間の範囲・処理の種類）は schema が受け持つ。まだ作らない
+//! 処理の種類（`recipeWrite`）は schema が断る。ここでは id・名前の重複、
+//! ハンドシェイクの付け先、タイマの周期と上限、表示の要求の画面、バッチ記録の列の重複、
+//! ハンドシェイクのタグの共有と書込先を確かめる。タグの型は Hub のカタログが要るので [`validate_types`] に分ける（A2 の適用で呼ぶ）。
 //! TS の `apps/banto-scada/src/lib/automations.ts` と同じ規則・同じ順・同じ文言。
 //! 共通の契約: examples/automation-cases.json
 
@@ -105,6 +105,18 @@ pub(crate) fn validate(project: &Value) -> Result<(), String> {
         {
             return Err("表示の要求の画面が見つかりません".into());
         }
+        if action["kind"] == "batchRecord" {
+            if automation.get("handshake").is_none() {
+                return Err("バッチ記録の処理にはハンドシェイクが必要です".into());
+            }
+            let mut columns = HashSet::new();
+            for value in action["values"].as_array().unwrap() {
+                let column = value["column"].as_str().unwrap();
+                if !columns.insert(column) {
+                    return Err(format!("バッチ記録の列が重複しています: {column}"));
+                }
+            }
+        }
     }
     for (index, automation) in automations.iter().enumerate() {
         let others = automations
@@ -142,6 +154,15 @@ pub(crate) fn validate(project: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// バッチ記録の処理の名前（最初の 1 件）。無効の処理も数える。まだ実行できない server が
+/// 適用を断るのに使う。
+pub fn first_batch_record(project: &Value) -> Option<&str> {
+    list(project)
+        .iter()
+        .find(|automation| automation["action"]["kind"] == "batchRecord")
+        .and_then(|automation| automation["name"].as_str())
 }
 
 /// 書込先が処理の合図のタグになっている組。書込む処理の順、その中は合図にする処理の順。
@@ -259,6 +280,17 @@ pub fn validate_types(project: &Value, catalog: &HashMap<String, String>) -> Res
                 }
             }
         }
+        if action["kind"] == "batchRecord" {
+            let data_type = lookup(action["batchId"].as_str().unwrap())?;
+            if data_type != "string" && integer_range(data_type).is_none() {
+                return Err(
+                    "バッチの識別には整数型（i16〜u64）か文字列のタグを指定してください".into(),
+                );
+            }
+            for value in action["values"].as_array().unwrap() {
+                lookup(value["tag"].as_str().unwrap())?;
+            }
+        }
     }
     Ok(())
 }
@@ -314,6 +346,28 @@ mod tests {
                 other => panic!("{name}: {other}"),
             }
         }
+    }
+
+    #[test]
+    fn a_batch_record_holds_256_values() {
+        let cases = cases();
+        let case = cases["project"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["name"] == "batch record")
+            .unwrap();
+        let parse = |count: usize| {
+            let mut input = base();
+            input["automations"] = case["automations"].clone();
+            input["automations"][0]["action"]["values"] = (0..count)
+                .map(|n| serde_json::json!({ "column": format!("v{n}"), "tag": format!("PLC.V{n}") }))
+                .collect();
+            Project::from_json(&input.to_string())
+        };
+        let project = parse(256).unwrap();
+        assert_eq!(first_batch_record(project.as_value()), Some("処理1"));
+        assert!(parse(257).is_err());
     }
 
     #[test]
