@@ -44,6 +44,10 @@ pub struct AutomationBatch {
     /// This server as the Hub's investigations name it (`sourceId`); the
     /// run's id is the `correlationId`.
     pub source_id: String,
+    /// The Hub it was for, of the definition the run was made under: not the
+    /// one connected now. Absent when that definition cannot be told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_id: Option<String>,
     pub run: RunRecord,
     pub batch: BatchRow,
 }
@@ -73,7 +77,12 @@ pub(crate) fn status(shared: &Shared) -> Result<AutomationStatus, ServerError> {
     // One lock for the whole view, so that its parts are of one moment.
     let ledger = side.lock();
     let applied = ledger.current()?;
-    let open_executions = ledger.open_executions()?;
+    let mut open_executions = ledger.open_executions()?;
+    for open in &mut open_executions {
+        if open.state == crate::ExecutionState::Uncertain && open.batch_sent.is_none() {
+            open.batch_sent = ledger.unsent_batch(open.revision, &open.automation_id)?;
+        }
+    }
     let stopped = ledger.stopped()?;
     let mut standing_requests = Vec::new();
     let mut uncertain_runs = Vec::new();
@@ -86,7 +95,12 @@ pub(crate) fn status(shared: &Shared) -> Result<AutomationStatus, ServerError> {
         }
         let trusted = view.source().is_some() && on_applied_hub == Some(true);
         for automation in &definition.automations {
-            uncertain_runs.extend(ledger.unresolved_run(&automation.id)?);
+            if let Some(mut run) = ledger.unresolved_run(&automation.id)? {
+                if run.batch_sent.is_none() {
+                    run.batch_sent = ledger.unsent_batch(run.revision, &run.automation_id)?;
+                }
+                uncertain_runs.push(run);
+            }
             let Some(request) = automation.request_tag().filter(|_| automation.runs()) else {
                 continue;
             };

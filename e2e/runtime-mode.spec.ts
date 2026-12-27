@@ -5390,7 +5390,11 @@ test.describe("the server's automations (S10b A3-2)", () => {
         reason: "batch_answer_lost",
         batchSent: true,
       };
-      await start(page, { ...quiet(), uncertainRuns: [run] });
+      await start(page, {
+        ...quiet(),
+        hubId: READ_HUB.hubId,
+        uncertainRuns: [run],
+      });
       await page.evaluate(
         ({ run, theme }) => {
           document.documentElement.dataset.theme = theme;
@@ -5398,6 +5402,7 @@ test.describe("the server's automations (S10b A3-2)", () => {
           host.automationRuns = [run, { ...host.automationRuns[1] }];
           host.automationBatches[run.id] = {
             sourceId: "0199f900-0000-7000-8000-0000000000ff",
+            hubId: "5e8a1c7d-2f4b-4a6c-8d9e-1f2a3b4c5d6e",
             run,
             batch: {
               runId: run.id,
@@ -5428,7 +5433,14 @@ test.describe("the server's automations (S10b A3-2)", () => {
       await expect(detail.getByRole("heading").first()).toBeFocused();
       await expect(
         detail.locator("[data-automation-batch-steps] li"),
-      ).toHaveCount(5);
+      ).toHaveCount(6);
+      await expect(detail.locator("[data-automation-batch-hub]")).toHaveText(
+        "5e8a1c7d-2f4b-4a6c-8d9e-1f2a3b4c5d6e",
+      );
+      // Sent to the Hub of before.
+      await expect(
+        detail.locator("[data-automation-batch-other-hub]"),
+      ).toContainText(READ_HUB.hubId);
       await expect(detail.locator("[data-automation-batch-source]")).toHaveText(
         "0199f900-0000-7000-8000-0000000000ff",
       );

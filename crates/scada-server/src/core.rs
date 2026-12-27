@@ -562,9 +562,13 @@ impl ServerCore {
         &self,
         run_id: &str,
     ) -> Result<Option<crate::AutomationBatch>, ServerError> {
-        let kept = self.shared.automation.lock().batch_of_run(run_id)?;
-        Ok(kept.map(|(run, batch)| crate::AutomationBatch {
+        let ledger = self.shared.automation.lock();
+        let Some((run, batch)) = ledger.batch_of_run(run_id)? else {
+            return Ok(None);
+        };
+        Ok(Some(crate::AutomationBatch {
             source_id: self.service_id().to_string(),
+            hub_id: ledger.definition(run.revision)?.map(|made| made.hub_id),
             run,
             batch,
         }))

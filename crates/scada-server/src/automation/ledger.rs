@@ -1086,6 +1086,26 @@ impl Ledger {
         Ok(run.zip(self.batch(run_id)?))
     }
 
+    /// `batch_sent` of a run that stored no batch: `Some(false)` when it was to
+    /// make one, by the definition it ran under (the one in effect may be
+    /// another). It ended before it stored what to send, so nothing was sent.
+    pub(crate) fn unsent_batch(
+        &self,
+        revision: u64,
+        automation_id: &str,
+    ) -> Result<Option<bool>, ServerError> {
+        self.conn()?
+            .query_row(
+                "SELECT 1 FROM definitions d, json_each(d.automations) a \
+                 WHERE d.revision = ?1 AND json_extract(a.value, '$.id') = ?2 \
+                 AND json_extract(a.value, '$.action.kind') = 'batchRecord'",
+                params![ms(revision), automation_id],
+                |_| Ok(false),
+            )
+            .optional()
+            .map_err(|e| record_failed(&e))
+    }
+
     /// The last run of the automation whose writes are not known, unless a
     /// later one succeeded.
     pub(crate) fn unresolved_run(

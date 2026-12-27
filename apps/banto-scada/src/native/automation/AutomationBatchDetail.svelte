@@ -11,6 +11,7 @@
   import {
     batchResultText,
     investigationSteps,
+    otherHubText,
     sentValueText,
     type AutomationBatch,
   } from "./batch-record";
@@ -58,6 +59,16 @@
   onDestroy(() => reader.cancel());
 
   const steps = $derived(shown ? investigationSteps(shown) : []);
+  const otherHub = $derived(
+    shown
+      ? otherHubText(
+          shown,
+          snapshot.kind === "loaded" && !snapshot.stale
+            ? snapshot.status.hubId
+            : undefined,
+        )
+      : null,
+  );
 </script>
 
 <section aria-label="バッチの記録の内容" data-automation-batch={runId}>
@@ -82,10 +93,13 @@
       へ送る値を控える前に終わったか、古い記録として消えています。
     </p>
   {:else}
-    {@const { run, batch, sourceId } = shown}
+    {@const { run, batch, sourceId, hubId } = shown}
     <p data-automation-batch-result>
       <strong>{runOutcomeText(run)}</strong><br />{batchResultText(shown)}
     </p>
+    {#if otherHub}
+      <p class="notice" data-automation-batch-other-hub>{otherHub}</p>
+    {/if}
     {#if steps.length}
       <div class="steps">
         <h4>調べ方（Hub と DB の管理者）</h4>
@@ -95,6 +109,8 @@
       </div>
     {/if}
     <dl>
+      <dt>Hub ID</dt>
+      <dd class="copy" data-automation-batch-hub>{hubId ?? "不明"}</dd>
       <dt>送信元 ID</dt>
       <dd class="copy" data-automation-batch-source>{sourceId}</dd>
       <dt>相関 ID</dt>
@@ -105,7 +121,7 @@
       <dd class="copy">{batch.batchId}</dd>
       <dt>合図の時刻</dt>
       <dd>{timeText(run.triggeredAtMs)}</dd>
-      <dt>送った時刻</dt>
+      <dt>送信直前の印の時刻</dt>
       <dd>
         {batch.sentAtMs === undefined
           ? "送っていません"

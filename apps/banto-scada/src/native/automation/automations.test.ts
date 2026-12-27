@@ -315,22 +315,18 @@ describe("a batch record", () => {
     expect(reported.batch).toEqual({ runId: "run-a", sent: true });
   });
 
-  it("knows a batch that was never sent, with or without its values", () => {
+  it("knows a batch that was never sent", () => {
     const stored = issueOf({
       uncertainRuns: [run("a", { reason: "interrupted", batchSent: false })],
     });
     expect(stored.text).toContain("記録されていません");
     expect(stored.batch?.sent).toBe(false);
-    const before = issueOf({
+    // The server says of which it is, whatever is applied now.
+    const write = issueOf({
       uncertainRuns: [run("a", { reason: "interrupted" })],
     });
-    expect(before.text).toBe(stored.text);
-    expect(before.batch).toBeUndefined();
-    // Of another version it may have been a write.
-    const older = issueOf({
-      uncertainRuns: [run("a", { reason: "interrupted", revision: 0 })],
-    });
-    expect(older.text).toContain("設備の値");
+    expect(write.text).toContain("設備の値");
+    expect(write.batch).toBeUndefined();
   });
 
   it("puts the reasons into words", () => {

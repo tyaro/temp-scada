@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   batchResultText,
   investigationSteps,
+  otherHubText,
   sentValueText,
   type AutomationBatch,
 } from "./batch-record";
@@ -12,6 +13,7 @@ const kept = (
   sentAtMs?: number,
 ): AutomationBatch => ({
   sourceId: "server",
+  hubId: "hub-a",
   run: {
     seq: 1,
     id: "run",
@@ -51,6 +53,18 @@ describe("バッチ記録の控え", () => {
       kept("running", undefined, 2),
     ])
       expect(investigationSteps(other)).toEqual([]);
+  });
+
+  it("送った Hub で調べさせ、別の Hub につながっていれば止める", () => {
+    const lost = kept("uncertain", "batch_answer_lost", 2);
+    expect(investigationSteps(lost).join()).toContain("hub-a");
+    expect(otherHubText(lost, "hub-a")).toBeNull();
+    expect(otherHubText(lost)).toBeNull();
+    expect(otherHubText(lost, "hub-b")).toContain("hub-b");
+    const unknown = { ...lost, hubId: undefined };
+    expect(investigationSteps(unknown)).toEqual([]);
+    expect(otherHubText(unknown, "hub-b")).toContain("分かりません");
+    expect(otherHubText(kept("failed", "db_busy", 2), "hub-b")).toBeNull();
   });
 
   it("重複は、今回送った値と DB の値を分ける", () => {

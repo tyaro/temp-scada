@@ -413,24 +413,6 @@ function resumeOf(
   };
 }
 
-/**
- * 結果不明の実行が、バッチを送ったか。バッチ記録でなければ undefined。控える前に
- * 止まった実行には控えが無いので、同じ版の定義から決める。
- */
-function batchSentOf(
-  status: AutomationStatus,
-  run: { automationId: string; revision: number; batchSent?: boolean },
-): boolean | undefined {
-  if (run.batchSent !== undefined) return run.batchSent;
-  const { applied } = status;
-  const isBatch =
-    applied?.revision === run.revision &&
-    applied.automations.some(
-      (row) => row.id === run.automationId && row.action.kind === "batchRecord",
-    );
-  return isBatch ? false : undefined;
-}
-
 const keptBatch = (runId: string, sent?: boolean) =>
   sent === undefined ? undefined : { runId, sent };
 
@@ -466,7 +448,7 @@ export function automationIssues(status: AutomationStatus): AutomationIssue[] {
       uncertainOpen.add(open.runId);
       const what = resultNotGiven(open)
         ? `${withReason("処理は終わりましたが、完了の応答を PLC に返せたか分かりません", open.reason)}。`
-        : uncertainText(batchSentOf(status, open), open.reason);
+        : uncertainText(open.batchSent, open.reason);
       out.push({
         key: `uncertain:${open.runId}`,
         kind: "uncertain",
@@ -495,7 +477,7 @@ export function automationIssues(status: AutomationStatus): AutomationIssue[] {
         key: `uncertain:${run.id}`,
         kind: "uncertain",
         name: run.automationName,
-        text: `${uncertainText(batchSentOf(status, run), run.reason)}やり直しません。この表示は、この処理が次に成功するまで残ります。`,
+        text: `${uncertainText(run.batchSent, run.reason)}やり直しません。この表示は、この処理が次に成功するまで残ります。`,
         atMs: run.finishedAtMs ?? run.triggeredAtMs,
         batch: keptBatch(run.id, run.batchSent),
       });
