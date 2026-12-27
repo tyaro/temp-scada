@@ -10,6 +10,7 @@ mod connection_admin;
 mod control;
 #[cfg(feature = "committed-day")]
 mod day_schedule;
+mod db_key;
 mod discover;
 mod firewall;
 mod history;
@@ -582,6 +583,8 @@ mod auth_tests;
 
 #[cfg(test)]
 mod automation_tests;
+#[cfg(test)]
+mod db_key_tests;
 
 #[cfg(test)]
 mod recording_tests;
@@ -744,6 +747,9 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             automation::server_automation_cleanup_retry,
             automation::server_automations_saved,
             automation::server_automations_apply,
+            db_key::server_db_key,
+            db_key::server_db_key_register,
+            db_key::server_db_key_delete,
             project::project_open,
             project::project_save,
             alarm::alarm_apply,
@@ -923,12 +929,13 @@ fn run_desktop(
                 }
             }
             app.manage(startup);
-            app.manage(tauri::async_runtime::block_on(
-                operation::OperationState::open(
+            app.manage(
+                tauri::async_runtime::block_on(operation::OperationState::open(
                     local_data_dir(),
                     scada_host::local_write_key_store(),
-                ),
-            ));
+                ))
+                .with_db_keys(scada_host::local_db_key_store()),
+            );
             // S9b-5b: the shared terminal's old write key deleted.
             tauri::async_runtime::block_on(operation::start_server_key(
                 &app.state::<operation::OperationState>(),

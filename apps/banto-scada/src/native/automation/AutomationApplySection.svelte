@@ -10,6 +10,7 @@
     applyErrorMessage,
     comparisonText,
     readErrorText,
+    reappliesBatches,
     savedRefusalText,
     type ApplyDiff,
     type ApplyMessage,
@@ -54,6 +55,7 @@
     hubId: string;
     otherHub: boolean;
     otherProject: boolean;
+    again: boolean;
     diff: ApplyDiff;
     open: number;
   } | null>(null);
@@ -132,6 +134,7 @@
       hubId,
       otherHub: view.status.onAppliedHub === false,
       otherProject: comparison === "otherProject",
+      again: reappliesBatches(view),
       diff: applyDiff(applied?.automations ?? [], saved.automations),
       open: open.length,
     };
@@ -264,6 +267,13 @@
         <p>
           適用先の Hub は、今の定義を適用したときの Hub
           と違います。適用すると、この Hub のタグで動きます。
+        </p>
+      {/if}
+      {#if confirm.again}
+        <p data-automation-confirm-again>
+          処理は適用中のものと同じです。バッチ記録の DB Command
+          の版と列の型を、今の Hub から取り直します。DB
+          の側で変えた内容が正しいことを確かめてから、適用してください。
         </p>
       {/if}
       <dl class="facts">

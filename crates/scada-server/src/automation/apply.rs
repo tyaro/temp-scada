@@ -14,11 +14,12 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::batch_db::{self, BatchTargets};
+use super::batch_db::{self, BatchRecorder, BatchTargets};
 use super::definition::Definition;
 use super::engine::on_hub;
 use super::ledger::{NewDefinition, OpenExecution};
@@ -139,7 +140,17 @@ pub struct PreparedAutomations {
     hub_id: String,
     automations: Value,
     batch_targets: BatchTargets,
+    recorder: Option<CheckedWith>,
     warnings: Vec<AutomationApplyWarning>,
+}
+
+/// What the DB Commands of `batch_targets` were read with.
+struct CheckedWith(Arc<dyn BatchRecorder>);
+
+impl fmt::Debug for CheckedWith {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "CheckedWith({})", self.0.hub_id())
+    }
 }
 
 impl PreparedAutomations {
@@ -190,7 +201,7 @@ pub(crate) async fn prepare(
         .map_err(|error| AutomationApplyError::Ledger { error })?;
     let project = scada_model::Project::from_json(project_json).map_err(invalid)?;
     let value = project.as_value();
-    // Without a recorder (the product has none yet) nothing here
+    // Without a recorder (no key of the Hub's DB Commands) nothing here
     // can store a batch: such a definition is refused whole, even when that
     // automation is off, so that no server answers a request without
     // recording it.
@@ -198,7 +209,7 @@ pub(crate) async fn prepare(
     let recorder = shared.automation.recorder();
     if let Some(name) = batch.filter(|_| recorder.is_none()) {
         return Err(invalid(format!(
-            "バッチ記録の処理は、この版の server ではまだ適用できません: {name}"
+            "バッチ記録の処理「{name}」を適用するには、先に DB 操作専用キーを登録してください"
         )));
     }
     let automations = value
@@ -222,10 +233,10 @@ pub(crate) async fn prepare(
             hub_id: catalog.hub_id.clone(),
         }
     })?;
-    let batch_targets = match recorder {
+    let batch_targets = match &recorder {
         Some(recorder) => {
             let read = Definition::read(&automations).map_err(|error| invalid(error.message))?;
-            batch_db::targets(&*recorder, &catalog.hub_id, &read, &types)
+            batch_db::targets(&**recorder, &catalog.hub_id, &read, &types)
                 .await
                 .map_err(invalid)?
         }
@@ -245,6 +256,9 @@ pub(crate) async fn prepare(
         project_digest: project_digest.to_owned(),
         hub_id: catalog.hub_id,
         automations,
+        recorder: recorder
+            .filter(|_| !batch_targets.is_empty())
+            .map(CheckedWith),
         batch_targets,
         warnings,
     })
@@ -267,6 +281,7 @@ pub(crate) fn store(
         hub_id,
         automations,
         batch_targets,
+        recorder,
         warnings,
     } = prepared;
     let ledger_error = |error| AutomationApplyError::Ledger { error };
@@ -296,17 +311,27 @@ pub(crate) fn store(
                 message: error.message,
             }
         })?;
-    let revision = ledger
-        .append_definition(&NewDefinition {
-            applied_by,
-            hub_id: &hub_id,
-            project_id: &project_id,
-            project_digest: &project_digest,
-            automations: &automations,
-            batch_targets: &batch_targets,
-            zero_first: &zero_first,
-        })
-        .map_err(ledger_error)?;
+    let definition = NewDefinition {
+        applied_by,
+        hub_id: &hub_id,
+        project_id: &project_id,
+        project_digest: &project_digest,
+        automations: &automations,
+        batch_targets: &batch_targets,
+        zero_first: &zero_first,
+    };
+    // The key may be deleted or another one since the DB Commands were read,
+    // and is not while the definition is stored.
+    let stored = match &recorder {
+        Some(CheckedWith(recorder)) => shared
+            .automation
+            .while_recording_with(recorder, || ledger.append_definition(&definition))
+            .ok_or_else(|| AutomationApplyError::Invalid {
+                message: "確かめている間に DB 操作専用キーが変わりました".into(),
+            })?,
+        None => ledger.append_definition(&definition),
+    };
+    let revision = stored.map_err(ledger_error)?;
     shared
         .automation
         .see_off_first(&zero_first, crate::values::published(shared));

@@ -152,7 +152,9 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // `server_automations_apply`, S10b A3).
     // The person's own display language has 2 (`personal_language_get`,
     // `personal_language_set`, #607 L4b).
-    assert_eq!(listed.len(), 143);
+    // The key of the DB Commands has 3 (`server_db_key`,
+    // `server_db_key_register`, `server_db_key_delete`, S10b B3-2).
+    assert_eq!(listed.len(), 146);
     // 段階 3 A5: the enrollment code's commands are neither listed nor
     // handled; a shared terminal registers by a pairing only.
     for gone in ["server_register", "server_enrollment_code_issue"] {
@@ -346,7 +348,8 @@ pub(crate) fn app_with_auth_in(
     let operations = tauri::async_runtime::block_on(operation::OperationState::open(
         Ok::<_, ()>(&dir.0),
         Ok(Arc::new(MemoryWriteKeys::default())),
-    ));
+    ))
+    .with_db_keys(Ok(Arc::new(MemoryWriteKeys::default())));
     let app = commands(mock_builder())
         .manage(operations)
         .manage(StartupProject::load(&mode))
@@ -551,6 +554,9 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
             "server_automations_apply",
             json!({"fileId": 1, "projectDigest": "d", "revision": 0, "hubId": "h"}),
         ),
+        ("server_db_key", json!({})),
+        ("server_db_key_register", json!({"secret": "s"})),
+        ("server_db_key_delete", json!({})),
         ("server_discover_start", json!({})),
         ("server_discover_list", json!({"session": 1})),
         ("server_discover_stop", json!({"session": 1})),

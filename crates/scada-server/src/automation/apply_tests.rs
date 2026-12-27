@@ -237,7 +237,7 @@ async fn a_refused_apply_stores_nothing() {
         AutomationApplyError::Invalid { .. }
     ));
     // A batch record is a valid definition this server cannot carry out
-    // yet: refused beside other automations, and when it is off.
+    // without a key: refused beside other automations, and when it is off.
     for enabled in [true, false] {
         let mut batch = handshake(A1, "REQ", "DONE", "OUT");
         batch["enabled"] = json!(enabled);
@@ -248,7 +248,7 @@ async fn a_refused_apply_stores_nothing() {
         let plain = handshake(A2, "REQ2", "DONE2", "OUT");
         match fixture.apply(json!([plain, batch])).await.unwrap_err() {
             AutomationApplyError::Invalid { message } => assert!(
-                message.starts_with("バッチ記録の処理は、この版の server ではまだ適用できません"),
+                message.ends_with("先に DB 操作専用キーを登録してください"),
                 "{message}"
             ),
             other => panic!("{other}"),

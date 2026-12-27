@@ -166,12 +166,27 @@ export function savedRefusalText(reason: SavedRefusal): string {
   return refusalTexts[reason];
 }
 
+/**
+ * 処理が同じでも適用し直せるか。バッチ記録は、適用のときに Hub から取った DB Command
+ * の版と型に固定されるので、Hub の側が変わったら取り直す。
+ */
+export function reappliesBatches(view: ApplyView): boolean {
+  return (
+    view.saved.kind === "saved" &&
+    applyComparison(view) === "same" &&
+    view.saved.saved.automations.some(
+      (row) => row.action.kind === "batchRecord",
+    )
+  );
+}
+
 /** 適用を押せない理由（押せるなら null）。 */
 export function applyBlocked(view: ApplyView | null): string | null {
   if (!view) return "状態を読めていません";
   if (view.saved.kind === "refused") return savedRefusalText(view.saved.reason);
   const comparison = applyComparison(view);
-  if (comparison === "same") return "適用済みと同じです";
+  if (comparison === "same" && !reappliesBatches(view))
+    return "適用済みと同じです";
   if (comparison === "notApplied" && !view.saved.saved.automations.length)
     return "適用する処理がありません";
   if (!view.status.hubId)

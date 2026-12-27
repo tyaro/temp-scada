@@ -10,6 +10,7 @@ pub mod auth;
 pub mod auth_phase;
 #[cfg(feature = "committed-day")]
 pub mod committed_day;
+pub mod db_key;
 pub mod desktop_auth;
 pub mod desktop_recording;
 mod durable;
@@ -219,11 +220,27 @@ impl BootstrapState for FileState {
 /// The keyring of the write key (operation design §7): its own service,
 /// one entry per registration (`<installation id>/<entry id>`).
 pub fn local_write_key_store() -> Result<Arc<dyn operation_key::WriteKeyStore>, &'static str> {
+    keyring_of(operation_key::WRITE_KEY_SERVICE)
+}
+
+/// The keyring of the key of the Hub's DB Commands ([`db_key`]).
+pub fn local_db_key_store() -> Result<Arc<dyn operation_key::WriteKeyStore>, &'static str> {
+    keyring_of(db_key::DB_KEY_SERVICE)
+}
+
+fn keyring_of(
+    service: &'static str,
+) -> Result<Arc<dyn operation_key::WriteKeyStore>, &'static str> {
     let installation = local_installation_id()?;
-    Ok(Arc::new(WindowsWriteKey { installation }))
+    Ok(Arc::new(WindowsWriteKey {
+        service,
+        installation,
+    }))
 }
 
 struct WindowsWriteKey {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    service: &'static str,
     /// Read only on Windows; elsewhere the store refuses every call.
     #[cfg_attr(not(windows), allow(dead_code))]
     installation: String,
@@ -232,11 +249,8 @@ struct WindowsWriteKey {
 #[cfg(windows)]
 impl WindowsWriteKey {
     fn entry(&self, id: &str) -> Result<keyring::Entry, operation_key::KeyError> {
-        keyring::Entry::new(
-            operation_key::WRITE_KEY_SERVICE,
-            &format!("{}/{id}", self.installation),
-        )
-        .map_err(|_| operation_key::KeyError::KeyStore)
+        keyring::Entry::new(self.service, &format!("{}/{id}", self.installation))
+            .map_err(|_| operation_key::KeyError::KeyStore)
     }
 }
 

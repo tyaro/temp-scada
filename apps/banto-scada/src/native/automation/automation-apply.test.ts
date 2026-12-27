@@ -8,6 +8,7 @@ import {
   applyErrorMessage,
   automationApplyPort,
   readErrorText,
+  reappliesBatches,
   type ApplyView,
   type AutomationApplyError,
 } from "./automation-apply";
@@ -108,6 +109,24 @@ describe("what is applied against what is saved", () => {
     expect(applyBlocked(view(rows, { applied: applied(rows) }))).toBe(
       "適用済みと同じです",
     );
+    // What the apply took of the DB Command may be another by now.
+    const batch = [
+      automation("a", {
+        action: {
+          kind: "batchRecord",
+          command: "batch_log",
+          batchId: "LOT",
+          values: [{ column: "a", tag: "V" }],
+        },
+      }),
+    ];
+    const same = view(batch, { applied: applied(batch) });
+    expect(applyBlocked(same)).toBeNull();
+    expect(reappliesBatches(same)).toBe(true);
+    expect(reappliesBatches(view(batch))).toBe(false);
+    expect(
+      applyBlocked({ ...same, status: { ...same.status, hubId: undefined } }),
+    ).toContain("Hub につながっていない");
     // Removing every automation, and applying for the Hub of now.
     expect(applyBlocked(view([], { applied: applied(rows) }))).toBeNull();
     expect(

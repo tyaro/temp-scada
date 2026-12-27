@@ -122,6 +122,26 @@ impl AutomationSide {
         recorder.clone()
     }
 
+    /// Runs `change` unless `recorder` is not the one to record with any more;
+    /// it stays until the end of `change`. Taken inside the ledger's lock,
+    /// never around it.
+    pub(crate) fn while_recording_with<T>(
+        &self,
+        recorder: &Arc<dyn BatchRecorder>,
+        change: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let now = self.recorder.lock().unwrap_or_else(|e| e.into_inner());
+        now.as_ref()
+            .is_some_and(|now| Arc::ptr_eq(now, recorder))
+            .then(change)
+    }
+
+    /// Whether `recorder` is still the one to record with.
+    pub(crate) fn records_with(&self, recorder: &Arc<dyn BatchRecorder>) -> bool {
+        self.recorder()
+            .is_some_and(|now| Arc::ptr_eq(&now, recorder))
+    }
+
     pub(crate) fn set_recorder(&self, recorder: Option<Arc<dyn BatchRecorder>>) {
         *self.recorder.lock().unwrap_or_else(|e| e.into_inner()) = recorder;
     }

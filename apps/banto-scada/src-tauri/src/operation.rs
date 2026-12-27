@@ -41,6 +41,7 @@
 //! - `operation_history` (O4b) reads the operation history window's rows
 //!   (§9 照会) of the applied Project: read-only, allowed as the view is.
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -62,6 +63,7 @@ use tauri::State;
 use crate::alarm::refusal;
 use crate::app_mode::AppMode;
 use crate::auth::AuthState;
+use crate::db_key::{drop_shared, give_held_recorder, DbKeyStore};
 use crate::runtime::StartupProject;
 use crate::server::{HeldHost, ServerHost};
 use crate::settings_admin::SettingsAdmin;
@@ -87,6 +89,12 @@ const NO_KEY_STORE: &str = "noKeyStore";
 pub struct OperationState {
     log: Mutex<Result<Arc<OperationLog>, &'static str>>,
     keys: Result<Arc<dyn WriteKeyStore>, &'static str>,
+    /// The keyring of the key of the Hub's DB Commands (`crate::db_key`),
+    /// which needs no record. [`Self::key_lock`] is held for it too.
+    db_keys: DbKeyStore,
+    /// Counts the changes of that key, under [`Self::key_lock`]: a
+    /// registration that waited for the Hub does not undo a later one.
+    db_key_changes: AtomicU64,
     /// Held by a registration and a deletion of the write key, so two never
     /// interleave (the previous entry is read, then replaced). Waited for
     /// before the transition lock.
@@ -130,6 +138,8 @@ impl OperationState {
                 Self {
                     log: Mutex::new(Ok(log)),
                     keys,
+                    db_keys: Err(NO_KEY_STORE),
+                    db_key_changes: AtomicU64::new(0),
                     key_lock: tokio::sync::Mutex::new(()),
                     retention_task: Mutex::new(Some(task)),
                     batch: BatchKeeper::new(),
@@ -146,10 +156,36 @@ impl OperationState {
         Self {
             log: Mutex::new(Err(reason)),
             keys: Err(NO_KEY_STORE),
+            db_keys: Err(NO_KEY_STORE),
+            db_key_changes: AtomicU64::new(0),
             key_lock: tokio::sync::Mutex::new(()),
             retention_task: Mutex::new(None),
             batch: BatchKeeper::new(),
         }
+    }
+
+    pub fn with_db_keys(self, db_keys: DbKeyStore) -> Self {
+        if let Err(why) = &db_keys {
+            eprintln!("[banto-scada] the DB Command key store is unavailable ({why})");
+        }
+        Self { db_keys, ..self }
+    }
+
+    pub(crate) fn db_keys(&self) -> &DbKeyStore {
+        &self.db_keys
+    }
+
+    pub(crate) fn db_key_changes(&self) -> u64 {
+        self.db_key_changes.load(Ordering::SeqCst)
+    }
+
+    /// Called with the key lock held, before the key is changed.
+    pub(crate) fn db_key_changing(&self) {
+        self.db_key_changes.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) async fn key_lock(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.key_lock.lock().await
     }
 
     pub(crate) fn batch_keeper(&self) -> &BatchKeeper {
@@ -530,6 +566,10 @@ async fn apply_hub_record_locked(
         }
     }
     held.set_hub_writer(None);
+    // Before the reader: it records only what was read of its own Hub, and a
+    // request seen at the start finds it there.
+    let endpoint = captured.as_ref().map(|c| c.endpoint());
+    give_held_recorder(operations, held, endpoint);
     give_server_reader_from(server, held, captured);
     between.await;
     match operations.log() {
@@ -598,6 +638,9 @@ fn give_server_reader_from(
 /// The writer itself is given with the reader afterwards
 /// ([`apply_hub_record`]), in both modes (PR-E1).
 pub(crate) async fn start_server_key(operations: &OperationState, server: &ServerHost) {
+    if server.is_shared().await {
+        drop_shared(operations);
+    }
     let Ok(log) = operations.log() else {
         return;
     };

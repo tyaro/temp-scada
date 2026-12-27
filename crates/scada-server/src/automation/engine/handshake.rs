@@ -32,7 +32,7 @@ use tokio::time::Instant;
 use super::{on_hub, Engine, Task, NOT_EXECUTING, SOURCE_NOT_GOOD};
 use crate::api::{HubLink, HubLinkState};
 use crate::automation::batch::{is_of_the_values, HUB_SETTINGS_CHANGED};
-use crate::automation::batch_db::BATCH_DUPLICATE;
+use crate::automation::batch_db::{BATCH_DUPLICATE, BATCH_NO_KEY};
 use crate::automation::definition::Definition;
 use crate::automation::ledger::{
     now_ms, CloseNote, ExecutionState, OpenExecution, ResultWrite, RunOutcome, RUN_INTERRUPTED,
@@ -849,7 +849,7 @@ fn error_code_of(reason: Option<&str>) -> i32 {
         Some(
             "hub_unavailable" | "hub_mismatch" | "hub_unreachable" | "hub_key_invalid"
             | "hub_unsupported" | "hub_unidentified" | "hub_changed" | "hub_no_reader"
-            | HUB_SETTINGS_CHANGED,
+            | HUB_SETTINGS_CHANGED | BATCH_NO_KEY,
         ) => error_code::HUB,
         Some(
             "record_failed" | "section_timeout" | "internal" | "request_withdrawn"

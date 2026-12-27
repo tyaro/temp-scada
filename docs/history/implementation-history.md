@@ -4,6 +4,10 @@
 
 開発計画から日付付き記録を移した。元ファイルには従来の見出しanchorと、折りたたみ式の移動先案内を残している。
 
+## DB 操作専用キーの登録とバッチ記録の適用（S10b B3-2、2026-12-27）
+
+server を動かす端末の Editor で Hub の DB 操作専用キーを登録できるようにし、バッチ記録のある Project の適用を受け始めた。鍵は Hub に確かめてから、接続先・`hub_id` と一緒に資格情報ストアへ置く。処理が同じでも、DB Command の版を取り直すために適用し直せる。結果不明の後の要求（同じバッチ・受付の停止中・次の成功）を、server の再起動を挟んで通しで試験した。使えるのは Hub が同じ PC にあるときだけ（[設計](../design/runtime/server-automation.md) §4.5）。模擬の Hub で確かめ、実 Hub と PostgreSQL では未確認。
+
 ## バッチ記録の登録の口（S10b B3-1、2026-12-27）
 
 Hub SDK を banto-industrial の `b6853f8c` へ上げ（DB Command の口、banto-industrial#1692。`hyper` も 1.13.1 へ）、server に登録の口を作った。適用のときに DB Command の版・記録の名前・型を schema から取って固定し、値を型に合わせて 1 回だけ送り、結果を記録済み・失敗・結果不明に分ける（[設計](../design/runtime/server-automation.md) §4.5）。送る直前の確かめは、接続を待った後に行う。製品はまだ口を設定しないので、適用は断る。実 Hub と PostgreSQL では未確認。

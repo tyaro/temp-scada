@@ -79,6 +79,8 @@ export interface ProjectFileService {
   alarmDefinitions?: import("./alarm-definitions-apply").AlarmDefinitionsApplyPort;
   /** 自動の処理を server へ適用する host の口（S10b A3-3）。 */
   automations?: import("../native/automation/automation-apply").AutomationApplyPort;
+  /** Hub の DB 操作専用キーを登録する host の口（S10b B3-2）。 */
+  dbKey?: import("../native/automation/db-key").DbKeyPort;
   /** server の警報の元（`provisional` / `alarmServer`）の見張り。 */
   alarmSource?: import("./server-alarm-feed").AlarmSourceWatch;
   /** この端末の暫定 Engine の扱いと切替の保留（#480 P6b-5b）。 */
