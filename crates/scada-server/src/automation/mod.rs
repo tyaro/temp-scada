@@ -4,6 +4,7 @@
 //! the applied revision through [`AutomationSide::revision`].
 
 pub(crate) mod apply;
+pub(crate) mod batch;
 mod definition;
 pub(crate) mod engine;
 pub(crate) mod ledger;
@@ -22,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
+use batch::BatchRecorder;
 use definition::Definition;
 use engine::{ExecutionLease, SoleServer};
 use ledger::{now_ms, ExecutionState, Ledger, StoppedAutomation};
@@ -35,6 +37,8 @@ pub(crate) struct AutomationSide {
     revision: watch::Sender<u64>,
     lease: Mutex<Arc<dyn ExecutionLease>>,
     engine: Mutex<EngineSlot>,
+    // Where batch records go (stage B); none refuses such a definition.
+    recorder: Mutex<Option<Arc<dyn BatchRecorder>>>,
     // When each automation was resumed last, by id. Changed and read only
     // with the ledger locked. One with a handshake goes by `zero_first`.
     resumed: Mutex<HashMap<String, Resumed>>,
@@ -82,6 +86,7 @@ impl AutomationSide {
             revision: watch::channel(revision).0,
             lease: Mutex::new(Arc::new(SoleServer)),
             engine: Mutex::default(),
+            recorder: Mutex::default(),
             resumed: Mutex::default(),
             zero_first: Mutex::new(zero_first.into_iter().map(|tag| (tag, 0)).collect()),
             wake: Notify::new(),
@@ -109,6 +114,15 @@ impl AutomationSide {
 
     pub(crate) fn set_lease(&self, lease: Arc<dyn ExecutionLease>) {
         *self.lease.lock().unwrap_or_else(|e| e.into_inner()) = lease;
+    }
+
+    pub(crate) fn recorder(&self) -> Option<Arc<dyn BatchRecorder>> {
+        let recorder = self.recorder.lock().unwrap_or_else(|e| e.into_inner());
+        recorder.clone()
+    }
+
+    pub(crate) fn set_recorder(&self, recorder: Option<Arc<dyn BatchRecorder>>) {
+        *self.recorder.lock().unwrap_or_else(|e| e.into_inner()) = recorder;
     }
 
     /// When the automation was resumed last, by this process.

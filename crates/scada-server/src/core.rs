@@ -22,7 +22,10 @@ use crate::api::{
     ServerEvent, ServerPhase, ServerState, StateChange, StatusResponse, WriterStatus,
 };
 use crate::automation::apply::{AutomationApplyError, AutomationsApplied, PreparedAutomations};
-use crate::automation::ledger::{AppliedDefinition, OpenExecution, RunRecord, StoppedAutomation};
+use crate::automation::batch::BatchRecorder;
+use crate::automation::ledger::{
+    AppliedDefinition, BatchRow, OpenExecution, RunRecord, StoppedAutomation,
+};
 use crate::browser_tls::{BrowserAccess, BrowserCa, BrowserLeaf};
 use crate::client::InProcessClient;
 use crate::error::{ErrorCode, ServerError};
@@ -447,6 +450,12 @@ impl ServerCore {
         self.shared.automation.wake();
     }
 
+    /// Sets where the batch records of the automations go (S10b, stage B).
+    /// Without one a definition with a batch record is not applied.
+    pub fn set_batch_recorder(&self, recorder: Option<Arc<dyn BatchRecorder>>) {
+        self.shared.automation.set_recorder(recorder);
+    }
+
     /// Sets the server's Hub reader (PR-R1; the host makes it from the
     /// stored Hub record of this computer). The Hub generation advances,
     /// and a watch reads the Hub's status every
@@ -526,6 +535,12 @@ impl ServerCore {
     /// [`crate::MAX_AUTOMATION_RUN_ROWS`].
     pub fn automation_runs(&self, limit: u32) -> Result<Vec<RunRecord>, ServerError> {
         self.shared.automation.lock().runs(limit)
+    }
+
+    /// What a run's batch record sent, or was about to (§4.5); `None` when
+    /// the run made no record.
+    pub fn automation_batch(&self, run_id: &str) -> Result<Option<BatchRow>, ServerError> {
+        self.shared.automation.lock().batch(run_id)
     }
 
     /// The stopped automations (§4.10).

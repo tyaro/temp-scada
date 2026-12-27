@@ -549,6 +549,49 @@ fn old_runs_are_deleted_but_for_those_still_needed() {
 }
 
 #[test]
+fn a_batch_is_stored_once_sent_once_and_goes_with_its_run() {
+    let dir = Dir::new();
+    let mut ledger = dir.open();
+    let entry = |run_id: &str| BatchEntry {
+        run_id: run_id.into(),
+        hub_id: "hub-1".into(),
+        hub_generation: 1,
+        command: "batch_log".into(),
+        batch_id: BatchId::Text("12".into()),
+        triggered_at_ms: 1,
+        values: vec![BatchValue {
+            column: "a".into(),
+            value: crate::relay::WriteValue::Num(0.1 + 0.2),
+        }],
+    };
+    ledger
+        .begin_execution(&run("r1", "a", 1), "hub-1", &tags("REQ"))
+        .unwrap();
+    assert!(ledger.note_batch_sent("r1").is_err());
+    ledger.store_batch(&entry("r1")).unwrap();
+    assert!(ledger.store_batch(&entry("r1")).is_err());
+    ledger.note_batch_sent("r1").unwrap();
+    assert!(ledger.note_batch_sent("r1").is_err());
+    drop(ledger);
+    let mut ledger = dir.open();
+    let row = ledger.batch("r1").unwrap().unwrap();
+    // A text stays one, and a number the same.
+    assert_eq!(row.batch_id, BatchId::Text("12".into()));
+    assert_eq!(row.values, Some(entry("r1").values));
+    assert!(row.sent_at_ms.is_some());
+    ledger
+        .finish_execution("REQ", "r1", RunOutcome::Failed, 0, Some("db"))
+        .unwrap();
+    assert!(ledger.batch("r1").unwrap().unwrap().values.is_some());
+
+    // One whose run is not kept any more.
+    ledger.store_batch(&entry("gone")).unwrap();
+    prune_runs(ledger.conn().unwrap(), 8).unwrap();
+    assert_eq!(ledger.batch("gone").unwrap(), None);
+    assert!(ledger.batch("r1").unwrap().is_some());
+}
+
+#[test]
 fn the_record_is_kept_to_its_size_as_runs_come_and_at_the_start() {
     let dir = Dir::new();
     let skipped = |ledger: &Ledger, id: &str| {

@@ -21,7 +21,8 @@ use scada_server::{
     SubscriptionCursor, SERVICE_FILE,
 };
 use scada_server::{
-    HubLink, HubLinkState, HubReadError, HubReadRequest, RestHubReader, StateChange,
+    HubLink, HubLinkState, HubReadError, HubReadRequest, HubReader, ReadTogetherError,
+    RestHubReader, StateChange,
 };
 use scada_server::{RelayOutcome, WriteValue};
 use support::reader::{hub_status, MockReader};
@@ -1219,6 +1220,17 @@ async fn the_rest_reader_reads_a_loopback_hub() {
     let core = ServerCore::start(profile.config()).expect("start");
     let good = client("reader-test-only-key");
     let reader = RestHubReader::new(Arc::new(move || Some(Arc::clone(&good))));
+    // Several tags with one request to the PLC (S10b B2).
+    let together = |tags: &[&str]| {
+        HubReader::read_together(&reader, tags.iter().map(|t| t.to_string()).collect())
+    };
+    let value = banto_tagclient::ReadValue::Num(1.5);
+    assert_eq!(
+        together(&["T3", "T1"]).await,
+        Ok(vec![value.clone(), value])
+    );
+    let far = ReadTogetherError::Failed(banto_tagclient::ErrorKind::ReadNotOneRequest);
+    assert_eq!(together(&["T1", "far"]).await, Err(far));
     core.set_hub_reader(Some(Arc::new(reader)));
     let read = core
         .client()

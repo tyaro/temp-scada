@@ -36,8 +36,8 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use banto_tagclient::{
-    BindingRequest, CatalogSnapshot, ErrorKind, GenerationSnapshot, HubStatus, RestClient,
-    TagClientConnectionState, TagClientHandle, TagClientState, ValuesSnapshot,
+    BindingRequest, CatalogSnapshot, ErrorKind, GenerationSnapshot, HubStatus, ReadValue,
+    RestClient, TagClientConnectionState, TagClientHandle, TagClientState, ValuesSnapshot,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -72,6 +72,18 @@ pub enum HubReadError {
     NoConnection,
 }
 
+/// Why several tags were not read together ([`HubReader::read_together`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadTogetherError {
+    /// There is nothing to read with now (no stored Hub record).
+    NoConnection,
+    /// As banto's client names it.
+    Failed(ErrorKind),
+}
+
+pub type ReadTogetherFuture =
+    Pin<Box<dyn Future<Output = Result<Vec<ReadValue>, ReadTogetherError>> + Send + 'static>>;
+
 pub type HubReadFuture<T> = Pin<Box<dyn Future<Output = Result<T, HubReadError>> + Send + 'static>>;
 
 /// The port the server reads the Hub through. The product uses
@@ -83,6 +95,13 @@ pub trait HubReader: Send + Sync + 'static {
     fn catalog(&self) -> HubReadFuture<CatalogSnapshot>;
     /// `GET /api/v1/values?tags=` of the Hub.
     fn values(&self, tags: Vec<String>) -> HubReadFuture<ValuesSnapshot>;
+    /// `POST /api/v1/values/read-now` of the Hub: the values of `tags` now, in
+    /// their order, read with one request to the PLC, or none of them. The
+    /// default (a reader that cannot) answers `ReadNotSupported`.
+    fn read_together(&self, tags: Vec<String>) -> ReadTogetherFuture {
+        let _ = tags;
+        Box::pin(async { Err(ReadTogetherError::Failed(ErrorKind::ReadNotSupported)) })
+    }
     /// The reader one query reads all its steps with, fixed at the query's
     /// start: a reader whose place can change between reads (the stored
     /// Hub record) answers one that keeps the place of now. `None` (the
@@ -184,6 +203,18 @@ impl HubReader for RestHubReader {
         self.read(move |client| async move {
             let names: Vec<&str> = tags.iter().map(String::as_str).collect();
             client.fetch_values(&names).await
+        })
+    }
+
+    fn read_together(&self, tags: Vec<String>) -> ReadTogetherFuture {
+        let client = (self.client)();
+        Box::pin(async move {
+            let client = client.ok_or(ReadTogetherError::NoConnection)?;
+            let names: Vec<&str> = tags.iter().map(String::as_str).collect();
+            match client.read_tags_now(&names).await {
+                Ok(read) => Ok(read.values().to_vec()),
+                Err(error) => Err(ReadTogetherError::Failed(error.kind())),
+            }
         })
     }
 
@@ -719,7 +750,17 @@ async fn checked_status(
     epoch: u64,
     seq: u64,
 ) -> Result<(String, u64), ServerError> {
-    let (observation, failure) = match reader.status().await {
+    observed_status(shared, epoch, seq, reader.status().await)
+}
+
+/// [`checked_status`] of a status already read.
+fn observed_status(
+    shared: &Shared,
+    epoch: u64,
+    seq: u64,
+    status: Result<HubStatus, HubReadError>,
+) -> Result<(String, u64), ServerError> {
+    let (observation, failure) = match status {
         Ok(status) => (Observation::of_status(&status), None),
         Err(error) => (Observation::of_error(&error), Some(error)),
     };
@@ -804,6 +845,97 @@ async fn query(shared: &Shared, tags: Option<Vec<String>>) -> Result<Answer, Ser
             ))
         }
     }
+}
+
+/// What [`read_groups`] read: the values of each group, in order.
+#[derive(Debug)]
+pub(crate) struct GroupsRead {
+    pub hub_id: String,
+    pub generation: u64,
+    pub values: Vec<Vec<ReadValue>>,
+}
+
+/// Why [`read_groups`] answered nothing.
+#[derive(Debug)]
+pub(crate) enum GroupsFailed {
+    /// The Hub was not read, or is another one now.
+    Hub(ServerError),
+    /// A group was not read.
+    Group(ErrorKind),
+    /// The caller stopped at a group.
+    Stopped,
+    /// The Hub's settings were applied, or its collection started again,
+    /// between the first group and the last.
+    SettingsChanged,
+}
+
+impl From<ServerError> for GroupsFailed {
+    fn from(error: ServerError) -> Self {
+        Self::Hub(error)
+    }
+}
+
+/// Reads groups of tags one after the other (S10b B2, server-automation
+/// design §4.5): `status → catalog → groups → catalog → status`, all at the
+/// place of its start. The Hub checks its settings only within one group, so
+/// the catalog's `revision` and `run_id` must be the same around them all.
+/// They start anew with the Hub: the caller also checks the generation. Each
+/// step is bounded by [`HUB_QUERY_TIMEOUT`]. `goes_on` is asked with each
+/// group just read; no more is read once it says no.
+pub(crate) async fn read_groups(
+    shared: &Shared,
+    groups: &[Vec<String>],
+    goes_on: impl Fn(&[ReadValue]) -> bool,
+) -> Result<GroupsRead, GroupsFailed> {
+    shared.running()?;
+    let (reader, epoch, seq) = shared.hub_side().begin().ok_or_else(no_reader)?;
+    let status = || async {
+        match tokio::time::timeout(HUB_QUERY_TIMEOUT, reader.status()).await {
+            Ok(status) => status,
+            Err(_) => Err(HubReadError::Unreachable("timeout".into())),
+        }
+    };
+    let settings = || async {
+        let read = match tokio::time::timeout(HUB_QUERY_TIMEOUT, reader.catalog()).await {
+            Ok(read) => read,
+            Err(_) => Err(HubReadError::Unreachable("timeout".into())),
+        };
+        read.map(|catalog| (catalog.revision, catalog.run_id))
+            .map_err(|error| read_failed(shared, epoch, seq, &error))
+    };
+    let first = status().await;
+    let together = first.as_ref().is_ok_and(HubStatus::supports_read_together);
+    let before = observed_status(shared, epoch, seq, first)?;
+    if !together {
+        return Err(GroupsFailed::Group(ErrorKind::ReadNotSupported));
+    }
+    let settings_before = settings().await?;
+    let mut values = Vec::with_capacity(groups.len());
+    for group in groups {
+        // A PLC that does not answer says nothing of the Hub: the link is
+        // left to the watch.
+        let read = tokio::time::timeout(HUB_QUERY_TIMEOUT, reader.read_together(group.clone()));
+        match read.await {
+            Ok(Ok(read)) if goes_on(&read) => values.push(read),
+            Ok(Ok(_)) => return Err(GroupsFailed::Stopped),
+            Ok(Err(ReadTogetherError::Failed(kind))) => return Err(GroupsFailed::Group(kind)),
+            Ok(Err(ReadTogetherError::NoConnection)) => return Err(no_reader().into()),
+            Err(_) => return Err(unreachable_hub().into()),
+        }
+    }
+    let settings_after = settings().await?;
+    let after = observed_status(shared, epoch, seq, status().await)?;
+    if !same_hub_id(&before.0, &after.0) || before.1 != after.1 {
+        return Err(hub_changed().into());
+    }
+    if settings_before != settings_after {
+        return Err(GroupsFailed::SettingsChanged);
+    }
+    Ok(GroupsRead {
+        hub_id: after.0,
+        generation: after.1,
+        values,
+    })
 }
 
 /// One checked status read for the values relay (PR-R2): the `hub_id`,

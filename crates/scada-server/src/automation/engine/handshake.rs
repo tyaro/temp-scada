@@ -31,6 +31,7 @@ use tokio::time::Instant;
 
 use super::{on_hub, Engine, Task, NOT_EXECUTING, SOURCE_NOT_GOOD};
 use crate::api::{HubLink, HubLinkState};
+use crate::automation::batch::{is_of_the_values, HUB_SETTINGS_CHANGED};
 use crate::automation::definition::Definition;
 use crate::automation::ledger::{
     now_ms, CloseNote, ExecutionState, OpenExecution, ResultWrite, RunOutcome, RUN_INTERRUPTED,
@@ -39,7 +40,7 @@ use crate::automation::signal::Signal;
 use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
 use crate::hub_read::HubReadRequest;
-use crate::relay::{AutomationWrite, GivenUp, RelayOutcome, WriteValue};
+use crate::relay::{AutomationWrite, GivenUp, RelayOutcome, WriteValue, GIVEN_UP_LIMIT};
 use crate::values::{self, TapView};
 
 /// The reason of a clean-up whose bit was still on when read back.
@@ -93,6 +94,39 @@ impl Seen {
             Some(ErrorCode::RequestUnknown)
         } else {
             None
+        }
+    }
+}
+
+/// What a run sees of its own request meanwhile.
+pub(super) struct Watching {
+    seen: Arc<Seen>,
+    shared: Arc<Shared>,
+    read: watch::Receiver<u64>,
+    request: String,
+    run: String,
+}
+
+impl Watching {
+    /// Why nothing is to be sent for the request now ([`Seen::given_up`]).
+    pub(super) async fn given_up(&self) -> Option<ErrorCode> {
+        let answer = self.seen.given_up(&self.shared, self.read.clone());
+        let answered = tokio::time::timeout(GIVEN_UP_LIMIT, answer).await;
+        answered.unwrap_or(Some(ErrorCode::RequestUnknown))
+    }
+
+    /// The PLC was read with the request off, which the subscription may not
+    /// say yet: one seen on now may be another. As after lost values, no
+    /// result is given and it is waited for to fall.
+    pub(super) fn read_off(&self) {
+        self.seen.lost.store(true, Ordering::SeqCst);
+        let ledger = self.shared.automation.lock();
+        // The engine tries again.
+        if let Err(error) = ledger.note_request(&self.request, &self.run, false, true) {
+            eprintln!(
+                "scada-server: what was read of {} was not stored: {error}",
+                self.request
+            );
         }
     }
 }
@@ -164,6 +198,16 @@ impl Open {
             busy: false,
             wait: None,
             waiting: None,
+        }
+    }
+
+    pub(super) fn watching(&self, shared: &Arc<Shared>, read: watch::Receiver<u64>) -> Watching {
+        Watching {
+            seen: Arc::clone(&self.seen),
+            shared: Arc::clone(shared),
+            read,
+            request: self.row.tags.request.clone(),
+            run: self.row.run_id.clone(),
         }
     }
 
@@ -801,11 +845,15 @@ fn error_code_of(reason: Option<&str>) -> i32 {
         Some("tagged_out" | "tag_unknown") => error_code::TAGGED_OUT,
         Some(
             "hub_unavailable" | "hub_mismatch" | "hub_unreachable" | "hub_key_invalid"
-            | "hub_unsupported" | "hub_unidentified" | "hub_changed" | "hub_no_reader",
+            | "hub_unsupported" | "hub_unidentified" | "hub_changed" | "hub_no_reader"
+            | HUB_SETTINGS_CHANGED,
         ) => error_code::HUB,
-        Some("record_failed" | "section_timeout" | "internal" | NOT_EXECUTING) | None => {
-            error_code::OTHER
-        }
+        Some(
+            "record_failed" | "section_timeout" | "internal" | "request_withdrawn"
+            | "request_unknown" | NOT_EXECUTING,
+        )
+        | None => error_code::OTHER,
+        Some(reason) if is_of_the_values(reason) => error_code::SOURCE_NOT_GOOD,
         Some(_) => error_code::REJECTED,
     }
 }
