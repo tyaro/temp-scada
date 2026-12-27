@@ -96,10 +96,11 @@ use scada_host::operation_write::{HubQuery, NoServer, WriteRelay};
 use scada_server::{
     load_connection_setting, AdvertiseSetup, AlarmKeyStore, AlarmServerStatus, AlarmSettingView,
     AlarmSource, BrowserAccess, CertificateFingerprint, ConnectionMode, ConnectionSetting,
-    EmbeddedHost, ErrorCode, HostPaths, HubReader, HubWriter, LanApplied, LanListen, NoServiceHost,
-    PairingCancel, PairingId, PairingView, PendingPairing, ServerError, ServiceId, SharedKeys,
-    TagoutState, TerminalClient, TerminalId, TerminalInfo, TerminalPairings, TerminalServerState,
-    TerminalServerStatus, WindowsAlarmKeys, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
+    EmbeddedHost, ErrorCode, HostPaths, HubReader, HubWriter, LanApplied, LanListen,
+    LedgerNumberStore, NoServiceHost, PairingCancel, PairingId, PairingView, PendingPairing,
+    ServerError, ServiceId, SharedKeys, TagoutState, TerminalClient, TerminalId, TerminalInfo,
+    TerminalPairings, TerminalServerState, TerminalServerStatus, WindowsAlarmKeys,
+    WindowsLedgerNumbers, WindowsTerminalKeys, DEFAULT_LOOPBACK_PORT,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -187,6 +188,7 @@ impl ServerHost {
             Arc::new(WindowsTerminalKeys),
             Arc::new(WindowsAlarmKeys),
             DEFAULT_LOOPBACK_PORT,
+            Some(Arc::new(WindowsLedgerNumbers)),
             Some(AdvertiseSetup::platform()),
             auth,
         )
@@ -216,7 +218,7 @@ impl ServerHost {
         alarm_keys: Arc<dyn AlarmKeyStore>,
         port: u16,
     ) -> Self {
-        Self::launch_advertising(terminal_dir, keys, alarm_keys, port, None, None)
+        Self::launch_advertising(terminal_dir, keys, alarm_keys, port, None, None, None)
     }
 
     fn launch_advertising(
@@ -224,6 +226,7 @@ impl ServerHost {
         keys: SharedKeys,
         alarm_keys: Arc<dyn AlarmKeyStore>,
         port: u16,
+        ledger_numbers: Option<Arc<dyn LedgerNumberStore>>,
         advertise: Option<AdvertiseSetup>,
         auth: Option<Arc<scada_host::auth_phase::AuthHost>>,
     ) -> Self {
@@ -234,6 +237,10 @@ impl ServerHost {
                     terminal_dir: dir.clone(),
                 };
                 let mut host = EmbeddedHost::launch(&paths, &NoServiceHost);
+                // Before anything records batches (`set_batch_recorder`).
+                if let (Some(core), Some(numbers)) = (host.core(), ledger_numbers) {
+                    core.use_ledger_numbers(numbers);
+                }
                 if let Some(setup) = advertise {
                     host.set_advertise(setup);
                 }

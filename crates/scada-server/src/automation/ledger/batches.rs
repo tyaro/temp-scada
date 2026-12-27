@@ -397,18 +397,15 @@ impl Ledger {
         Ok(Kept::Stored)
     }
 
-    /// The runs whose batches may be sent to the Hub, the oldest first, and when
-    /// a user decided last about each. Each DB
+    /// The runs whose batches may be sent to the Hub, the oldest first, and how
+    /// often each was changed. Each DB
     /// Command, by version, is a queue of its own: only its oldest one is ever
     /// sent, and one stopped does not keep the others back.
-    pub(crate) fn batches_to_send(
-        &self,
-        hub_id: &str,
-    ) -> Result<Vec<(String, Option<u64>)>, ServerError> {
+    pub(crate) fn batches_to_send(&self, hub_id: &str) -> Result<Vec<(String, u32)>, ServerError> {
         let conn = self.conn()?;
         let mut statement = conn
             .prepare(
-                "SELECT run_id, decided_at_ms, MIN(seq) AS first FROM batches b \
+                "SELECT run_id, changes, MIN(seq) AS first FROM batches b \
                  WHERE state = 'waiting' AND hub_id = ?1 \
                  AND NOT EXISTS (SELECT 1 FROM batch_stops s WHERE s.hub_id = b.hub_id \
                    AND s.command = b.command AND s.contract_version = b.contract_version) \
@@ -416,9 +413,7 @@ impl Ledger {
             )
             .map_err(|e| record_failed(&e))?;
         let runs = statement
-            .query_map([hub_key(hub_id)], |row| {
-                Ok((row.get(0)?, row.get::<_, Option<i64>>(1)?.map(unsigned)))
-            })
+            .query_map([hub_key(hub_id)], |row| Ok((row.get(0)?, row.get(1)?)))
             .map_err(|e| record_failed(&e))?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| record_failed(&e))?;

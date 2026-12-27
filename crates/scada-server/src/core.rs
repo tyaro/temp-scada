@@ -110,7 +110,7 @@ impl TagoutRestoreTurn {
 
 #[derive(Debug)]
 pub(crate) struct Shared {
-    profile: ServerProfile,
+    pub(crate) profile: ServerProfile,
     instance_id: InstanceId,
     started: Instant,
     live: Mutex<Option<Live>>,
@@ -668,6 +668,25 @@ impl ServerCore {
         crate::automation::decide_batches(&self.shared, user, |ledger| {
             ledger.move_batches(same, user)
         })
+    }
+
+    /// Where the number of the automations' ledger is kept outside the profile
+    /// directory (S10b B4-4c, batch-record-queue design §3.6). Given before
+    /// [`Self::set_batch_recorder`]: batches are sent once it was compared.
+    pub fn use_ledger_numbers(&self, numbers: Arc<dyn crate::LedgerNumberStore>) {
+        self.shared.automation.set_ledger_numbers(numbers);
+    }
+
+    /// Why no batch is sent until a user resumes it, if so.
+    pub fn batch_sending_stop(&self) -> Result<Option<crate::SendingStop>, ServerError> {
+        self.shared.automation.lock().sending_stop()
+    }
+
+    /// Sends the kept batches again for `user`, whom the host checked with
+    /// `as_admin` and who has looked at what the restored ledger holds. `stop`
+    /// is the id of the stop the screen showed.
+    pub fn resume_batch_sending(&self, stop: &str, user: &str) -> Result<(), ServerError> {
+        crate::automation::resume_sending(&self.shared, stop, user)
     }
 
     /// Replaces the check whether this server executes the automations

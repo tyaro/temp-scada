@@ -24,6 +24,7 @@
 //! is left untouched and refuses everything with `record_failed`.
 
 pub(crate) mod batch_decisions;
+pub(crate) mod batch_restore;
 pub(crate) mod batches;
 
 use std::collections::BTreeSet;
@@ -41,7 +42,7 @@ use crate::error::{ErrorCode, ServerError};
 
 /// The ledger in the profile directory.
 pub const AUTOMATION_DB: &str = "automation.db";
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 /// How long one statement waits for a lock of the ledger.
 pub const AUTOMATION_DB_BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 /// The reason of a run the server stopped in the middle of.
@@ -1526,8 +1527,8 @@ fn open_file(dir: &Path) -> Result<Connection, ServerError> {
         upgrade_from_2(&conn).map_err(upgrade_failed)?;
         return Ok(conn);
     }
-    if version == 3 {
-        upgrade_from_3(&conn).map_err(upgrade_failed)?;
+    if matches!(version, 3 | 4) {
+        upgrade_from_3(&conn, version).map_err(upgrade_failed)?;
         return Ok(conn);
     }
     if version != SCHEMA_VERSION {
@@ -1593,6 +1594,7 @@ fn upgrade_from_2(conn: &Connection) -> rusqlite::Result<()> {
     tx.execute_batch("ALTER TABLE batches RENAME TO batches_2;")?;
     tx.execute_batch(batches::TABLES)?;
     tx.execute_batch(batches::COUNT_CHANGES)?;
+    tx.execute_batch(batch_restore::TABLES)?;
     batches::take_over(&tx)?;
     tx.execute_batch(&format!(
         "DROP TABLE batches_2;
@@ -1602,10 +1604,14 @@ fn upgrade_from_2(conn: &Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
-/// Form 3 (B4-4a) kept no decisions of a user about the batches.
-fn upgrade_from_3(conn: &Connection) -> rusqlite::Result<()> {
+/// Form 3 (B4-4a) kept no decisions of a user about the batches, and form 4
+/// (B4-4b) had no number.
+fn upgrade_from_3(conn: &Connection, version: i64) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
-    batches::add_decisions(&tx)?;
+    if version == 3 {
+        batches::add_decisions(&tx)?;
+    }
+    tx.execute_batch(batch_restore::TABLES)?;
     tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
     tx.commit()
 }
@@ -1678,10 +1684,12 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
          CREATE TABLE zero_first (request_tag TEXT PRIMARY KEY);
          {batches}
          {count_changes}
+         {restore}
          PRAGMA user_version = {SCHEMA_VERSION};
          COMMIT;",
         batches = batches::TABLES,
-        count_changes = batches::COUNT_CHANGES
+        count_changes = batches::COUNT_CHANGES,
+        restore = batch_restore::TABLES
     ))
     .map_err(|e| ServerError::storage("cannot create the automation ledger", e))
 }
