@@ -560,10 +560,10 @@ fn a_batch_is_stored_once_sent_once_and_goes_with_its_run() {
         command: "batch_log".into(),
         contract_version: "v-1".into(),
         record_name: "line_a".into(),
-        batch_id: BatchId::Text("12".into()),
-        values: vec![BatchValue {
+        batch_id: serde_json::json!("12"),
+        values: vec![SentValue {
             column: "a".into(),
-            value: crate::relay::WriteValue::Num(0.1 + 0.2),
+            value: serde_json::json!(0.1 + 0.2),
         }],
     };
     ledger
@@ -582,7 +582,7 @@ fn a_batch_is_stored_once_sent_once_and_goes_with_its_run() {
         ("v-1", "line_a")
     );
     // A text stays one, and a number the same.
-    assert_eq!(row.batch_id, BatchId::Text("12".into()));
+    assert_eq!(row.batch_id, serde_json::json!("12"));
     assert_eq!(row.values, Some(entry("r1").values));
     assert!(row.sent_at_ms.is_some());
     ledger

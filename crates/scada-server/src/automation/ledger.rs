@@ -32,8 +32,8 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::batch::{BatchEntry, BatchId, BatchValue};
-use super::batch_db::BatchTargets;
+use super::batch::{BatchEntry, SentValue};
+use super::batch_db::{BatchTargets, BATCH_CONTRACT_CHANGED};
 use super::schedule::LATEST_MS;
 use crate::error::{ErrorCode, ServerError};
 
@@ -237,10 +237,11 @@ pub struct BatchRow {
     /// The version and the record's name it was sent with.
     pub contract_version: String,
     pub record_name: String,
-    pub batch_id: BatchId,
+    /// As it was sent, in JSON, and so are the values.
+    pub batch_id: Value,
     /// Absent once it was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub values: Option<Vec<BatchValue>>,
+    pub values: Option<Vec<SentValue>>,
     pub stored_at_ms: u64,
     /// Just before it was to be sent; absent: certainly not sent. With it the
     /// run's outcome tells: a failed one was not recorded.
@@ -912,6 +913,23 @@ impl Ledger {
     }
 
     // ---- batch records (§4.5) ----
+
+    /// Whether the Hub refused a record of the automation because its DB
+    /// Command is not the one this revision was applied with any more.
+    pub(crate) fn contract_changed(
+        &self,
+        automation_id: &str,
+        revision: u64,
+    ) -> Result<bool, ServerError> {
+        self.conn()?
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM runs WHERE automation_id = ?1 AND revision = ?2 \
+                 AND outcome = 'failed' AND reason = ?3)",
+                params![automation_id, ms(revision), BATCH_CONTRACT_CHANGED],
+                |row| row.get(0),
+            )
+            .map_err(|e| record_failed(&e))
+    }
 
     /// Stores what is about to be sent, before it is.
     pub(crate) fn store_batch(&self, entry: &BatchEntry) -> Result<(), ServerError> {

@@ -13,6 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use banto_tagclient::{ErrorKind, ReadValue};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::batch_db::BATCH_VALUE_NOT_FIT;
 use super::definition::BatchColumn;
@@ -35,17 +36,15 @@ pub const BATCH_ID_NOT_EXACT: &str = "batch_id_not_exact";
 pub const HUB_SETTINGS_CHANGED: &str = "hub_settings_changed";
 
 /// Which batch a record is of.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum BatchId {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BatchId {
     Int(i64),
     Text(String),
 }
 
-/// One value of a record: the measurement's name in the DB Command.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BatchValue {
+/// One value read for a record: the measurement's name in the DB Command.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BatchValue {
     pub column: String,
     pub value: WriteValue,
 }
@@ -59,9 +58,18 @@ pub(crate) struct BatchEntry {
     pub command: String,
     pub contract_version: String,
     pub record_name: String,
-    pub batch_id: BatchId,
-    /// In the definition's order.
-    pub values: Vec<BatchValue>,
+    /// As they are sent.
+    pub batch_id: Value,
+    pub values: Vec<SentValue>,
+}
+
+/// One value of a record as the DB Command is sent it, in JSON: what the
+/// database is compared with when the result is not known.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SentValue {
+    pub column: String,
+    pub value: Value,
 }
 
 /// What a record is read from.

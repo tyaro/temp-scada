@@ -62,7 +62,7 @@ fn a_tag_goes_only_into_a_type_that_holds_it() {
         ("int32", &tags[1..7]),
         ("int64", &tags[1..7]),
         ("decimal", numbers),
-        ("float32", numbers),
+        ("float32", &["i16", "u16", "f32"]),
         ("float64", numbers),
         ("string", &["string"]),
         ("timestamp", &[]),
@@ -106,7 +106,10 @@ fn the_columns_are_all_those_of_the_command() {
     let both = || json!(["schema", "execute"]);
     // In the definition's order, not the schema's.
     let target = check(&["b", "a"], both()).unwrap();
-    assert_eq!(target.values, [BatchType::Float64, BatchType::Bool]);
+    let columns: Vec<BatchType> = target.values.iter().map(|v| v.column).collect();
+    assert_eq!(columns, [BatchType::Float64, BatchType::Bool]);
+    let tags: Vec<&str> = target.values.iter().map(|v| v.tag.as_str()).collect();
+    assert_eq!(tags, ["f32", "bit"]);
     assert_eq!(
         (
             target.contract_version.as_str(),
@@ -138,6 +141,8 @@ fn a_value_that_does_not_fit_is_not_changed_to_one_that_does() {
     assert_eq!(num(Int64, MAX_EXACT + 1.0), None);
     assert_eq!(num(Float32, 0.5), Some(DbValue::Float32(0.5)));
     assert_eq!(num(Float32, 1e300), None);
+    assert_eq!(num(Float32, 1e-50), None);
+    assert_eq!(num(Float32, 0.0), Some(DbValue::Float32(0.0)));
     assert_eq!(num(Float64, 1e300), Some(DbValue::Float64(1e300)));
     for t in [Int64, Float32, Float64] {
         assert_eq!(num(t, f64::NAN), None);
@@ -191,6 +196,30 @@ fn a_value_that_does_not_fit_is_not_changed_to_one_that_does() {
         12.0,
     );
     assert_eq!(whole, Some(DbValue::Decimal("12".into())));
+
+    // An integer the Hub's numbers may have changed goes into no column.
+    let next = MAX_EXACT + 1.0;
+    for column in [
+        Int64,
+        Float64,
+        Decimal {
+            precision: 20,
+            scale: 0,
+        },
+    ] {
+        let from = |tag: &str, v: f64| {
+            let tag = tag.to_owned();
+            BatchFit { column, tag }
+                .value(&WriteValue::Num(v))
+                .is_some()
+        };
+        for tag in ["i64", "u64"] {
+            assert!(from(tag, MAX_EXACT) && !from(tag, next), "{column:?}");
+        }
+        assert!(!from("i64", -next));
+        // Not one that is a float itself.
+        assert_eq!(from("f64", next), column != Int64);
+    }
 
     assert!(Int16.batch_id(&BatchId::Int(40_000)).is_none());
     assert_eq!(
@@ -322,6 +351,7 @@ async fn the_product_sends_what_was_checked_once_and_only_when_it_may() {
     let request = target
         .request("run-1", &BatchId::Int(42), 1_766_106_000_123, &values)
         .unwrap();
+    let kept = target.entry("batch_log", &BatchId::Int(42), &request);
     // The connection is there, and nothing is sent.
     let no: MaySend = Box::new(|| Box::pin(async { false }));
     let cancelled = recorder.record("batch_log", &request, no).await;
@@ -344,4 +374,85 @@ async fn the_product_sends_what_was_checked_once_and_only_when_it_may() {
             "values": { "a": "1.50", "b": true },
         })
     );
+    same_as_sent(&kept, body);
+}
+
+fn same_as_sent(kept: &BatchEntry, body: &str) {
+    let body: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(kept.batch_id, body["batchId"]);
+    let values = kept
+        .values
+        .iter()
+        .map(|v| (v.column.clone(), v.value.clone()));
+    let values: serde_json::Map<std::string::String, Value> = values.collect();
+    assert_eq!(Value::Object(values), body["values"]);
+}
+
+/// Every type, as the client puts it on the wire.
+#[tokio::test]
+async fn the_ledger_keeps_what_is_sent() {
+    let (url, came) = hub(vec![(200, json!({}))]).await;
+    let key = DbApiKey::new(format!("bdb_{}", "0".repeat(64))).unwrap();
+    let client = DbClient::new(Endpoint::new(&url).unwrap(), key).unwrap();
+    let fit = |column, tag: &str| BatchFit {
+        column,
+        tag: tag.into(),
+    };
+    let num = WriteValue::Num;
+    let columns = [
+        (fit(BatchType::Int16, "i16"), num(-3.0)),
+        (fit(BatchType::Int64, "i64"), num(MAX_EXACT)),
+        (
+            fit(
+                BatchType::Decimal {
+                    precision: 5,
+                    scale: 2,
+                },
+                "f32",
+            ),
+            num(1.234),
+        ),
+        (fit(BatchType::Float32, "f32"), num(f64::from(0.1_f32))),
+        (fit(BatchType::Float64, "f64"), num(0.1 + 0.2)),
+        (
+            fit(BatchType::String { max_bytes: None }, "string"),
+            WriteValue::Text("赤".into()),
+        ),
+    ];
+    let values: Vec<BatchValue> = columns
+        .iter()
+        .enumerate()
+        .map(|(i, (_, value))| BatchValue {
+            column: format!("c{i}"),
+            value: value.clone(),
+        })
+        .collect();
+    let target = BatchTarget {
+        contract_version: "v-1".into(),
+        record_name: "line_a".into(),
+        batch_id: BatchType::Int64,
+        values: columns.map(|(fit, _)| fit).into(),
+    };
+    let id = BatchId::Int(42);
+    let request = target.request("run-1", &id, 1, &values).unwrap();
+    let kept = target.entry("batch_log", &id, &request);
+    let sent: Vec<&Value> = kept.values.iter().map(|v| &v.value).collect();
+    let max = json!("9007199254740991");
+    let float = json!(0.1 + 0.2);
+    assert_eq!(
+        sent,
+        [
+            &json!(-3),
+            &max,
+            &json!("1.23"),
+            &json!(0.1),
+            &float,
+            &json!("赤")
+        ]
+    );
+    let _ = client
+        .execute("batch_log", &request, || async { true })
+        .await;
+    let came = came.lock().unwrap();
+    same_as_sent(&kept, came[0].split_once("\r\n\r\n").unwrap().1);
 }

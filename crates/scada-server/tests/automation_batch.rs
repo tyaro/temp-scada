@@ -14,11 +14,11 @@ use banto_tagclient::{
     DbUnknownReason, DbValue, ErrorKind, ReadValue, TagClientConnectionState,
 };
 use scada_server::{
-    AutomationApplyError, BatchFuture, BatchId, BatchRecorder, BatchRow, ExecutionLease,
-    ExecutionState, HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter, MaySend,
-    ReadTogetherError, RunOutcome, RunRecord, ServerCore, WriteValue, AUTOMATION_DB,
-    BATCH_ANSWER_LOST, BATCH_DUPLICATE, BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT, BATCH_VALUE_NOT_FIT,
-    HUB_SETTINGS_CHANGED, RUN_INTERRUPTED, UNSUPPORTED_ACTION,
+    AutomationApplyError, BatchFuture, BatchRecorder, BatchRow, ExecutionLease, ExecutionState,
+    HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter, MaySend, ReadTogetherError,
+    RunOutcome, RunRecord, ServerCore, WriteValue, AUTOMATION_DB, BATCH_ANSWER_LOST,
+    BATCH_CONTRACT_CHANGED, BATCH_DUPLICATE, BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT,
+    BATCH_VALUE_NOT_FIT, HUB_SETTINGS_CHANGED, RUN_INTERRUPTED, UNSUPPORTED_ACTION,
 };
 use serde_json::{json, Value};
 use support::reader::{catalog_json, status_json, MockReader};
@@ -298,7 +298,7 @@ async fn a_batch_is_read_in_groups_recorded_and_answered() {
         assert_eq!(plant.writes(), ["DONE=1"]);
         assert_eq!((run.outcome, run.writes), (RunOutcome::Succeeded, 0));
         let batch = batch.expect("stored");
-        assert_eq!(batch.batch_id, BatchId::Int(42));
+        assert_eq!(batch.batch_id, json!(42));
         assert_eq!(
             (batch.contract_version, batch.record_name),
             ("v-1".into(), "line_a".into())
@@ -325,9 +325,9 @@ async fn what_was_sent_is_kept_when_it_was_not_recorded_or_is_not_known() {
         assert_eq!(batch.values.map(|v| v.len()), Some(COLUMNS));
         (run.outcome, run.reason)
     };
-    let code = "contract_changed".to_owned();
+    let code = "busy".to_owned();
     for (answer, error_code, reason) in [
-        (DbExecuteOutcome::Failed { code }, 3, "db_contract_changed"),
+        (DbExecuteOutcome::Failed { code }, 3, "db_busy"),
         (DbExecuteOutcome::Duplicate, 6, BATCH_DUPLICATE),
     ] {
         *plant.answer.lock().unwrap() = answer;
@@ -550,6 +550,38 @@ async fn a_value_its_column_does_not_hold_is_not_recorded() {
         plant.writes();
     }
     assert!(plant.entries().is_empty());
+}
+
+/// The Hub's version is another one: that is asked once, and nothing more is
+/// read nor sent, also after a restart, until the definition is applied again.
+#[tokio::test(start_paused = true)]
+async fn a_changed_command_is_not_sent_to_before_the_next_apply() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let mut core = plant.running(&profile).await;
+    let code = "contract_changed".to_owned();
+    *plant.answer.lock().unwrap() = DbExecuteOutcome::Failed { code };
+    for request in 0..3 {
+        if request == 2 {
+            core.stop();
+            core = plant.start(&profile);
+            resubscribed().await;
+        }
+        plant.read_as(|_, _, tags| all_good(tags));
+        plant.set("REQ", 1.0).await;
+        assert_eq!(plant.entries().len(), usize::from(request == 0));
+        assert_eq!(plant.reads(), if request == 0 { 2 } else { 0 });
+        let reason = last(&core).0.reason;
+        assert_eq!(reason.as_deref(), Some(BATCH_CONTRACT_CHANGED));
+        assert_eq!(plant.writes(), ["ERR=3", "NG=1"]);
+        plant.set("REQ", 0.0).await;
+        plant.writes();
+    }
+    *plant.answer.lock().unwrap() = DbExecuteOutcome::Success;
+    apply(&core).await.unwrap();
+    resubscribed().await;
+    plant.set("REQ", 1.0).await;
+    assert_eq!(plant.entries().len(), 1);
+    assert_eq!(plant.writes(), ["DONE=1"]);
 }
 
 /// What the apply fixed stays, also over a restart, whatever the DB Command

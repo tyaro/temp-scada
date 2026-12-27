@@ -41,8 +41,8 @@ use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::Instant;
 
 use self::handshake::{Open, StepEnd, Watching};
-use super::batch::{self, BatchEntry, BatchPlan};
-use super::batch_db::{self, BATCH_VALUE_NOT_FIT};
+use super::batch::{self, BatchPlan};
+use super::batch_db::{self, BATCH_CONTRACT_CHANGED, BATCH_VALUE_NOT_FIT};
 use super::definition::{Action, Automation, BatchColumn, Constant, Definition, Source, Trigger};
 use super::ledger::{
     now_ms, NewRun, OpenExecution, RunOutcome, StoppedAutomation, RUN_INTERRUPTED,
@@ -869,6 +869,13 @@ impl Run {
         if !same_hub_id(recorder.hub_id(), &self.definition.hub_id) {
             return Err(ErrorCode::HubMismatch.as_str().into());
         }
+        // Until the user has checked the new version and applied again.
+        let changed = side
+            .lock()
+            .contract_changed(&self.automation, self.definition.revision);
+        if changed.map_err(|error| error.code.as_str().to_owned())? {
+            return Err(BATCH_CONTRACT_CHANGED.into());
+        }
         let request = self.request.as_deref().ok_or_else(internal)?;
         let watching = self.watching.as_ref().ok_or_else(internal)?;
         let plan = BatchPlan::new(request, batch_id, columns);
@@ -898,14 +905,7 @@ impl Run {
             );
             BATCH_VALUE_NOT_FIT
         })?;
-        let entry = BatchEntry {
-            run_id: self.id.clone(),
-            command: command.to_owned(),
-            contract_version: target.contract_version.clone(),
-            record_name: target.record_name.clone(),
-            batch_id,
-            values,
-        };
+        let entry = target.entry(command, &batch_id, &request);
         let stored = |stored: Result<(), ServerError>| {
             stored.map_err(|error| {
                 eprintln!(

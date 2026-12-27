@@ -15,8 +15,9 @@ use banto_tagclient::{
     DbNotSentReason, DbUnknownReason, DbValue, ErrorKind,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use super::batch::{BatchId, BatchValue, MAX_EXACT};
+use super::batch::{BatchEntry, BatchId, BatchValue, SentValue, MAX_EXACT};
 use super::definition::{Action, Automation, BatchColumn};
 use super::ledger::RunOutcome;
 use crate::error::ErrorCode;
@@ -26,6 +27,9 @@ use crate::relay::{same_hub_id, WriteValue};
 pub const BATCH_VALUE_NOT_FIT: &str = "batch_value_not_fit";
 /// The reason of a batch that was recorded before.
 pub const BATCH_DUPLICATE: &str = "batch_duplicate";
+/// The reason of a batch whose DB Command is not the one applied any more:
+/// nothing is sent until the definition is applied again.
+pub const BATCH_CONTRACT_CHANGED: &str = "db_contract_changed";
 /// The reason of a batch refused before it was sent, for its form.
 pub const BATCH_REQUEST_INVALID: &str = "batch_request_invalid";
 /// The Hub answered that it does not know whether the batch was recorded; it
@@ -132,7 +136,15 @@ pub struct BatchTarget {
     pub record_name: String,
     pub batch_id: BatchType,
     /// In the definition's order.
-    pub values: Vec<BatchType>,
+    pub values: Vec<BatchFit>,
+}
+
+/// A column and the type of the tag that fills it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchFit {
+    #[serde(flatten)]
+    pub column: BatchType,
+    pub tag: String,
 }
 
 /// By the automation's id.
@@ -162,20 +174,21 @@ impl BatchType {
     }
 
     /// Whether a tag of the Hub's type `tag` fills it. A number with a
-    /// fraction is not cut to an integer.
+    /// fraction is not cut to an integer, and one that needs more digits than
+    /// a `float32` has does not go there.
     fn takes(self, tag: &str) -> bool {
-        let integer = matches!(tag, "i16" | "u16" | "i32" | "u32" | "i64" | "u64");
+        let integer = is_integer(tag);
         match self {
             Self::Bool => tag == "bit",
             Self::Int16 | Self::Int32 | Self::Int64 => integer,
-            Self::Decimal { .. } | Self::Float32 | Self::Float64 => {
-                integer || matches!(tag, "f32" | "f64")
-            }
+            Self::Float32 => matches!(tag, "i16" | "u16" | "f32"),
+            Self::Decimal { .. } | Self::Float64 => integer || matches!(tag, "f32" | "f64"),
             Self::String { .. } => tag == "string",
         }
     }
 
-    /// `None` when the value does not fit. A decimal is rounded to its scale.
+    /// `None` when the value does not fit. A decimal is rounded to its scale,
+    /// and a `float32` is the nearest one (the tag's own resolution).
     fn value(self, value: &WriteValue) -> Option<DbValue> {
         match (self, value) {
             (Self::Bool, WriteValue::Bool(v)) => Some(DbValue::Bool(*v)),
@@ -187,8 +200,9 @@ impl BatchType {
                 decimal(*v, precision, scale).map(DbValue::Decimal)
             }
             (Self::Float32, WriteValue::Num(v)) => {
-                let v = *v as f32;
-                v.is_finite().then_some(DbValue::Float32(v))
+                let near = *v as f32;
+                let kept = near.is_finite() && (near != 0.0 || *v == 0.0);
+                kept.then_some(DbValue::Float32(near))
             }
             (Self::Float64, WriteValue::Num(v)) => v.is_finite().then_some(DbValue::Float64(*v)),
             (Self::String { max_bytes }, WriteValue::Text(v)) => {
@@ -219,6 +233,50 @@ impl BatchType {
             }
             _ => None,
         }
+    }
+}
+
+impl BatchFit {
+    /// `None` too for an integer the Hub's numbers do not hold exactly,
+    /// whatever the column.
+    fn value(&self, value: &WriteValue) -> Option<DbValue> {
+        let inexact = matches!(value, WriteValue::Num(v) if v.abs() > MAX_EXACT);
+        if inexact && is_integer(&self.tag) {
+            return None;
+        }
+        self.column.value(value)
+    }
+}
+
+fn is_integer(tag: &str) -> bool {
+    matches!(tag, "i16" | "u16" | "i32" | "u32" | "i64" | "u64")
+}
+
+/// The identity as the DB Command is sent it.
+fn sent_id(id: &BatchId, t: BatchType) -> Value {
+    match id {
+        BatchId::Int(v) if t == BatchType::Int64 => v.to_string().into(),
+        BatchId::Int(v) => (*v).into(),
+        BatchId::Text(v) => v.as_str().into(),
+    }
+}
+
+/// A value as the DB Command is sent it: the contract's JSON, with an
+/// `int64` and a decimal as a text.
+fn sent(value: &DbValue) -> Value {
+    match value {
+        DbValue::Null => Value::Null,
+        DbValue::Bool(v) => (*v).into(),
+        DbValue::Int16(v) => (*v).into(),
+        DbValue::Int32(v) => (*v).into(),
+        DbValue::Int64(v) => v.to_string().into(),
+        // The shortest digits that give the same `f32`, as they are sent.
+        DbValue::Float32(v) => v
+            .to_string()
+            .parse::<f64>()
+            .map_or(Value::Null, Value::from),
+        DbValue::Float64(v) => (*v).into(),
+        DbValue::Decimal(v) | DbValue::String(v) | DbValue::Timestamp(v) => v.as_str().into(),
     }
 }
 
@@ -278,7 +336,10 @@ impl BatchTarget {
                 let field = fields.get(name).ok_or_else(|| {
                     format!("DB Command「{command}」に、計測値「{name}」はありません")
                 })?;
-                typed(field, &column.tag, &format!("計測値「{name}」"))
+                Ok(BatchFit {
+                    column: typed(field, &column.tag, &format!("計測値「{name}」"))?,
+                    tag: tags.get(&column.tag).cloned().unwrap_or_default(),
+                })
             })
             .collect::<Result<_, String>>()?;
         // The Hub takes no record with a value missing, not even a null one.
@@ -301,6 +362,27 @@ impl BatchTarget {
             batch_id: id,
             values,
         })
+    }
+
+    /// What the ledger keeps of `request`, made from `batch_id`.
+    pub(super) fn entry(
+        &self,
+        command: &str,
+        batch_id: &BatchId,
+        request: &DbCommandRequest,
+    ) -> BatchEntry {
+        let values = request.values.iter().map(|(column, value)| SentValue {
+            column: column.clone(),
+            value: sent(value),
+        });
+        BatchEntry {
+            run_id: request.correlation_id.clone(),
+            command: command.to_owned(),
+            contract_version: request.contract_version.clone(),
+            record_name: request.record_name.clone(),
+            batch_id: sent_id(batch_id, self.batch_id),
+            values: values.collect(),
+        }
     }
 
     /// The record to send; `Err` with what does not fit: a column's name, or
