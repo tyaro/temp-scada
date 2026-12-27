@@ -11,6 +11,8 @@
 //!   [`RUNS_KEPT`] are kept ([`prune_runs`]).
 //! - `stopped`: the stopped automations (§4.10), by id and, for handshake
 //!   ones, also by request tag.
+//! - `batch_halts`: the batch records whose DB Command is not the one of the
+//!   revision any more (§4.5): kept however many runs follow;
 //! - `batches`: what a batch record (§4.5) was about to send, by run: kept
 //!   to compare with the database when its answer is not known. The values
 //!   of a recorded one are dropped, as the database has them.
@@ -32,7 +34,8 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::batch::{BatchEntry, BatchId, BatchValue};
+use super::batch::{BatchEntry, SentValue};
+use super::batch_db::{BatchTargets, BATCH_CONTRACT_CHANGED};
 use super::schedule::LATEST_MS;
 use crate::error::{ErrorCode, ServerError};
 
@@ -70,6 +73,9 @@ pub struct AppliedDefinition {
     pub project_digest: String,
     /// The Project's `automations`, as applied (a JSON array).
     pub automations: Value,
+    /// What the apply fixed of the DB Commands of its batch records (§4.5).
+    #[serde(default, skip_serializing_if = "BatchTargets::is_empty")]
+    pub batch_targets: BatchTargets,
 }
 
 /// What an apply stores.
@@ -79,6 +85,7 @@ pub(crate) struct NewDefinition<'a> {
     pub project_id: &'a str,
     pub project_digest: &'a str,
     pub automations: &'a Value,
+    pub batch_targets: &'a BatchTargets,
     /// The request tags that must be seen off first (§4.2).
     pub zero_first: &'a [String],
 }
@@ -229,10 +236,14 @@ pub struct OpenExecution {
 pub struct BatchRow {
     pub run_id: String,
     pub command: String,
-    pub batch_id: BatchId,
+    /// The version and the record's name it was sent with.
+    pub contract_version: String,
+    pub record_name: String,
+    /// As it was sent, in JSON, and so are the values.
+    pub batch_id: Value,
     /// Absent once it was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub values: Option<Vec<BatchValue>>,
+    pub values: Option<Vec<SentValue>>,
     pub stored_at_ms: u64,
     /// Just before it was to be sent; absent: certainly not sent. With it the
     /// run's outcome tells: a failed one was not recorded.
@@ -453,7 +464,7 @@ impl Ledger {
             .query_row(
                 &format!(
                     "SELECT revision, applied_at_ms, applied_by, hub_id, project_id, \
-                     project_digest, automations FROM definitions {which}"
+                     project_digest, automations, batch_targets FROM definitions {which}"
                 ),
                 params,
                 |row| {
@@ -465,13 +476,14 @@ impl Ledger {
                         row.get::<_, String>(4)?,
                         row.get::<_, String>(5)?,
                         row.get::<_, String>(6)?,
+                        row.get::<_, String>(7)?,
                     ))
                 },
             )
             .optional()
             .map_err(|e| record_failed(&e))?;
         row.map(
-            |(revision, at, by, hub_id, project_id, digest, automations)| {
+            |(revision, at, by, hub_id, project_id, digest, automations, targets)| {
                 Ok(AppliedDefinition {
                     revision: unsigned(revision),
                     applied_at_ms: unsigned(at),
@@ -480,6 +492,7 @@ impl Ledger {
                     project_id,
                     project_digest: digest,
                     automations: serde_json::from_str(&automations).map_err(|_| bad_row())?,
+                    batch_targets: serde_json::from_str(&targets).map_err(|_| bad_row())?,
                 })
             },
         )
@@ -495,6 +508,7 @@ impl Ledger {
             .conn_mut()?
             .transaction()
             .map_err(|e| record_failed(&e))?;
+        let targets = serde_json::to_string(new.batch_targets).map_err(|_| bad_row())?;
         let next: i64 = tx
             .query_row(
                 "SELECT COALESCE(MAX(revision), 0) + 1 FROM definitions",
@@ -504,7 +518,8 @@ impl Ledger {
             .map_err(|e| record_failed(&e))?;
         tx.execute(
             "INSERT INTO definitions (revision, applied_at_ms, applied_by, hub_id, project_id, \
-             project_digest, automations) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             project_digest, automations, batch_targets) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 next,
                 ms(now_ms()),
@@ -512,7 +527,8 @@ impl Ledger {
                 new.hub_id,
                 new.project_id,
                 new.project_digest,
-                new.automations.to_string()
+                new.automations.to_string(),
+                targets
             ],
         )
         .map_err(|e| record_failed(&e))?;
@@ -655,6 +671,14 @@ impl Ledger {
         if outcome == RunOutcome::Succeeded {
             tx.execute(
                 "UPDATE batches SET column_values = NULL WHERE run_id = ?1",
+                [run_id],
+            )
+            .map_err(|e| record_failed(&e))?;
+        }
+        if reason == Some(BATCH_CONTRACT_CHANGED) {
+            tx.execute(
+                "INSERT OR REPLACE INTO batch_halts (automation_id, revision) \
+                 SELECT automation_id, revision FROM runs WHERE id = ?1",
                 [run_id],
             )
             .map_err(|e| record_failed(&e))?;
@@ -900,16 +924,35 @@ impl Ledger {
 
     // ---- batch records (§4.5) ----
 
+    /// Whether the Hub refused a record of the automation because its DB
+    /// Command is not the one this revision was applied with any more.
+    pub(crate) fn contract_changed(
+        &self,
+        automation_id: &str,
+        revision: u64,
+    ) -> Result<bool, ServerError> {
+        self.conn()?
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM batch_halts \
+                 WHERE automation_id = ?1 AND revision = ?2)",
+                params![automation_id, ms(revision)],
+                |row| row.get(0),
+            )
+            .map_err(|e| record_failed(&e))
+    }
+
     /// Stores what is about to be sent, before it is.
     pub(crate) fn store_batch(&self, entry: &BatchEntry) -> Result<(), ServerError> {
         let json = |value: serde_json::Result<String>| value.map_err(|_| bad_row());
         self.conn()?
             .execute(
-                "INSERT INTO batches (run_id, command, batch_id, column_values, stored_at_ms) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO batches (run_id, command, contract_version, record_name, \
+                 batch_id, column_values, stored_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     entry.run_id,
                     entry.command,
+                    entry.contract_version,
+                    entry.record_name,
                     json(serde_json::to_string(&entry.batch_id))?,
                     json(serde_json::to_string(&entry.values))?,
                     ms(now_ms())
@@ -943,34 +986,41 @@ impl Ledger {
         let row = self
             .conn()?
             .query_row(
-                "SELECT command, batch_id, column_values, stored_at_ms, sent_at_ms \
+                "SELECT command, contract_version, record_name, batch_id, column_values, \
+                 stored_at_ms, sent_at_ms \
                  FROM batches WHERE run_id = ?1",
                 [run_id],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, i64>(3)?,
-                        row.get::<_, Option<i64>>(4)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, i64>(5)?,
+                        row.get::<_, Option<i64>>(6)?,
                     ))
                 },
             )
             .optional()
             .map_err(|e| record_failed(&e))?;
-        row.map(|(command, batch_id, values, stored, sent)| {
-            Ok(BatchRow {
-                run_id: run_id.to_owned(),
-                command,
-                batch_id: serde_json::from_str(&batch_id).map_err(|_| bad_row())?,
-                values: values
-                    .map(|values| serde_json::from_str(&values))
-                    .transpose()
-                    .map_err(|_| bad_row())?,
-                stored_at_ms: unsigned(stored),
-                sent_at_ms: sent.map(unsigned),
-            })
-        })
+        row.map(
+            |(command, version, record, batch_id, values, stored, sent)| {
+                Ok(BatchRow {
+                    run_id: run_id.to_owned(),
+                    command,
+                    contract_version: version,
+                    record_name: record,
+                    batch_id: serde_json::from_str(&batch_id).map_err(|_| bad_row())?,
+                    values: values
+                        .map(|values| serde_json::from_str(&values))
+                        .transpose()
+                        .map_err(|_| bad_row())?,
+                    stored_at_ms: unsigned(stored),
+                    sent_at_ms: sent.map(unsigned),
+                })
+            },
+        )
         .transpose()
     }
 
@@ -1467,6 +1517,10 @@ fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
     // Not a change of the form: a server without it opens the ledger too.
     conn.execute_batch(&format!(
         "CREATE INDEX IF NOT EXISTS runs_results ON runs (automation_id, seq) WHERE {RESULTS};
+         CREATE TABLE IF NOT EXISTS batch_halts (
+             automation_id TEXT PRIMARY KEY,
+             revision INTEGER NOT NULL
+         );
          CREATE TABLE IF NOT EXISTS batches (
              run_id TEXT PRIMARY KEY,
              command TEXT NOT NULL,
@@ -1476,6 +1530,23 @@ fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
              sent_at_ms INTEGER
          );"
     ))
+    .and_then(|()| {
+        add_column(
+            &conn,
+            "batches",
+            "contract_version",
+            "TEXT NOT NULL DEFAULT ''",
+        )
+    })
+    .and_then(|()| add_column(&conn, "batches", "record_name", "TEXT NOT NULL DEFAULT ''"))
+    .and_then(|()| {
+        add_column(
+            &conn,
+            "definitions",
+            "batch_targets",
+            "TEXT NOT NULL DEFAULT '{}'",
+        )
+    })
     .map_err(|e| record_failed(&e))?;
     // Old rows left behind do not make the ledger unusable.
     if let Err(error) = prune_runs(&conn, RUNS_KEPT) {
@@ -1485,17 +1556,24 @@ fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
     Ok(conn)
 }
 
-/// An id for the stops without one: of a ledger made before the column, or
-/// written by a server that does not know it. Not a change of the form.
-fn give_stop_ids(conn: &Connection) -> rusqlite::Result<()> {
+/// A column a ledger made before may not have. A server that does not know it
+/// still writes the table.
+fn add_column(conn: &Connection, table: &str, name: &str, form: &str) -> rusqlite::Result<()> {
     let known: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('stopped') WHERE name = 'stop_id')",
-        [],
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+        [table, name],
         |row| row.get(0),
     )?;
     if !known {
-        conn.execute_batch("ALTER TABLE stopped ADD COLUMN stop_id TEXT;")?;
+        conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {name} {form};"))?;
     }
+    Ok(())
+}
+
+/// An id for the stops without one: of a ledger made before the column, or
+/// written by a server that does not know it. Not a change of the form.
+fn give_stop_ids(conn: &Connection) -> rusqlite::Result<()> {
+    add_column(conn, "stopped", "stop_id", "TEXT")?;
     conn.execute_batch(
         "UPDATE stopped SET stop_id = lower(hex(randomblob(16))) WHERE stop_id IS NULL;",
     )

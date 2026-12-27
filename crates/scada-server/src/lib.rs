@@ -41,8 +41,12 @@ pub use automation::apply::{
     ReservedTag, TagRole, MAX_APPLY_FIELD_CHARS,
 };
 pub use automation::batch::{
-    BatchAnswer, BatchEntry, BatchFuture, BatchId, BatchRecorder, BatchValue, BATCH_ID_CHANGED,
-    BATCH_ID_NOT_EXACT, HUB_SETTINGS_CHANGED,
+    SentValue, BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT, HUB_SETTINGS_CHANGED,
+};
+pub use automation::batch_db::{
+    BatchFit, BatchFuture, BatchRecorder, BatchTarget, BatchTargets, BatchType, HubBatchRecorder,
+    MaySend, BATCH_ANSWER_LOST, BATCH_CONTRACT_CHANGED, BATCH_DUPLICATE, BATCH_REQUEST_INVALID,
+    BATCH_RESULT_UNKNOWN, BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT,
 };
 pub use automation::engine::handshake::{CLEAR_NOT_READ, CLEAR_STILL_ON};
 pub use automation::engine::{

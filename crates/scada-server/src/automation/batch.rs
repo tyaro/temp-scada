@@ -7,16 +7,15 @@
 //! and the identity the same in all of them. That the values of one batch
 //! stand still while the request is on is the PLC's promise.
 //!
-//! [`BatchRecorder`] is where the record goes. The product sets none until
-//! stage B3, and without one the apply refuses the definition.
+//! Where the record goes is in `batch_db.rs`.
 
 use std::collections::{BTreeSet, HashMap};
-use std::future::Future;
-use std::pin::Pin;
 
 use banto_tagclient::{ErrorKind, ReadValue};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
+use super::batch_db::{BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT};
 use super::definition::BatchColumn;
 use super::engine::SOURCE_NOT_GOOD;
 use crate::error::ErrorCode;
@@ -27,7 +26,7 @@ use crate::relay::WriteValue;
 pub(crate) const MAX_READ_TOGETHER: usize = 64;
 
 /// The largest integer the Hub's double-precision numbers hold exactly.
-const MAX_EXACT: f64 = 9_007_199_254_740_991.0;
+pub(super) const MAX_EXACT: f64 = 9_007_199_254_740_991.0;
 
 /// The reason of a batch whose identity was not the same in every group.
 pub const BATCH_ID_CHANGED: &str = "batch_id_changed";
@@ -37,60 +36,40 @@ pub const BATCH_ID_NOT_EXACT: &str = "batch_id_not_exact";
 pub const HUB_SETTINGS_CHANGED: &str = "hub_settings_changed";
 
 /// Which batch a record is of.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum BatchId {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BatchId {
     Int(i64),
     Text(String),
 }
 
-/// One value of a record: the measurement's name in the DB Command.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BatchValue {
+/// One value read for a record: the measurement's name in the DB Command.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BatchValue {
     pub column: String,
     pub value: WriteValue,
 }
 
-/// One record, stored in the ledger before it is handed to the
-/// [`BatchRecorder`].
+/// One record, stored in the ledger before it is sent.
 #[derive(Debug, Clone, PartialEq)]
-pub struct BatchEntry {
+pub(crate) struct BatchEntry {
     /// The run, also the correlation id.
     pub run_id: String,
-    /// The Hub it was read from, and its generation: it is recorded through
-    /// no other.
-    pub hub_id: String,
-    pub hub_generation: u64,
-    /// The name of the DB Command.
+    /// The DB Command, its version and its record's name, as applied.
     pub command: String,
-    pub batch_id: BatchId,
-    pub triggered_at_ms: u64,
-    /// In the definition's order.
-    pub values: Vec<BatchValue>,
+    pub contract_version: String,
+    pub record_name: String,
+    /// As they are sent.
+    pub batch_id: Value,
+    pub values: Vec<SentValue>,
 }
 
-/// The answer to one record.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BatchAnswer {
-    Recorded,
-    /// Certainly not recorded.
-    NotRecorded {
-        reason: String,
-    },
-    /// Not known, also when no answer came.
-    Unknown {
-        reason: String,
-    },
-}
-
-pub type BatchFuture = Pin<Box<dyn Future<Output = BatchAnswer> + Send + 'static>>;
-
-/// Records a batch, once per call and without trying again. It answers
-/// within a bounded time. The request and the Hub were checked just before
-/// the call: one that waits before it sends must send to that same Hub.
-pub trait BatchRecorder: Send + Sync + 'static {
-    fn record(&self, entry: BatchEntry) -> BatchFuture;
+/// One value of a record as the DB Command is sent it, in JSON: what the
+/// database is compared with when the result is not known.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SentValue {
+    pub column: String,
+    pub value: Value,
 }
 
 /// What a record is read from.
@@ -224,7 +203,13 @@ const TAG_KINDS: [ErrorKind; 7] = [
 
 /// Whether the reason says that the tags' values could not be used.
 pub(super) fn is_of_the_values(reason: &str) -> bool {
-    [BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT].contains(&reason)
+    [
+        BATCH_ID_CHANGED,
+        BATCH_ID_NOT_EXACT,
+        BATCH_TAG_TYPE_CHANGED,
+        BATCH_VALUE_NOT_FIT,
+    ]
+    .contains(&reason)
         || TAG_KINDS.iter().any(|kind| kind.as_str() == reason)
 }
 

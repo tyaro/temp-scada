@@ -28,6 +28,8 @@ impl Drop for Dir {
     }
 }
 
+static NO_TARGETS: super::BatchTargets = super::BatchTargets::new();
+
 fn definition(automations: &Value) -> NewDefinition<'_> {
     NewDefinition {
         applied_by: "管理者",
@@ -35,6 +37,7 @@ fn definition(automations: &Value) -> NewDefinition<'_> {
         project_id: "p1",
         project_digest: "sha256:0",
         automations,
+        batch_targets: &NO_TARGETS,
         zero_first: &[],
     }
 }
@@ -554,14 +557,13 @@ fn a_batch_is_stored_once_sent_once_and_goes_with_its_run() {
     let mut ledger = dir.open();
     let entry = |run_id: &str| BatchEntry {
         run_id: run_id.into(),
-        hub_id: "hub-1".into(),
-        hub_generation: 1,
         command: "batch_log".into(),
-        batch_id: BatchId::Text("12".into()),
-        triggered_at_ms: 1,
-        values: vec![BatchValue {
+        contract_version: "v-1".into(),
+        record_name: "line_a".into(),
+        batch_id: serde_json::json!("12"),
+        values: vec![SentValue {
             column: "a".into(),
-            value: crate::relay::WriteValue::Num(0.1 + 0.2),
+            value: serde_json::json!(0.1 + 0.2),
         }],
     };
     ledger
@@ -575,8 +577,12 @@ fn a_batch_is_stored_once_sent_once_and_goes_with_its_run() {
     drop(ledger);
     let mut ledger = dir.open();
     let row = ledger.batch("r1").unwrap().unwrap();
+    assert_eq!(
+        (row.contract_version.as_str(), row.record_name.as_str()),
+        ("v-1", "line_a")
+    );
     // A text stays one, and a number the same.
-    assert_eq!(row.batch_id, BatchId::Text("12".into()));
+    assert_eq!(row.batch_id, serde_json::json!("12"));
     assert_eq!(row.values, Some(entry("r1").values));
     assert!(row.sent_at_ms.is_some());
     ledger
@@ -669,4 +675,39 @@ fn a_record_that_cannot_be_shortened_is_still_used() {
     let ledger = dir.open();
     assert_eq!(ledger.runs(99).unwrap().len(), 2);
     insert(&ledger, "after").unwrap();
+}
+
+/// The refusal is kept when its run is not, and only for its revision.
+#[test]
+fn a_changed_command_is_known_after_its_run_is_deleted() {
+    let dir = Dir::new();
+    let mut ledger = dir.open();
+    ledger
+        .begin_execution(&run("r1", "a", 1), "hub-1", &tags("REQ"))
+        .unwrap();
+    let revision = run("r1", "a", 1).revision;
+    assert!(!ledger.contract_changed("a", revision).unwrap());
+    let reason = Some(BATCH_CONTRACT_CHANGED);
+    ledger
+        .finish_execution("REQ", "r1", RunOutcome::Failed, 0, reason)
+        .unwrap();
+    ledger
+        .conn()
+        .unwrap()
+        .execute_batch("DELETE FROM executions;")
+        .unwrap();
+    // Another automation goes on.
+    for i in 0..20 {
+        let id = format!("other{i}");
+        ledger
+            .insert_run(&run(&id, "b", 2), RunOutcome::Succeeded, None)
+            .unwrap();
+    }
+    prune_runs(ledger.conn().unwrap(), 8).unwrap();
+    assert_eq!(ledger.run_outcome("r1").unwrap(), None);
+    drop(ledger);
+    let ledger = dir.open();
+    assert!(ledger.contract_changed("a", revision).unwrap());
+    assert!(!ledger.contract_changed("a", revision + 1).unwrap());
+    assert!(!ledger.contract_changed("b", revision).unwrap());
 }

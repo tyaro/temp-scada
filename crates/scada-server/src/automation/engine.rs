@@ -32,7 +32,7 @@
 pub(crate) mod handshake;
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use banto_tagclient::ValueQuality;
@@ -41,7 +41,8 @@ use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::Instant;
 
 use self::handshake::{Open, StepEnd, Watching};
-use super::batch::{self, BatchAnswer, BatchEntry, BatchPlan};
+use super::batch::{self, BatchPlan};
+use super::batch_db::{self, BATCH_CONTRACT_CHANGED, BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT};
 use super::definition::{Action, Automation, BatchColumn, Constant, Definition, Source, Trigger};
 use super::ledger::{
     now_ms, NewRun, OpenExecution, RunOutcome, StoppedAutomation, RUN_INTERRUPTED,
@@ -863,6 +864,18 @@ impl Run {
         let internal = || ErrorCode::Internal.as_str().to_owned();
         let side = &self.shared.automation;
         let recorder = side.recorder().ok_or(UNSUPPORTED_ACTION)?;
+        let target = self.definition.batch_targets.get(&self.automation);
+        let target = target.ok_or(UNSUPPORTED_ACTION)?;
+        if !same_hub_id(recorder.hub_id(), &self.definition.hub_id) {
+            return Err(ErrorCode::HubMismatch.as_str().into());
+        }
+        // Until the user has checked the new version and applied again.
+        let changed = side
+            .lock()
+            .contract_changed(&self.automation, self.definition.revision);
+        if changed.map_err(|error| error.code.as_str().to_owned())? {
+            return Err(BATCH_CONTRACT_CHANGED.into());
+        }
         let request = self.request.as_deref().ok_or_else(internal)?;
         let watching = self.watching.as_ref().ok_or_else(internal)?;
         let plan = BatchPlan::new(request, batch_id, columns);
@@ -882,16 +895,20 @@ impl Run {
         if !same_hub(Some(&read.hub_id), read.generation) {
             return Err(ErrorCode::HubChanged.as_str().into());
         }
+        if !target.has_types(batch_id, columns, &read.types) {
+            return Err(BATCH_TAG_TYPE_CHANGED.into());
+        }
         let (batch_id, values) = plan.take(&read.values)?;
-        let entry = BatchEntry {
-            run_id: self.id.clone(),
-            hub_id: read.hub_id,
-            hub_generation: read.generation,
-            command: command.to_owned(),
-            batch_id,
-            triggered_at_ms: self.triggered_at_ms,
-            values,
-        };
+        let request = target.request(&self.id, &batch_id, self.triggered_at_ms, &values);
+        let request = request.map_err(|column| {
+            eprintln!(
+                "scada-server: the batch of the run {} does not fit {command}: {}",
+                self.id,
+                column.unwrap_or("its identity")
+            );
+            BATCH_VALUE_NOT_FIT
+        })?;
+        let entry = target.entry(command, &batch_id, &request);
         let stored = |stored: Result<(), ServerError>| {
             stored.map_err(|error| {
                 eprintln!(
@@ -919,13 +936,26 @@ impl Run {
         };
         may_send().await?;
         stored(side.lock().note_batch_sent(&self.id))?;
-        // The ledger may have waited for a lock: what came meanwhile counts.
-        may_send().await?;
-        Ok(match recorder.record(entry).await {
-            BatchAnswer::Recorded => (RunOutcome::Succeeded, 0, None),
-            BatchAnswer::NotRecorded { reason } => (RunOutcome::Failed, 0, Some(reason)),
-            BatchAnswer::Unknown { reason } => (RunOutcome::Uncertain, 0, Some(reason)),
-        })
+        // Asked again just before the first byte: the ledger may have waited
+        // for a lock, and the recorder for the connection.
+        let refused = Mutex::new(None);
+        let last = || -> batch_db::BatchFuture<'_, bool> {
+            Box::pin(async {
+                let refusal = may_send().await.err();
+                let sends = refusal.is_none();
+                *refused.lock().unwrap_or_else(|e| e.into_inner()) = refusal;
+                sends
+            })
+        };
+        let answer = recorder.record(command, &request, Box::new(last)).await;
+        let refusal = refused.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let (outcome, reason) = batch_db::ending(answer);
+        // An answer that says otherwise is not made less than it is.
+        let reason = match outcome {
+            RunOutcome::Failed => refusal.or(reason),
+            _ => reason,
+        };
+        Ok((outcome, 0, reason))
     }
 
     /// The source tag's value, read now from the Hub the run started with.

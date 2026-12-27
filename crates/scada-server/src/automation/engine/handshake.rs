@@ -32,6 +32,7 @@ use tokio::time::Instant;
 use super::{on_hub, Engine, Task, NOT_EXECUTING, SOURCE_NOT_GOOD};
 use crate::api::{HubLink, HubLinkState};
 use crate::automation::batch::{is_of_the_values, HUB_SETTINGS_CHANGED};
+use crate::automation::batch_db::BATCH_DUPLICATE;
 use crate::automation::definition::Definition;
 use crate::automation::ledger::{
     now_ms, CloseNote, ExecutionState, OpenExecution, ResultWrite, RunOutcome, RUN_INTERRUPTED,
@@ -63,6 +64,7 @@ mod error_code {
     pub(super) const REJECTED: i32 = 3;
     pub(super) const TAGGED_OUT: i32 = 4;
     pub(super) const HUB: i32 = 5;
+    pub(super) const RECORDED_BEFORE: i32 = 6;
 }
 
 /// What the engine saw of a request, for the write that waits in the relay.
@@ -842,6 +844,7 @@ enum Unwritten {
 fn error_code_of(reason: Option<&str>) -> i32 {
     match reason {
         Some(SOURCE_NOT_GOOD) => error_code::SOURCE_NOT_GOOD,
+        Some(BATCH_DUPLICATE) => error_code::RECORDED_BEFORE,
         Some("tagged_out" | "tag_unknown") => error_code::TAGGED_OUT,
         Some(
             "hub_unavailable" | "hub_mismatch" | "hub_unreachable" | "hub_key_invalid"

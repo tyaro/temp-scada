@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::batch_db::BatchTargets;
 use super::ledger::{AppliedDefinition, HandshakeTags};
 use crate::error::{ErrorCode, ServerError};
 use crate::relay::same_hub_id;
@@ -21,6 +22,7 @@ pub(crate) struct Definition {
     pub project_id: String,
     pub project_digest: String,
     pub automations: Vec<Automation>,
+    pub batch_targets: BatchTargets,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -167,10 +169,11 @@ impl Definition {
             project_id: applied.project_id,
             project_digest: applied.project_digest,
             automations,
+            batch_targets: applied.batch_targets,
         })
     }
 
-    fn read(automations: &Value) -> Result<Vec<Automation>, ServerError> {
+    pub(super) fn read(automations: &Value) -> Result<Vec<Automation>, ServerError> {
         Vec::deserialize(automations).map_err(|e| {
             ServerError::new(
                 ErrorCode::ProfileCorrupt,

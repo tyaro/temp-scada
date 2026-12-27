@@ -2,7 +2,8 @@
 //! design §4.2, §4.9 の予約, §4 の 13).
 //!
 //! In order: the Project's check (schema and `scada_model::automations`,
-//! A1) → the Hub's catalog and the tags' types → the reservations of the
+//! A1) → the Hub's catalog and the tags' types → the DB Commands of the batch
+//! records (§4.5) → the reservations of the
 //! open executions → the ledger, with the next revision. Nothing is stored
 //! unless every step passes. The ledger's lock is held from the
 //! reservations' check to the store, so no execution opens in between.
@@ -17,6 +18,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::batch_db::{self, BatchTargets};
 use super::definition::Definition;
 use super::engine::on_hub;
 use super::ledger::{NewDefinition, OpenExecution};
@@ -77,7 +79,8 @@ pub struct ReservedTag {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AutomationApplyError {
     /// The request or the Project is not valid (schema, A1's check, the
-    /// user name or the digest). The message is A1's text.
+    /// user name or the digest), or a batch record does not go with its DB
+    /// Command. The message is told to the user.
     Invalid { message: String },
     /// A tag is not in the Hub's catalog or not of its type (A1's
     /// `validate_types`).
@@ -135,6 +138,7 @@ pub struct PreparedAutomations {
     project_digest: String,
     hub_id: String,
     automations: Value,
+    batch_targets: BatchTargets,
     warnings: Vec<AutomationApplyWarning>,
 }
 
@@ -186,12 +190,13 @@ pub(crate) async fn prepare(
         .map_err(|error| AutomationApplyError::Ledger { error })?;
     let project = scada_model::Project::from_json(project_json).map_err(invalid)?;
     let value = project.as_value();
-    // Without a recorder (the product has none until stage B3) nothing here
+    // Without a recorder (the product has none yet) nothing here
     // can store a batch: such a definition is refused whole, even when that
     // automation is off, so that no server answers a request without
     // recording it.
     let batch = scada_model::automations::first_batch_record(value);
-    if let Some(name) = batch.filter(|_| shared.automation.recorder().is_none()) {
+    let recorder = shared.automation.recorder();
+    if let Some(name) = batch.filter(|_| recorder.is_none()) {
         return Err(invalid(format!(
             "バッチ記録の処理は、この版の server ではまだ適用できません: {name}"
         )));
@@ -217,6 +222,15 @@ pub(crate) async fn prepare(
             hub_id: catalog.hub_id.clone(),
         }
     })?;
+    let batch_targets = match recorder {
+        Some(recorder) => {
+            let read = Definition::read(&automations).map_err(|error| invalid(error.message))?;
+            batch_db::targets(&*recorder, &catalog.hub_id, &read, &types)
+                .await
+                .map_err(invalid)?
+        }
+        None => BatchTargets::new(),
+    };
     let warnings = scada_model::automations::warnings(value)
         .into_iter()
         .map(|w| AutomationApplyWarning {
@@ -231,6 +245,7 @@ pub(crate) async fn prepare(
         project_digest: project_digest.to_owned(),
         hub_id: catalog.hub_id,
         automations,
+        batch_targets,
         warnings,
     })
 }
@@ -251,6 +266,7 @@ pub(crate) fn store(
         project_digest,
         hub_id,
         automations,
+        batch_targets,
         warnings,
     } = prepared;
     let ledger_error = |error| AutomationApplyError::Ledger { error };
@@ -287,6 +303,7 @@ pub(crate) fn store(
             project_id: &project_id,
             project_digest: &project_digest,
             automations: &automations,
+            batch_targets: &batch_targets,
             zero_first: &zero_first,
         })
         .map_err(ledger_error)?;
