@@ -56,7 +56,7 @@ pub use automation::engine::{
 pub use automation::ledger::batch_decisions::{
     BatchDecision, BatchDecisionKind, BatchesMoved, ResendConfirmed, SameDestination,
 };
-pub use automation::ledger::batch_restore::{SendingStop, SendingStopReason};
+pub use automation::ledger::batch_restore::{BatchSending, SendingStop, SendingStopReason};
 pub use automation::ledger::batches::{BatchRow, BatchState};
 pub use automation::ledger::{
     AppliedDefinition, CloseNote, ExecutionState, HandshakeTags, OpenExecution, ResultWrite,

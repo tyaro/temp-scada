@@ -146,6 +146,24 @@ fn a_start_that_failed_in_between_changes_what_is_told_in_nothing() {
     }
 }
 
+/// First the last change outside failed, then the one of the ledger.
+#[test]
+fn failures_one_after_the_other_are_not_taken_for_a_restore() {
+    let mut profile = Profile::new();
+    profile.start();
+    for _ in 0..3 {
+        profile.numbers.left = Some(AtomicUsize::new(1));
+        assert!(profile.try_start().is_err());
+        // The ledger as if it had not taken the number.
+        let before = profile.copy();
+        profile.numbers.left = Some(AtomicUsize::new(1));
+        assert!(profile.try_start().is_err());
+        profile.restore(&before);
+    }
+    profile.numbers.left = None;
+    assert_eq!(profile.start(), None);
+}
+
 #[test]
 fn a_ledger_of_form_4_is_numbered_from_the_next_start() {
     let profile = Profile::new();

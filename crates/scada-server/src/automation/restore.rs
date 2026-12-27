@@ -112,6 +112,8 @@ fn refused(e: impl fmt::Display) -> ServerError {
 pub(crate) struct Compared {
     pub(crate) numbers: Option<Arc<dyn LedgerNumberStore>>,
     pub(crate) done: bool,
+    /// Why the last try failed.
+    pub(crate) error: Option<String>,
 }
 
 /// Compares the ledger with the marker and the number outside, stops the
@@ -147,10 +149,11 @@ pub(crate) fn compare(
     });
     // Above every number a copy may have.
     let next = number.max(known.number).max(known.next.unwrap_or(0)) + 1;
-    // The number a copy is told by stays there until the stop is stored.
+    // The number a copy is told by stays there until the stop is stored; one
+    // that was right is still right when the ledger does not take the next.
     if let Some(numbers) = numbers {
         let about = LedgerNumber {
-            number: known.number,
+            number: if differs { known.number } else { number },
             next: Some(next),
         };
         numbers.set(server, about)?;

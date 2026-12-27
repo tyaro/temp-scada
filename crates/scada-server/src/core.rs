@@ -677,9 +677,9 @@ impl ServerCore {
         self.shared.automation.set_ledger_numbers(numbers);
     }
 
-    /// Why no batch is sent until a user resumes it, if so.
-    pub fn batch_sending_stop(&self) -> Result<Option<crate::SendingStop>, ServerError> {
-        self.shared.automation.lock().sending_stop()
+    /// Whether the kept batches are sent, or held back for a restore.
+    pub fn batch_sending(&self) -> Result<crate::BatchSending, ServerError> {
+        self.shared.automation.batch_sending()
     }
 
     /// Sends the kept batches again for `user`, whom the host checked with

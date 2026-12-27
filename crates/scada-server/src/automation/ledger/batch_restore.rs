@@ -50,6 +50,23 @@ pub struct SendingStop {
     pub stopped_at_ms: u64,
 }
 
+/// Whether the kept batches are sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum BatchSending {
+    /// Not yet known: the ledger was not compared since the server started.
+    /// `error`: it could not be, and is tried again.
+    NotCompared { error: Option<String> },
+    /// Not until a user resumes it.
+    Stopped { stop: SendingStop },
+    /// Nothing of a restore holds them back.
+    Allowed,
+}
+
 impl Ledger {
     pub(crate) fn number(&self) -> Result<u64, ServerError> {
         self.conn()?
@@ -59,7 +76,8 @@ impl Ledger {
     }
 
     /// Takes the next number and, with a reason, stops the sending, in one
-    /// change. A stop still in effect stays the one it is.
+    /// change. It takes the place of one in effect, which may have come with
+    /// the copy: that one's id resumes nothing any more.
     pub(crate) fn renumber(
         &mut self,
         number: u64,
@@ -73,9 +91,10 @@ impl Ledger {
         tx.execute("UPDATE ledger_number SET number = ?1", [ms(number)])
             .map_err(|e| record_failed(&e))?;
         if let Some(reason) = stop {
+            tx.execute("DELETE FROM sending_stops WHERE resumed_at_ms IS NULL", [])
+                .map_err(|e| record_failed(&e))?;
             tx.execute(
-                "INSERT INTO sending_stops (id, reason, stopped_at_ms) SELECT ?1, ?2, ?3 \
-                 WHERE NOT EXISTS (SELECT 1 FROM sending_stops WHERE resumed_at_ms IS NULL)",
+                "INSERT INTO sending_stops (id, reason, stopped_at_ms) VALUES (?1, ?2, ?3)",
                 params![
                     uuid::Uuid::now_v7().to_string(),
                     reason.as_str(),

@@ -32,6 +32,7 @@ use crate::ids::ServiceId;
 use batch_db::BatchRecorder;
 use definition::Definition;
 use engine::{ExecutionLease, SoleServer};
+use ledger::batch_restore::BatchSending;
 use ledger::{now_ms, ExecutionState, Ledger, StoppedAutomation};
 use restore::{Compared, LedgerNumberStore, BATCH_RESTORE_MARKER};
 
@@ -172,7 +173,7 @@ impl AutomationSide {
     pub(crate) fn set_ledger_numbers(&self, numbers: Arc<dyn LedgerNumberStore>) {
         *self.compared.lock().unwrap_or_else(|e| e.into_inner()) = Compared {
             numbers: Some(numbers),
-            done: false,
+            ..Compared::default()
         };
         self.batches.notify_one();
     }
@@ -183,7 +184,10 @@ impl AutomationSide {
         let mut compared = self.compared.lock().unwrap_or_else(|e| e.into_inner());
         let mut ledger = self.lock();
         if !compared.done {
-            restore::compare(&mut ledger, dir, server, compared.numbers.as_deref())?;
+            let numbers = compared.numbers.as_deref();
+            let result = restore::compare(&mut ledger, dir, server, numbers);
+            compared.error = result.as_ref().err().map(|e| e.message.clone());
+            result?;
             compared.done = true;
             if let Some(stop) = ledger.sending_stop()? {
                 eprintln!(
@@ -193,6 +197,16 @@ impl AutomationSide {
             }
         }
         Ok(ledger.sending_stop()?.is_none())
+    }
+
+    pub(crate) fn batch_sending(&self) -> Result<BatchSending, ServerError> {
+        let compared = self.compared.lock().unwrap_or_else(|e| e.into_inner());
+        if !compared.done {
+            let error = compared.error.clone();
+            return Ok(BatchSending::NotCompared { error });
+        }
+        let stop = self.lock().sending_stop()?;
+        Ok(stop.map_or(BatchSending::Allowed, |stop| BatchSending::Stopped { stop }))
     }
 
     /// When the automation was resumed last, by this process.
@@ -414,9 +428,18 @@ pub(crate) fn decide_batches<T>(
 }
 
 /// Sends the kept batches again after a restore. The marker goes first: one
-/// that stayed would stop the sending at the next start again.
+/// that stayed would stop the sending at the next start again. Refused before
+/// the ledger was compared: a stop it has may be of the copy, not of this
+/// restore.
 pub(crate) fn resume_sending(shared: &Shared, stop: &str, user: &str) -> Result<(), ServerError> {
     let marker = shared.profile.dir().join(BATCH_RESTORE_MARKER);
+    let compared = &shared.automation.compared;
+    let compared = compared.lock().unwrap_or_else(|e| e.into_inner());
+    if !compared.done {
+        return Err(invalid(
+            "it is not known yet whether the ledger was restored".into(),
+        ));
+    }
     decide_batches(shared, user, |ledger| {
         if ledger.sending_stop()?.is_none_or(|now| now.id != stop) {
             return Err(invalid(
