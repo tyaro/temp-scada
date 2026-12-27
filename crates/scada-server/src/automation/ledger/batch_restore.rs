@@ -60,7 +60,10 @@ pub struct SendingStop {
 pub enum BatchSending {
     /// Not yet known: the ledger was not compared since the server started.
     /// `error`: it could not be, and is tried again.
-    NotCompared { error: Option<String> },
+    NotCompared {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// Not until a user resumes it.
     Stopped { stop: SendingStop },
     /// Nothing of a restore holds them back.

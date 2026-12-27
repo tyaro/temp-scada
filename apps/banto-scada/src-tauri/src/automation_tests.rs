@@ -210,7 +210,10 @@ fn the_saved_automations_are_applied_stopped_and_resumed_by_name() {
     let status = || call("server_automations", json!({})).unwrap();
     assert_eq!(
         status(),
-        json!({"openExecutions": [], "stopped": [], "standingRequests": [], "uncertainRuns": []})
+        json!({"openExecutions": [], "stopped": [], "standingRequests": [], "uncertainRuns": [], "batches": {
+            "keepsChanges": true, "sending": {"kind": "notCompared"},
+            "notSent": "batch_no_key", "limit": 10_000, "lines": []
+        }})
     );
 
     let path = dir.0.join("plant.json");
@@ -337,6 +340,15 @@ fn the_saved_automations_are_applied_stopped_and_resumed_by_name() {
         call("server_automation_batch", json!({"runId": ID})),
         Ok(Value::Null)
     );
+    assert_eq!(status()["batches"]["lines"], json!([]));
+    assert_eq!(
+        call("server_automation_batches", json!({})),
+        Ok(json!({"held": [], "first": []}))
+    );
+    for (command, args) in batch_decisions() {
+        let refused = call(command, args).unwrap_err();
+        assert_eq!(refused["code"], json!("invalid_request"), "{command}");
+    }
 
     // Not a Project, and no file.
     std::fs::write(&path, b"{}").unwrap();
@@ -349,6 +361,26 @@ fn the_saved_automations_are_applied_stopped_and_resumed_by_name() {
         json!({"kind": "refused", "reason": "unknownFile"})
     );
     block_on(app.state::<ServerHost>().stop());
+}
+
+/// What an Admin decides about the kept batches, of one that is not there.
+fn batch_decisions() -> [(&'static str, Value); 5] {
+    let changes = json!({"runId": ID, "changes": 0});
+    let confirmed = json!({"changes": 0, "contractVersion": "v"});
+    let same = json!({"hubId": "h", "revision": 0, "command": "c", "from": "a", "to": "b"});
+    [
+        (
+            "server_automation_batch_resend",
+            json!({"runId": ID, "confirmed": confirmed}),
+        ),
+        ("server_automation_batch_drop", changes.clone()),
+        ("server_automation_batch_hold", changes),
+        ("server_automation_batches_move", json!({"same": same})),
+        (
+            "server_automation_batch_sending_resume",
+            json!({"stopId": ID}),
+        ),
+    ]
 }
 
 #[test]
@@ -398,7 +430,11 @@ fn the_runtime_stops_and_resumes_and_a_shared_terminal_has_no_automations() {
             "server_automation_cleanup_retry",
             json!({"requestTag": "REQ", "runId": ID}),
         ),
-    ] {
+        ("server_automation_batches", json!({})),
+    ]
+    .into_iter()
+    .chain(batch_decisions())
+    {
         let refused = invoke(&webview, command, args).unwrap_err();
         assert_eq!(refused["code"], json!("not_embedded"), "{command}");
     }

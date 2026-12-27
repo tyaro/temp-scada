@@ -122,6 +122,28 @@ fn changing_the_server_settings_needs_an_admin_in_operation() {
             "server_automation_cleanup_retry",
             json!({"requestTag": "REQ", "runId": ID}),
         ),
+        (
+            "server_automation_batch_resend",
+            json!({"runId": ID, "confirmed": {"changes": 0, "contractVersion": "v"}}),
+        ),
+        (
+            "server_automation_batch_drop",
+            json!({"runId": ID, "changes": 0}),
+        ),
+        (
+            "server_automation_batch_hold",
+            json!({"runId": ID, "changes": 0}),
+        ),
+        (
+            "server_automation_batches_move",
+            json!({"same": {
+                "hubId": "h", "revision": 0, "command": "c", "from": "a", "to": "b"
+            }}),
+        ),
+        (
+            "server_automation_batch_sending_resume",
+            json!({"stopId": ID}),
+        ),
         ("server_tagout_restore", json!({})),
         ("server_tagout_reconcile", json!({"note": "照合した"})),
     ];

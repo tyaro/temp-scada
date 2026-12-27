@@ -200,13 +200,21 @@ impl AutomationSide {
     }
 
     pub(crate) fn batch_sending(&self) -> Result<BatchSending, ServerError> {
+        self.lock_with_sending().map(|(_, sending)| sending)
+    }
+
+    /// The ledger locked, and whether its batches are sent.
+    fn lock_with_sending(&self) -> Result<(MutexGuard<'_, Ledger>, BatchSending), ServerError> {
         let compared = self.compared.lock().unwrap_or_else(|e| e.into_inner());
-        if !compared.done {
+        let ledger = self.lock();
+        let sending = if compared.done {
+            let stop = ledger.sending_stop()?;
+            stop.map_or(BatchSending::Allowed, |stop| BatchSending::Stopped { stop })
+        } else {
             let error = compared.error.clone();
-            return Ok(BatchSending::NotCompared { error });
-        }
-        let stop = self.lock().sending_stop()?;
-        Ok(stop.map_or(BatchSending::Allowed, |stop| BatchSending::Stopped { stop }))
+            BatchSending::NotCompared { error }
+        };
+        Ok((ledger, sending))
     }
 
     /// When the automation was resumed last, by this process.

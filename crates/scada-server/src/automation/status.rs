@@ -8,8 +8,10 @@ use serde::{Deserialize, Serialize};
 use super::apply::connected_hub;
 use super::definition::Definition;
 use super::engine::on_hub;
+use super::ledger::batch_view::BatchQueue;
 use super::ledger::batches::BatchRow;
 use super::ledger::{AppliedDefinition, OpenExecution, RunRecord, StoppedAutomation};
+use super::queue;
 use crate::core::Shared;
 use crate::error::ServerError;
 use crate::values;
@@ -36,6 +38,8 @@ pub struct AutomationStatus {
     /// Of each applied automation, the last run whose writes are not known,
     /// until a later run of it succeeds (§4.1).
     pub uncertain_runs: Vec<RunRecord>,
+    /// The kept batch records, of every definition there was.
+    pub batches: BatchQueue,
 }
 
 /// A run's batch record, to look into in the Hub and its database (§4.5).
@@ -76,7 +80,9 @@ pub enum StandingReason {
 pub(crate) fn status(shared: &Shared) -> Result<AutomationStatus, ServerError> {
     let side = &shared.automation;
     // One lock for the whole view, so that its parts are of one moment.
-    let ledger = side.lock();
+    let not_sent = queue::not_sent(shared);
+    let (ledger, sending) = side.lock_with_sending()?;
+    let batches = ledger.batch_queue(sending, not_sent)?;
     let applied = ledger.current()?;
     let mut open_executions = ledger.open_executions()?;
     for open in &mut open_executions {
@@ -136,5 +142,6 @@ pub(crate) fn status(shared: &Shared) -> Result<AutomationStatus, ServerError> {
         stopped,
         standing_requests,
         uncertain_runs,
+        batches,
     })
 }

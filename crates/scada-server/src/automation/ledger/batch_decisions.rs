@@ -95,7 +95,7 @@ pub struct BatchesMoved {
 /// What two versions must have in common for a batch of one to be sent to the
 /// other.
 #[derive(Debug, PartialEq, Eq)]
-struct Shape {
+pub(super) struct Shape {
     record_name: String,
     batch_id: BatchType,
     values: BTreeMap<String, BatchType>,
@@ -125,6 +125,18 @@ fn shape_of(
         };
         Some((target.contract_version.clone(), shape))
     })
+}
+
+/// A Hub's DB Command as `definition` was applied with it; `None` when it has
+/// none of that name, or is another Hub's.
+pub(super) fn shape_in(
+    definition: Option<&AppliedDefinition>,
+    hub_id: &str,
+    command: &str,
+) -> Option<(String, Shape)> {
+    definition
+        .filter(|definition| hub_key(&definition.hub_id) == hub_id)
+        .and_then(|definition| shape_of(definition, |_, name| name == command))
 }
 
 fn refused(message: String) -> ServerError {
@@ -384,20 +396,20 @@ impl Ledger {
             .ok_or_else(|| refused(format!("the run {run_id} kept no batch")))
     }
 
-    /// The DB Command as the definition in effect was applied with it; `None`
-    /// when it has none of that name, or is another Hub's.
+    /// [`shape_in`] the definition in effect.
     fn applied_shape(
         &self,
         hub_id: &str,
         command: &str,
     ) -> Result<Option<(String, Shape)>, ServerError> {
-        Ok(self
-            .current()?
-            .filter(|definition| hub_key(&definition.hub_id) == hub_id)
-            .and_then(|definition| shape_of(&definition, |_, name| name == command)))
+        Ok(shape_in(self.current()?.as_ref(), hub_id, command))
     }
 
-    fn shape_kept(&self, revision: u64, automation_id: &str) -> Result<Option<Shape>, ServerError> {
+    pub(super) fn shape_kept(
+        &self,
+        revision: u64,
+        automation_id: &str,
+    ) -> Result<Option<Shape>, ServerError> {
         Ok(self
             .definition(revision)?
             .and_then(|definition| shape_of(&definition, |id, _| id == automation_id))

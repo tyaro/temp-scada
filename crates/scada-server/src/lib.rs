@@ -57,6 +57,9 @@ pub use automation::ledger::batch_decisions::{
     BatchDecision, BatchDecisionKind, BatchesMoved, ResendConfirmed, SameDestination,
 };
 pub use automation::ledger::batch_restore::{BatchSending, SendingStop, SendingStopReason};
+pub use automation::ledger::batch_view::{
+    BatchLine, BatchQueue, LineStop, QueuedBatch, QueuedBatches, MAX_HELD_SHOWN,
+};
 pub use automation::ledger::batches::{BatchRow, BatchState};
 pub use automation::ledger::{
     AppliedDefinition, CloseNote, ExecutionState, HandshakeTags, OpenExecution, ResultWrite,
