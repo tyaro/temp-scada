@@ -6,6 +6,7 @@
 import type { Automation, AutomationWarning } from "../../lib/automations";
 import { sameOwnedJson } from "../../lib/json-equality";
 import { serverSettingsRefusedText } from "../server/settings-permission";
+import { batchTry, type BatchTry } from "./batch-trial";
 import {
   automationErrorText,
   type AutomationStatus,
@@ -67,6 +68,8 @@ export interface AutomationApplyPort {
     revision: number,
     hubId: string,
   ): Promise<ApplyAnswer>;
+  /** バッチ記録を適用する前に確かめる（B4-2）。何も書かない。 */
+  tryBatch: BatchTry;
 }
 
 type Invoke = (
@@ -90,6 +93,7 @@ export function automationApplyPort(invoke: Invoke): AutomationApplyPort {
         revision,
         hubId,
       }) as Promise<ApplyAnswer>,
+    tryBatch: batchTry(invoke),
   };
 }
 

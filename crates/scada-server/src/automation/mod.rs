@@ -12,6 +12,7 @@ pub(crate) mod ledger;
 mod schedule;
 mod signal;
 pub(crate) mod status;
+pub(crate) mod trial;
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;

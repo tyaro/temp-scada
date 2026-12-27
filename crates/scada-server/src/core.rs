@@ -516,6 +516,19 @@ impl ServerCore {
         crate::automation::apply::store(&self.shared, prepared, applied_by)
     }
 
+    /// Tries the batch record `automation_id` of the Project before it is
+    /// applied (S10b B4-2): its DB Command and its reads. Nothing is written.
+    pub fn try_automation_batch(
+        &self,
+        project_json: String,
+        automation_id: String,
+    ) -> impl std::future::Future<Output = Result<crate::BatchTrial, AutomationApplyError>>
+           + Send
+           + 'static {
+        let shared = Arc::clone(&self.shared);
+        async move { crate::automation::trial::try_batch(&shared, &project_json, &automation_id).await }
+    }
+
     /// What the screens show of the automations (S10b A3), at one moment.
     pub fn automation_status(&self) -> Result<crate::AutomationStatus, ServerError> {
         crate::automation::status::status(&self.shared)

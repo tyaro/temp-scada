@@ -747,6 +747,7 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             automation::server_automation_cleanup_retry,
             automation::server_automations_saved,
             automation::server_automations_apply,
+            automation::server_automation_batch_try,
             db_key::server_db_key,
             db_key::server_db_key_register,
             db_key::server_db_key_delete,

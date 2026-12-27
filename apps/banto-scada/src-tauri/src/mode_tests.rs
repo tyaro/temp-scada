@@ -154,7 +154,8 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // `personal_language_set`, #607 L4b).
     // The key of the DB Commands has 3 (`server_db_key`,
     // `server_db_key_register`, `server_db_key_delete`, S10b B3-2).
-    assert_eq!(listed.len(), 146);
+    // Trying a batch record has 1 (`server_automation_batch_try`, S10b B4-2).
+    assert_eq!(listed.len(), 147);
     // 段階 3 A5: the enrollment code's commands are neither listed nor
     // handled; a shared terminal registers by a pairing only.
     for gone in ["server_register", "server_enrollment_code_issue"] {
@@ -553,6 +554,10 @@ fn editor_only_calls() -> Vec<(&'static str, Value)> {
         (
             "server_automations_apply",
             json!({"fileId": 1, "projectDigest": "d", "revision": 0, "hubId": "h"}),
+        ),
+        (
+            "server_automation_batch_try",
+            json!({"fileId": 1, "projectDigest": "d", "automationId": "a"}),
         ),
         ("server_db_key", json!({})),
         ("server_db_key_register", json!({"secret": "s"})),

@@ -898,3 +898,138 @@ async fn an_apply_checked_with_another_key_is_refused() {
     core.store_automations(prepared, "管理者").unwrap();
     assert_eq!(revision(), before + 1);
 }
+
+async fn tried(core: &ServerCore) -> Value {
+    let trial = core.try_automation_batch(project(), A1.into()).await;
+    serde_json::to_value(trial.expect("tried")).unwrap()
+}
+
+/// Before anything is applied and with the request off: read as a request
+/// would be, beside the DB Command, and nothing is written anywhere.
+#[tokio::test(start_paused = true)]
+async fn a_batch_is_tried_without_a_request_or_a_trace() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.start(&profile);
+    resubscribed().await;
+    plant.read_as(|_, _, tags| {
+        let value = |tag: &String| match tag.as_str() {
+            "REQ" => ReadValue::Bool(false),
+            "LOT" => ReadValue::Num(40_000.0),
+            "V99" => ReadValue::Num(1e300),
+            tag => good(tag),
+        };
+        Ok(tags.iter().map(value).collect())
+    });
+    let trial = tried(&core).await;
+    assert_eq!(trial["hubId"], HUB_A);
+    assert_eq!(
+        trial["database"],
+        json!({ "kind": "fits", "contractVersion": "v-1", "recordName": "line_a" })
+    );
+    let read = &trial["read"];
+    assert_eq!(read["kind"], "read");
+    let sizes: Vec<usize> = read["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| group["tags"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(sizes, [64, 40]);
+    assert_eq!(read["groups"][0].get("problem"), None);
+    // The identity's column is an `int16`.
+    assert_eq!(
+        read["batchId"],
+        json!({ "tag": "LOT", "value": 40_000.0, "fits": false })
+    );
+    assert_eq!(read["values"].as_array().unwrap().len(), COLUMNS);
+    assert_eq!(
+        read["values"][7],
+        json!({ "tag": "V7", "value": 7.0, "fits": true })
+    );
+    assert_eq!(read["values"][99]["fits"], json!(false));
+
+    assert!(plant.writes().is_empty() && plant.entries().is_empty());
+    assert_eq!(runs(&core), 0);
+    assert_eq!(core.applied_automations().unwrap(), None);
+}
+
+/// A group the Hub refuses is told with its tags, and the others are read.
+#[tokio::test(start_paused = true)]
+async fn a_trial_tells_the_groups_that_are_not_one_request() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.start(&profile);
+    resubscribed().await;
+    plant.read_as(|_, before, tags| match before {
+        0 => Err(ReadTogetherError::Failed(ErrorKind::ReadNotOneRequest)),
+        _ => all_good(tags),
+    });
+    let read = tried(&core).await["read"].take();
+    assert_eq!(plant.reads(), 2);
+    assert_eq!(read["groups"][0]["problem"], "read_not_one_request");
+    assert_eq!(read["groups"][0]["tags"][2], "V0");
+    assert_eq!(read["groups"][1].get("problem"), None);
+    // The identity is in every group.
+    assert_eq!(read["batchId"]["value"], json!(42.0));
+    assert_eq!(read["values"][0], json!({ "tag": "V0" }));
+    assert_eq!(read["values"][99]["value"], json!(99.0));
+
+    type Change = fn(&Plant) -> ErrorKind;
+    let cases: [(Change, &str); 3] = [
+        (|_| ErrorKind::Transport, "hub_unreachable"),
+        (|_| ErrorKind::ReadTargetChanged, HUB_SETTINGS_CHANGED),
+        (
+            |plant| {
+                plant.reader.script().catalog.revision += 1;
+                ErrorKind::ReadFailed
+            },
+            HUB_SETTINGS_CHANGED,
+        ),
+    ];
+    for (change, reason) in cases {
+        plant.read_as(move |plant, _, _| Err(ReadTogetherError::Failed(change(plant))));
+        let read = tried(&core).await["read"].take();
+        assert_eq!(read, json!({ "kind": "failed", "reason": reason }));
+    }
+}
+
+/// All that differs from the DB Command is told at once; the reads do not
+/// need it.
+#[tokio::test(start_paused = true)]
+async fn a_trial_tells_all_that_differs_from_the_command() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.start(&profile);
+    resubscribed().await;
+    {
+        let mut schema = plant.schema.lock().unwrap();
+        schema.values[0].name = Some("other".into());
+        schema.values[1].data_type = "bool".into();
+        schema.batch_id.data_type = "string".into();
+    }
+    let trial = tried(&core).await;
+    let problems = trial["database"]["problems"].as_array().unwrap();
+    for (problem, said) in problems.iter().zip(["バッチの識別", "c0", "c1", "other"]) {
+        assert!(problem.as_str().unwrap().contains(said), "{problem}");
+    }
+    assert_eq!(problems.len(), 4);
+    assert_eq!(
+        trial["read"]["values"][5],
+        json!({ "tag": "V5", "value": 5.0 })
+    );
+
+    core.set_batch_recorder(None);
+    let trial = tried(&core).await;
+    assert_eq!(trial["database"]["kind"], "differs");
+    assert!(trial["database"]["problems"][0]
+        .as_str()
+        .unwrap()
+        .contains("キー"));
+    assert_eq!(trial["read"]["kind"], "read");
+
+    let other = core.try_automation_batch(project(), "other".into()).await;
+    assert!(matches!(other, Err(AutomationApplyError::Invalid { .. })));
+    let mut catalog = plant.reader.script().catalog.clone();
+    catalog.tags.retain(|tag| tag.external_name != "V3");
+    plant.reader.script().catalog = catalog;
+    let missing = core.try_automation_batch(project(), A1.into()).await;
+    assert!(matches!(missing, Err(AutomationApplyError::Types { .. })));
+}

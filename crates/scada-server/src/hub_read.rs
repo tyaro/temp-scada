@@ -850,10 +850,10 @@ async fn query(shared: &Shared, tags: Option<Vec<String>>) -> Result<Answer, Ser
 
 /// What [`read_groups`] read: the values of each group, in order.
 #[derive(Debug)]
-pub(crate) struct GroupsRead {
+pub(crate) struct GroupsRead<T = Vec<ReadValue>> {
     pub hub_id: String,
     pub generation: u64,
-    pub values: Vec<Vec<ReadValue>>,
+    pub values: Vec<T>,
     /// The types of the catalog's tags while they were read, by name.
     pub types: HashMap<String, String>,
 }
@@ -890,6 +890,28 @@ pub(crate) async fn read_groups(
     groups: &[Vec<String>],
     goes_on: impl Fn(&[ReadValue]) -> bool,
 ) -> Result<GroupsRead, GroupsFailed> {
+    let read = read_each_group(shared, groups, |read| match read {
+        Ok(read) if goes_on(read) => Ok(()),
+        Ok(_) => Err(GroupsFailed::Stopped),
+        Err(kind) => Err(GroupsFailed::Group(kind)),
+    });
+    let read = read.await?;
+    let values: Result<_, _> = read.values.into_iter().collect();
+    Ok(GroupsRead {
+        hub_id: read.hub_id,
+        generation: read.generation,
+        values: values.map_err(GroupsFailed::Group)?,
+        types: read.types,
+    })
+}
+
+/// [`read_groups`] with `each` asked about what the Hub answered for a group,
+/// also when it did not read it: `Err` ends the reads.
+pub(crate) async fn read_each_group(
+    shared: &Shared,
+    groups: &[Vec<String>],
+    mut each: impl FnMut(Result<&[ReadValue], ErrorKind>) -> Result<(), GroupsFailed>,
+) -> Result<GroupsRead<Result<Vec<ReadValue>, ErrorKind>>, GroupsFailed> {
     shared.running()?;
     let (reader, epoch, seq) = shared.hub_side().begin().ok_or_else(no_reader)?;
     let status = || async {
@@ -918,9 +940,14 @@ pub(crate) async fn read_groups(
         // left to the watch.
         let read = tokio::time::timeout(HUB_QUERY_TIMEOUT, reader.read_together(group.clone()));
         match read.await {
-            Ok(Ok(read)) if goes_on(&read) => values.push(read),
-            Ok(Ok(_)) => return Err(GroupsFailed::Stopped),
-            Ok(Err(ReadTogetherError::Failed(kind))) => return Err(GroupsFailed::Group(kind)),
+            Ok(Ok(read)) => {
+                each(Ok(&read))?;
+                values.push(Ok(read));
+            }
+            Ok(Err(ReadTogetherError::Failed(kind))) => {
+                each(Err(kind))?;
+                values.push(Err(kind));
+            }
             Ok(Err(ReadTogetherError::NoConnection)) => return Err(no_reader().into()),
             Err(_) => return Err(unreachable_hub().into()),
         }

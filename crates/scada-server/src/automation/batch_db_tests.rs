@@ -47,7 +47,7 @@ fn check(id: (&str, &str), values: &[(&str, &str)]) -> Result<BatchTarget, Strin
         .collect();
     tags.insert("LOT".into(), id.1.into());
     let schema = schema(field(None, id.0), json!(fields));
-    BatchTarget::of(&schema, "LOT", &columns, &tags)
+    BatchTarget::of(&schema, "LOT", &columns, &tags).map_err(|all| all.join("\n"))
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn the_columns_are_all_those_of_the_command() {
                 tag: name.to_uppercase(),
             })
             .collect();
-        BatchTarget::of(&schema(operations), "LOT", &columns, &tags)
+        BatchTarget::of(&schema(operations), "LOT", &columns, &tags).map_err(|all| all.join("\n"))
     };
     let both = || json!(["schema", "execute"]);
     // In the definition's order, not the schema's.

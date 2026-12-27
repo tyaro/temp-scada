@@ -16,6 +16,10 @@
 //!   kept with the definition. The Hub is asked for its catalog with neither
 //!   the host's lock nor the auth's transition lock held; the file and the
 //!   applied revision are checked again before the definition is stored.
+//! - `server_automation_batch_try` (Editor only): reads the tags of one batch
+//!   record of the saved Project once and compares its DB Command (S10b
+//!   B4-2). Nothing is written, but the PLC is read and the key of the DB
+//!   Commands used: an Admin's as above.
 
 use std::io::Read;
 use std::path::Path;
@@ -25,8 +29,8 @@ use scada_host::alarm_project::{file_hash, project_document};
 use scada_host::project_file::FILE_LIMIT;
 use scada_model::Project;
 use scada_server::{
-    AutomationApplyError, AutomationStatus, AutomationsApplied, ResumeConfirmed, RunRecord,
-    ServerError, StoppedAutomation,
+    AutomationApplyError, AutomationStatus, AutomationsApplied, BatchTrial, ResumeConfirmed,
+    RunRecord, ServerError, StoppedAutomation,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -102,6 +106,18 @@ pub enum ApplyAnswer {
         error: AutomationApplyError,
     },
 }
+
+/// The answer of `server_automation_batch_try`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum BatchTryAnswer {
+    Tried { trial: BatchTrial },
+    Refused { reason: SavedRefusal },
+    Rejected { error: AutomationApplyError },
+}
+
+/// One trial at a time: each reads up to 256 tags of the PLC.
+pub(crate) static BATCH_TRIALS: Semaphore = Semaphore::const_new(1);
 
 /// All of `from`; `None` over `limit`, of which no more than one byte is read.
 fn read_within(from: impl Read, limit: u64) -> Option<Vec<u8>> {
@@ -260,6 +276,45 @@ pub async fn server_automations_saved(
         Ok((_, saved)) => SavedAnswer::Saved { saved },
         Err(reason) => SavedAnswer::Refused { reason },
     })
+}
+
+/// `project_digest` is the file's the screen showed the automation of.
+///
+/// The file and the Admin's session are checked once it is this trial's turn,
+/// so that nothing is read for a session or a Project of before the wait, and
+/// the session again before the answer.
+#[tauri::command]
+pub async fn server_automation_batch_try(
+    mode: State<'_, AppMode>,
+    files: State<'_, ProjectFileState>,
+    server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
+    file_id: u64,
+    project_digest: String,
+    automation_id: String,
+) -> Result<BatchTryAnswer, Guarded<ServerError>> {
+    mode.require_editor().map_err(Guarded::Mode)?;
+    let admin = SettingsAdmin::server(&auth).await?;
+    let _turn = BATCH_TRIALS.acquire().await;
+    let text = match saved_of(&files, file_id).await {
+        Ok((text, saved)) if saved.project_digest == project_digest => text,
+        Ok(_) => {
+            return Ok(BatchTryAnswer::Refused {
+                reason: SavedRefusal::ProjectChanged,
+            })
+        }
+        Err(reason) => return Ok(BatchTryAnswer::Refused { reason }),
+    };
+    let trying = server
+        .change_core(&admin, |core| {
+            Ok(core.try_automation_batch(text, automation_id))
+        })
+        .await?;
+    let answer = match trying.await {
+        Ok(trial) => BatchTryAnswer::Tried { trial },
+        Err(error) => BatchTryAnswer::Rejected { error },
+    };
+    admin.hold(async { Ok(answer) }).await
 }
 
 /// `revision` is the applied one the screen showed, 0 without any: the user
