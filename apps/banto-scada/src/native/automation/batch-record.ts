@@ -1,6 +1,6 @@
 /**
- * バッチ記録（S10b B4-3、server-automation 設計 §4.5）の、実行ごとに server が控えた
- * 内容と、結果不明のときの調べ方の文。決めるのは server と Hub で、ここは文にするだけ。
+ * バッチ記録（S10b B4-3・B4-4、server-automation 設計 §4.5）の、実行ごとに server が
+ * 控えた内容と、結果不明のときの調べ方の文。決めるのは server と Hub で、ここは文にするだけ。
  * 型は Rust の `crates/scada-server/src/automation/{status,ledger}.rs`。
  */
 import type { RunRecord } from "./automations";
@@ -15,8 +15,19 @@ export interface BatchRow {
   /** 記録できたと分かったら消える（同じ値が DB にある）。 */
   values?: { column: string; value: unknown }[];
   storedAtMs: number;
-  /** 送る直前の印。無ければ、確かに送っていない。 */
+  /** 送る直前の印。無ければ、この server の送信では確かに記録していない。 */
   sentAtMs?: number;
+  /**
+   * `held` は人が決めるまで送らないもの。`not_recorded` は、控える前に `done` を
+   * 返さなかった前の作りで、記録できなかったもの。
+   */
+  state: "waiting" | "held" | "recorded" | "not_recorded";
+  /** 送ろうとした回数。 */
+  tries: number;
+  /** 最後に送ったときの相関 ID。送るたびに変わる。 */
+  correlationId?: string;
+  /** 前に記録できなかった理由、または保留の理由。 */
+  reason?: string;
 }
 export interface AutomationBatch {
   /** Hub の調査で、この server を表す送信元 ID。 */
@@ -46,24 +57,29 @@ export function uncertainBatchText(
     : `バッチが DB に記録されたか分かりません${because}。Hub の DB 登録受付は動いたままのことがあります。`;
 }
 
-/** 結果の説明。今の実行の結果で決まる。 */
-export function batchResultText({ run, batch }: AutomationBatch): string {
-  switch (run.outcome) {
-    case "running":
-      return "処理中です。まだ結果は分かりません。";
-    case "succeeded":
+/** 控えの今の状態の説明。実行の「成功」は、控えたことまでしか示さない。 */
+export function batchResultText({ batch }: AutomationBatch): string {
+  switch (batch.state) {
+    case "waiting":
+      // 印は送る直前に付き、答えを台帳に書けたら消えるか状態が変わる。
+      if (batch.sentAtMs !== undefined)
+        return "DB へ送っています。記録されたかはまだ確定していません。";
+      return "server が控えました。DB にはまだ記録していません。順番に送ります。";
+    case "recorded":
       return "DB に記録しました。値は DB にあるため、server の控えは消しています。";
-    case "uncertain":
-      return uncertainBatchText(batch.sentAtMs !== undefined, run.reason);
+    case "held":
+      if (batch.sentAtMs !== undefined)
+        return `${uncertainBatchText(true, batch.reason)}自動では送り直しません。`;
+      return batch.reason === "batch_duplicate"
+        ? "同じ番号のバッチが既に DB にあるため、保留にしています。下は送った値で、DB にある値とは違うことがあります。"
+        : "DB に記録できなかったため、保留にしています。自動では送り直しません。";
     default:
-      return run.reason === "batch_duplicate"
-        ? "同じバッチが既に DB にあるため、この実行では記録していません。下は今回送った値で、DB にある値とは違うことがあります。"
-        : "この実行では DB に記録していません。下は送るはずだった値です。";
+      return "この実行では DB に記録していません。下は送るはずだった値です。";
   }
 }
 
-const isSentUncertain = ({ run, batch }: AutomationBatch) =>
-  run.outcome === "uncertain" && batch.sentAtMs !== undefined;
+const isSentUncertain = ({ batch }: AutomationBatch) =>
+  batch.state === "held" && batch.sentAtMs !== undefined;
 
 /**
  * 調べる Hub が今の Hub でないときの注意。`connected` は今つながっている Hub で、
@@ -82,14 +98,13 @@ export function otherHubText(
 
 /** 結果不明の調べ方。要らないか、調べる Hub が分からなければ空。 */
 export function investigationSteps(shown: AutomationBatch): string[] {
-  const { run, hubId } = shown;
+  const { batch, hubId } = shown;
   if (!isSentUncertain(shown) || hubId === undefined) return [];
   return [
-    "この要求を PLC から送り直さないでください。",
     `Hub ID が ${hubId} の Hub の管理画面を開きます。ほかの Hub では調べません。`,
-    run.reason === REPORTED_BY_HUB
+    batch.reason === REPORTED_BY_HUB
       ? "その「DB連携」→「バッチ登録の受付と復旧」を開きます。「結果不明の調査」から、下の相関 ID の調査を探します。DB 登録受付は止まったままにします。"
-      : "その「DB連携」→「バッチ登録の受付と復旧」→「送信元での応答喪失を報告」に、下の送信元 ID と相関 ID を入れて「調査を登録」を押します。DB 登録受付も止まり、ほかのバッチも記録されなくなります。",
+      : "その「DB連携」→「バッチ登録の受付と復旧」→「送信元での応答喪失を報告」に、下の送信元 ID と相関 ID を入れて「調査を登録」を押します。DB 登録受付も止まり、再開するまで、ほかのバッチは server の控えに溜まります。",
     "DB で、この登録の取引が残っていないことを確かめます。終わる前は、行が見えなくても「記録されていない」と決められません。",
     "DB で、下の記録の名前とバッチの識別の行を探し、値を比べます。値が同じでも、前に送った同じバッチの行のことがあります。",
     "分かったことを Hub の調査に残して終え、DB 登録受付を再開します。証明できなければ「証明不能」で終えられます。",

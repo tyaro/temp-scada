@@ -11,11 +11,8 @@
 //!   [`RUNS_KEPT`] are kept ([`prune_runs`]).
 //! - `stopped`: the stopped automations (§4.10), by id and, for handshake
 //!   ones, also by request tag.
-//! - `batch_halts`: the batch records whose DB Command is not the one of the
-//!   revision any more (§4.5): kept however many runs follow;
-//! - `batches`: what a batch record (§4.5) was about to send, by run: kept
-//!   to compare with the database when its answer is not known. The values
-//!   of a recorded one are dropped, as the database has them.
+//! - `batches`, `batch_ids`, `batch_stops`: the batch records kept to be sent
+//!   (§4.5, [`batches`]).
 //! - `timers`: the last scheduled time each timer fired at (§4.10).
 //! - `zero_first`: the request tags that must be seen off before a request
 //!   of theirs is taken (§4.2): of an automation newly applied, enabled or
@@ -26,6 +23,8 @@
 //! A database that cannot be opened, or whose schema is not this version,
 //! is left untouched and refuses everything with `record_failed`.
 
+pub(crate) mod batches;
+
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -34,14 +33,14 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::batch::{BatchEntry, SentValue};
-use super::batch_db::{BatchTargets, BATCH_CONTRACT_CHANGED};
+use self::batches::BatchRow;
+use super::batch_db::BatchTargets;
 use super::schedule::LATEST_MS;
 use crate::error::{ErrorCode, ServerError};
 
 /// The ledger in the profile directory.
 pub const AUTOMATION_DB: &str = "automation.db";
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 /// How long one statement waits for a lock of the ledger.
 pub const AUTOMATION_DB_BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 /// The reason of a run the server stopped in the middle of.
@@ -228,31 +227,10 @@ pub struct OpenExecution {
     /// How often the result was put off before it was sent.
     #[serde(default)]
     pub put_off: u32,
-    /// Of a batch record that stored what it was to send (§4.5): whether it was
-    /// marked as sent. `false`: certainly not sent.
+    /// Of a batch record that was kept (§4.5): whether it may have been sent.
+    /// `false`: certainly not recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_sent: Option<bool>,
-}
-
-/// What a batch record sent, or was about to (§4.5).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BatchRow {
-    pub run_id: String,
-    pub command: String,
-    /// The version and the record's name it was sent with.
-    pub contract_version: String,
-    pub record_name: String,
-    /// As it was sent, in JSON, and so are the values.
-    pub batch_id: Value,
-    /// Absent once it was recorded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub values: Option<Vec<SentValue>>,
-    pub stored_at_ms: u64,
-    /// Just before it was to be sent; absent: certainly not sent. With it the
-    /// run's outcome tells: a failed one was not recorded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sent_at_ms: Option<u64>,
 }
 
 /// How a run ended (§4.8).
@@ -322,8 +300,8 @@ pub struct RunRecord {
     /// When its request was found still on after `requestOffTimeoutMs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_late_at_ms: Option<u64>,
-    /// Of a batch record that stored what it was to send (§4.5): whether it was
-    /// marked as sent. `false`: certainly not sent.
+    /// Of a batch record that was kept (§4.5): whether it may have been sent.
+    /// `false`: certainly not recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_sent: Option<bool>,
 }
@@ -390,6 +368,10 @@ pub struct StoppedAutomation {
 #[derive(Debug)]
 pub(crate) struct Ledger {
     conn: Option<Connection>,
+    /// A change stored stays over a power failure: without it no batch is
+    /// kept, as the PLC would be told that one is, nor sent, as its mark may
+    /// be lost.
+    durable: bool,
     /// Why the ledger cannot be used, when it cannot.
     unavailable: Option<String>,
 }
@@ -400,11 +382,13 @@ impl Ledger {
     pub(crate) fn open(dir: &Path) -> Self {
         match open_conn(dir) {
             Ok(conn) => Self {
+                durable: make_durable(&conn).unwrap_or(false),
                 conn: Some(conn),
                 unavailable: None,
             },
             Err(error) => Self {
                 conn: None,
+                durable: false,
                 unavailable: Some(error.message),
             },
         }
@@ -543,6 +527,15 @@ impl Ledger {
         for request in new.zero_first {
             insert_zero_first(&tx, request)?;
         }
+        for automation in new.automations.as_array().into_iter().flatten() {
+            let text = |value: &Value| value.as_str().map(str::to_owned);
+            let target = text(&automation["id"]).and_then(|id| new.batch_targets.get(&id));
+            if let (Some(target), Some(command)) = (target, text(&automation["action"]["command"]))
+            {
+                batches::resume_line(&tx, new.hub_id, &command, &target.contract_version)
+                    .map_err(|e| record_failed(&e))?;
+            }
+        }
         tx.commit().map_err(|e| record_failed(&e))?;
         Ok(unsigned(next))
     }
@@ -677,21 +670,6 @@ impl Ledger {
             reason,
         )?;
         finish_run(&tx, run_id, outcome, writes, reason)?;
-        if outcome == RunOutcome::Succeeded {
-            tx.execute(
-                "UPDATE batches SET column_values = NULL WHERE run_id = ?1",
-                [run_id],
-            )
-            .map_err(|e| record_failed(&e))?;
-        }
-        if reason == Some(BATCH_CONTRACT_CHANGED) {
-            tx.execute(
-                "INSERT OR REPLACE INTO batch_halts (automation_id, revision) \
-                 SELECT automation_id, revision FROM runs WHERE id = ?1",
-                [run_id],
-            )
-            .map_err(|e| record_failed(&e))?;
-        }
         tx.commit().map_err(|e| record_failed(&e))
     }
 
@@ -929,108 +907,6 @@ impl Ledger {
             .map_err(|e| record_failed(&e))?;
         }
         tx.commit().map_err(|e| record_failed(&e))
-    }
-
-    // ---- batch records (§4.5) ----
-
-    /// Whether the Hub refused a record of the automation because its DB
-    /// Command is not the one this revision was applied with any more.
-    pub(crate) fn contract_changed(
-        &self,
-        automation_id: &str,
-        revision: u64,
-    ) -> Result<bool, ServerError> {
-        self.conn()?
-            .query_row(
-                "SELECT EXISTS (SELECT 1 FROM batch_halts \
-                 WHERE automation_id = ?1 AND revision = ?2)",
-                params![automation_id, ms(revision)],
-                |row| row.get(0),
-            )
-            .map_err(|e| record_failed(&e))
-    }
-
-    /// Stores what is about to be sent, before it is.
-    pub(crate) fn store_batch(&self, entry: &BatchEntry) -> Result<(), ServerError> {
-        let json = |value: serde_json::Result<String>| value.map_err(|_| bad_row());
-        self.conn()?
-            .execute(
-                "INSERT INTO batches (run_id, command, contract_version, record_name, \
-                 batch_id, column_values, stored_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    entry.run_id,
-                    entry.command,
-                    entry.contract_version,
-                    entry.record_name,
-                    json(serde_json::to_string(&entry.batch_id))?,
-                    json(serde_json::to_string(&entry.values))?,
-                    ms(now_ms())
-                ],
-            )
-            .map(|_| ())
-            .map_err(|e| record_failed(&e))
-    }
-
-    /// Notes once, just before it is sent, that it may have been.
-    pub(crate) fn note_batch_sent(&self, run_id: &str) -> Result<(), ServerError> {
-        let changed = self
-            .conn()?
-            .execute(
-                "UPDATE batches SET sent_at_ms = ?1 WHERE run_id = ?2 AND sent_at_ms IS NULL",
-                params![ms(now_ms()), run_id],
-            )
-            .map_err(|e| record_failed(&e))?;
-        if changed == 1 {
-            Ok(())
-        } else {
-            Err(ServerError::new(
-                ErrorCode::InvalidRequest,
-                format!("the run {run_id} has no batch record to send"),
-            ))
-        }
-    }
-
-    /// What the run sent, or was about to; `None` when it made no record.
-    pub(crate) fn batch(&self, run_id: &str) -> Result<Option<BatchRow>, ServerError> {
-        let row = self
-            .conn()?
-            .query_row(
-                "SELECT command, contract_version, record_name, batch_id, column_values, \
-                 stored_at_ms, sent_at_ms \
-                 FROM batches WHERE run_id = ?1",
-                [run_id],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, Option<String>>(4)?,
-                        row.get::<_, i64>(5)?,
-                        row.get::<_, Option<i64>>(6)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(|e| record_failed(&e))?;
-        row.map(
-            |(command, version, record, batch_id, values, stored, sent)| {
-                Ok(BatchRow {
-                    run_id: run_id.to_owned(),
-                    command,
-                    contract_version: version,
-                    record_name: record,
-                    batch_id: serde_json::from_str(&batch_id).map_err(|_| bad_row())?,
-                    values: values
-                        .map(|values| serde_json::from_str(&values))
-                        .transpose()
-                        .map_err(|_| bad_row())?,
-                    stored_at_ms: unsigned(stored),
-                    sent_at_ms: sent.map(unsigned),
-                })
-            },
-        )
-        .transpose()
     }
 
     // ---- the run record (§4.8) ----
@@ -1536,7 +1412,7 @@ fn prune_failed(error: &rusqlite::Error) {
 /// Deletes the runs before the newest `kept`, except those still needed:
 /// a `running` one, one of an open execution (§4.9), one the starts are
 /// still counted from ([`Ledger::starts_within`]), and the last result of
-/// each automation, so that an unknown write nobody has resolved does not
+/// each automation, one whose batch is not done with, so that an unknown write nobody has resolved does not
 /// go unseen ([`Ledger::unresolved_run`]).
 fn prune_runs(conn: &Connection, kept: i64) -> rusqlite::Result<usize> {
     let deleted = conn.execute(
@@ -1544,9 +1420,11 @@ fn prune_runs(conn: &Connection, kept: i64) -> rusqlite::Result<usize> {
             "DELETE FROM runs WHERE seq <= (SELECT MAX(seq) FROM runs) - ?1 \
              AND outcome <> 'running' AND triggered_at_ms <= ?2 \
              AND id NOT IN (SELECT run_id FROM executions) \
+             AND id NOT IN (SELECT run_id FROM batches WHERE {open}) \
              AND NOT ({RESULTS} AND NOT EXISTS (SELECT 1 FROM runs AS later \
                WHERE later.automation_id = runs.automation_id AND later.seq > runs.seq \
-               AND later.{RESULTS}))"
+               AND later.{RESULTS}))",
+            open = batches::OPEN
         ),
         params![kept, ms(now_ms().saturating_sub(COUNTED_FOR_MS))],
     )?;
@@ -1564,37 +1442,9 @@ fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
     finish_interrupted(&conn)?;
     // Not a change of the form: a server without it opens the ledger too.
     conn.execute_batch(&format!(
-        "CREATE INDEX IF NOT EXISTS runs_results ON runs (automation_id, seq) WHERE {RESULTS};
-         CREATE TABLE IF NOT EXISTS batch_halts (
-             automation_id TEXT PRIMARY KEY,
-             revision INTEGER NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS batches (
-             run_id TEXT PRIMARY KEY,
-             command TEXT NOT NULL,
-             batch_id TEXT NOT NULL,
-             column_values TEXT,
-             stored_at_ms INTEGER NOT NULL,
-             sent_at_ms INTEGER
-         );"
+        "CREATE INDEX IF NOT EXISTS runs_results ON runs (automation_id, seq) WHERE {RESULTS};"
     ))
-    .and_then(|()| {
-        add_column(
-            &conn,
-            "batches",
-            "contract_version",
-            "TEXT NOT NULL DEFAULT ''",
-        )
-    })
-    .and_then(|()| add_column(&conn, "batches", "record_name", "TEXT NOT NULL DEFAULT ''"))
-    .and_then(|()| {
-        add_column(
-            &conn,
-            "definitions",
-            "batch_targets",
-            "TEXT NOT NULL DEFAULT '{}'",
-        )
-    })
+    .and_then(|()| batches::hold_unanswered(&conn))
     .map_err(|e| record_failed(&e))?;
     // Old rows left behind do not make the ledger unusable.
     if let Err(error) = prune_runs(&conn, RUNS_KEPT) {
@@ -1602,6 +1452,15 @@ fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
     }
     give_stop_ids(&conn).map_err(|e| record_failed(&e))?;
     Ok(conn)
+}
+
+/// Whether a change stored stays also when the power fails right after it, as
+/// SQLite tells of the ledger as it is now open.
+fn make_durable(conn: &Connection) -> rusqlite::Result<bool> {
+    let mode: String = conn.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))?;
+    conn.execute_batch("PRAGMA synchronous = EXTRA;")?;
+    let synchronous: i64 = conn.query_row("PRAGMA synchronous", [], |row| row.get(0))?;
+    Ok(mode == "delete" && synchronous == 3)
 }
 
 /// A column a ledger made before may not have. A server that does not know it
@@ -1661,6 +1520,9 @@ fn open_file(dir: &Path) -> Result<Connection, ServerError> {
         .map_err(|e| corrupt("cannot read", e))?;
     if version == 1 {
         upgrade_from_1(&conn)?;
+    }
+    if matches!(version, 1 | 2) {
+        upgrade_from_2(&conn).map_err(upgrade_failed)?;
         return Ok(conn);
     }
     if version != SCHEMA_VERSION {
@@ -1677,7 +1539,7 @@ fn open_file(dir: &Path) -> Result<Connection, ServerError> {
 /// effect may already have on is not known, so each of its requests must be
 /// seen off first.
 fn upgrade_from_1(conn: &Connection) -> Result<(), ServerError> {
-    conn.execute_batch(&format!(
+    conn.execute_batch(
         "BEGIN IMMEDIATE;
          ALTER TABLE executions ADD COLUMN request_late_at_ms INTEGER;
          ALTER TABLE executions ADD COLUMN request_fell_at_ms INTEGER;
@@ -1691,13 +1553,47 @@ fn upgrade_from_1(conn: &Connection) -> Result<(), ServerError> {
              FROM definitions d, json_each(d.automations) a
              WHERE d.revision = (SELECT MAX(revision) FROM definitions)
              AND json_extract(a.value, '$.handshake') IS NOT NULL;
-         PRAGMA user_version = {SCHEMA_VERSION};
-         COMMIT;"
-    ))
+         PRAGMA user_version = 2;
+         COMMIT;",
+    )
     .map_err(|e| {
         let _ = conn.execute_batch("ROLLBACK;");
-        ServerError::storage("cannot bring the automation ledger up to this version", e)
+        upgrade_failed(e)
     })
+}
+
+fn upgrade_failed(e: rusqlite::Error) -> ServerError {
+    ServerError::storage("cannot bring the automation ledger up to this version", e)
+}
+
+/// Form 2 sent a batch before it answered the PLC, and kept it by its run; a
+/// ledger of it may have been made before that, or in the middle.
+fn upgrade_from_2(conn: &Connection) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS batches (
+             run_id TEXT PRIMARY KEY,
+             command TEXT NOT NULL,
+             batch_id TEXT NOT NULL,
+             column_values TEXT,
+             stored_at_ms INTEGER NOT NULL,
+             sent_at_ms INTEGER
+         );",
+    )?;
+    let text = "TEXT NOT NULL DEFAULT ''";
+    add_column(&tx, "batches", "contract_version", text)?;
+    add_column(&tx, "batches", "record_name", text)?;
+    let targets = "TEXT NOT NULL DEFAULT '{}'";
+    add_column(&tx, "definitions", "batch_targets", targets)?;
+    tx.execute_batch("ALTER TABLE batches RENAME TO batches_2;")?;
+    tx.execute_batch(batches::TABLES)?;
+    batches::take_over(&tx)?;
+    tx.execute_batch(&format!(
+        "DROP TABLE batches_2;
+         DROP TABLE IF EXISTS batch_halts;
+         PRAGMA user_version = {SCHEMA_VERSION};"
+    ))?;
+    tx.commit()
 }
 
 fn create_schema(conn: &Connection) -> Result<(), ServerError> {
@@ -1710,7 +1606,8 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
              hub_id TEXT NOT NULL,
              project_id TEXT NOT NULL,
              project_digest TEXT NOT NULL,
-             automations TEXT NOT NULL
+             automations TEXT NOT NULL,
+             batch_targets TEXT NOT NULL DEFAULT '{{}}'
          );
          CREATE TABLE executions (
              request_tag TEXT PRIMARY KEY,
@@ -1765,8 +1662,10 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
              scheduled_at_ms INTEGER NOT NULL
          );
          CREATE TABLE zero_first (request_tag TEXT PRIMARY KEY);
+         {batches}
          PRAGMA user_version = {SCHEMA_VERSION};
-         COMMIT;"
+         COMMIT;",
+        batches = batches::TABLES
     ))
     .map_err(|e| ServerError::storage("cannot create the automation ledger", e))
 }

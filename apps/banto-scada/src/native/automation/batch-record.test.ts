@@ -8,7 +8,7 @@ import {
 } from "./batch-record";
 
 const kept = (
-  outcome: AutomationBatch["run"]["outcome"],
+  state: AutomationBatch["batch"]["state"],
   reason?: string,
   sentAtMs?: number,
 ): AutomationBatch => ({
@@ -21,10 +21,9 @@ const kept = (
     automationName: "A",
     revision: 1,
     triggeredAtMs: 1,
-    outcome,
+    outcome: "succeeded",
     writes: 0,
     correlationId: "run",
-    reason,
   },
   batch: {
     runId: "run",
@@ -34,29 +33,32 @@ const kept = (
     batchId: 1,
     storedAtMs: 1,
     sentAtMs,
+    state,
+    tries: 1,
+    reason,
   },
 });
 
 describe("バッチ記録の控え", () => {
   it("送ったか分からないときだけ、調べ方を出す", () => {
-    const lost = investigationSteps(kept("uncertain", "batch_answer_lost", 2));
+    const lost = investigationSteps(kept("held", "batch_answer_lost", 2));
     expect(lost.join()).toContain("応答喪失を報告");
     const reported = investigationSteps(
-      kept("uncertain", "batch_result_unknown", 2),
+      kept("held", "batch_result_unknown", 2),
     );
     expect(reported).toHaveLength(lost.length);
     expect(reported.join()).not.toContain("応答喪失を報告");
     for (const other of [
-      kept("uncertain", "interrupted"),
-      kept("failed", "db_busy", 2),
-      kept("succeeded", undefined, 2),
-      kept("running", undefined, 2),
+      kept("held", "batch_duplicate"),
+      kept("not_recorded", "db_busy", 2),
+      kept("recorded", undefined, 2),
+      kept("waiting", undefined, 2),
     ])
       expect(investigationSteps(other)).toEqual([]);
   });
 
   it("送った Hub で調べさせ、別の Hub につながっていれば止める", () => {
-    const lost = kept("uncertain", "batch_answer_lost", 2);
+    const lost = kept("held", "batch_answer_lost", 2);
     expect(investigationSteps(lost).join()).toContain("hub-a");
     expect(otherHubText(lost, "hub-a")).toBeNull();
     expect(otherHubText(lost)).toBeNull();
@@ -64,19 +66,22 @@ describe("バッチ記録の控え", () => {
     const unknown = { ...lost, hubId: undefined };
     expect(investigationSteps(unknown)).toEqual([]);
     expect(otherHubText(unknown, "hub-b")).toContain("分かりません");
-    expect(otherHubText(kept("failed", "db_busy", 2), "hub-b")).toBeNull();
+    expect(otherHubText(kept("waiting", "db_busy"), "hub-b")).toBeNull();
   });
 
-  it("重複は、今回送った値と DB の値を分ける", () => {
-    expect(batchResultText(kept("failed", "batch_duplicate", 2))).toContain(
-      "DB にある値とは違う",
-    );
-    expect(batchResultText(kept("failed", "db_busy", 2))).toContain(
-      "記録していません",
-    );
-    expect(batchResultText(kept("uncertain", "interrupted"))).toContain(
-      "記録されていません",
-    );
+  it("実行が成功でも、DB に記録したと言うのは記録した後だけ", () => {
+    const text = (...of: Parameters<typeof kept>) =>
+      batchResultText(kept(...of));
+    expect(text("recorded", undefined, 2)).toContain("DB に記録しました");
+    expect(text("waiting")).toContain("まだ記録していません");
+    expect(text("waiting", "db_busy")).toContain("まだ記録していません");
+    // 送った後は、答えを台帳に書くまで、DB に行があることもある。
+    expect(text("waiting", "db_busy", 2)).toContain("まだ確定していません");
+    expect(text("waiting", "db_busy", 2)).not.toContain("記録していません");
+    expect(text("held", "batch_duplicate")).toContain("DB にある値とは違う");
+    expect(text("held", "db_invalid_request")).toContain("保留");
+    expect(text("held", "batch_answer_lost", 2)).toContain("分かりません");
+    expect(text("not_recorded", "db_busy", 2)).toContain("記録していません");
   });
 
   it("送った JSON の値をそのまま見せる", () => {

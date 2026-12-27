@@ -24,7 +24,7 @@ use crate::api::{
 use crate::automation::apply::{AutomationApplyError, AutomationsApplied, PreparedAutomations};
 use crate::automation::batch_db::BatchRecorder;
 use crate::automation::ledger::{
-    AppliedDefinition, BatchRow, OpenExecution, RunRecord, StoppedAutomation,
+    batches::BatchRow, AppliedDefinition, OpenExecution, RunRecord, StoppedAutomation,
 };
 use crate::browser_tls::{BrowserAccess, BrowserCa, BrowserLeaf};
 use crate::client::InProcessClient;

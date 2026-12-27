@@ -233,39 +233,95 @@ fn a_value_that_does_not_fit_is_not_changed_to_one_that_does() {
 }
 
 #[test]
-fn an_answer_is_a_success_only_when_it_says_so() {
-    use DbExecuteOutcome::*;
-    let failed = |reason: &str| (RunOutcome::Failed, Some(reason.to_owned()));
-    let uncertain = |reason: &str| (RunOutcome::Uncertain, Some(reason.to_owned()));
-    let code = |code: &str| code.to_owned();
-    assert_eq!(ending(Success), (RunOutcome::Succeeded, None));
-    assert_eq!(ending(Duplicate), failed("batch_duplicate"));
-    let refused = Failed {
-        code: code("contract_changed"),
+fn an_answer_says_whether_the_batch_is_done_waits_or_is_for_a_user() {
+    use DbExecuteOutcome::{Duplicate, Failed, NotSent, Rejected, Success, Unknown};
+    let again = |reason: &str| Answered::Again(reason.into());
+    let stopped = |reason: &str| Answered::Stopped(reason.into());
+    let held = |reason: &str, unknown| Answered::Held {
+        reason: reason.into(),
+        unknown,
     };
-    assert_eq!(ending(refused), failed("db_contract_changed"));
+    let failed = |code: &str| answered(Failed { code: code.into() });
+    assert_eq!(answered(Success), Answered::Recorded);
+    // Whether its values are the same is not told.
+    assert_eq!(answered(Duplicate), held("batch_duplicate", false));
+    assert_eq!(failed("invalid_request"), held("db_invalid_request", false));
+    for code in [
+        "contract_changed",
+        "schema_changed",
+        "unauthorized",
+        "forbidden",
+    ] {
+        assert_eq!(failed(code), stopped(&format!("db_{code}")));
+    }
+    for code in ["registration_stopped", "database_error", "timeout", "new"] {
+        assert_eq!(failed(code), again(&format!("db_{code}")));
+    }
     // One of this server's codes too.
     let early = Rejected {
-        code: code("internal"),
+        code: "internal".into(),
     };
-    assert_eq!(ending(early), failed("db_internal"));
-    assert_eq!(ending(Failed { code: code("a b") }), failed("db_refused"));
-    assert_eq!(ending(Failed { code: code("") }), failed("db_refused"));
-    let not_sent = |reason| ending(NotSent { reason });
-    assert_eq!(not_sent(DbNotSentReason::Tls), failed("hub_unreachable"));
+    assert_eq!(answered(early), again("db_internal"));
+    assert_eq!(failed("a b"), again("db_refused"));
+    assert_eq!(failed(""), again("db_refused"));
+    let not_sent = |reason| answered(NotSent { reason });
+    assert_eq!(not_sent(DbNotSentReason::Tls), again("hub_unreachable"));
     assert_eq!(
         not_sent(DbNotSentReason::ConnectionLost),
-        failed("hub_unreachable")
+        again("hub_unreachable")
     );
-    let unknown = |reason| ending(Unknown { reason, code: None });
+    let unknown = |reason| answered(Unknown { reason, code: None });
     assert_eq!(
         unknown(DbUnknownReason::ReportedByHub),
-        uncertain("batch_result_unknown")
+        held("batch_result_unknown", true)
     );
     assert_eq!(
         unknown(DbUnknownReason::ResponseTimeout),
-        uncertain("batch_answer_lost")
+        held("batch_answer_lost", true)
     );
+}
+
+/// What is sent from the ledger is what was read.
+#[test]
+fn a_kept_batch_is_sent_as_it_was_read() {
+    let types = [
+        (BatchType::Bool, DbValue::Bool(true)),
+        (BatchType::Int16, DbValue::Int16(-7)),
+        (BatchType::Int32, DbValue::Int32(70_000)),
+        (BatchType::Int64, DbValue::Int64(9_007_199_254_740_991)),
+        (
+            BatchType::Decimal {
+                precision: 5,
+                scale: 2,
+            },
+            DbValue::Decimal("-1.50".into()),
+        ),
+        (BatchType::Float32, DbValue::Float32(0.1)),
+        (BatchType::Float32, DbValue::Float32(f32::MIN_POSITIVE)),
+        (BatchType::Float32, DbValue::Float32(f32::MAX)),
+        (BatchType::Float64, DbValue::Float64(0.1 + 0.2)),
+        (
+            BatchType::String { max_bytes: None },
+            DbValue::String("赤".into()),
+        ),
+    ];
+    for (column, value) in types {
+        let json = serde_json::to_string(&sent(&value)).unwrap();
+        let kept = serde_json::from_str(&json).unwrap();
+        assert!(column.kept(&kept) == Some(value), "{json}");
+    }
+    for (column, id) in [
+        (BatchType::Int16, BatchId::Int(12)),
+        (BatchType::Int64, BatchId::Int(12)),
+        (
+            BatchType::String { max_bytes: None },
+            BatchId::Text("012".into()),
+        ),
+    ] {
+        let kept = sent_id(&id, column);
+        assert!(column.kept_id(&kept).is_some());
+        assert!(column.kept_id(&kept) == column.batch_id(&id));
+    }
 }
 
 /// Answers one request per connection and keeps what came.

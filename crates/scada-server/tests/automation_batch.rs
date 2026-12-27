@@ -1,6 +1,6 @@
 //! The batch records of the automations (S10b B2, server-automation design
 //! §4.5) through the public core with a mock Hub and a mock recorder: what is
-//! read in groups, what is stored before it is sent, and when nothing is.
+//! read in groups, what is kept before the PLC is answered, and what is sent of it.
 //!
 //! The clock is paused, so [`settle`] sees all that a change causes.
 mod support;
@@ -14,11 +14,13 @@ use banto_tagclient::{
     DbUnknownReason, DbValue, ErrorKind, ReadValue, TagClientConnectionState,
 };
 use scada_server::{
-    AutomationApplyError, BatchFuture, BatchRecorder, BatchRow, ExecutionLease, ExecutionState,
-    HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter, MaySend, ReadTogetherError,
-    RunOutcome, RunRecord, ServerCore, WriteValue, AUTOMATION_DB, BATCH_ANSWER_LOST,
-    BATCH_CONTRACT_CHANGED, BATCH_DUPLICATE, BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT, BATCH_NO_KEY,
-    BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT, HUB_SETTINGS_CHANGED, RUN_INTERRUPTED,
+    AutomationApplyError, BatchFuture, BatchRecorder, BatchRow, BatchState, ExecutionLease,
+    ExecutionState, HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter, MaySend,
+    ReadTogetherError, RunOutcome, RunRecord, ServerCore, WriteValue, AUTOMATION_DB,
+    BATCH_ANSWER_LOST, BATCH_CONTRACT_CHANGED, BATCH_DUPLICATE, BATCH_ID_CHANGED,
+    BATCH_ID_NOT_EXACT, BATCH_KEPT_BEFORE, BATCH_NO_KEY, BATCH_OTHER_VALUES, BATCH_QUEUE_FULL,
+    BATCH_RESULT_UNKNOWN, BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT, HUB_SETTINGS_CHANGED,
+    RUN_INTERRUPTED,
 };
 use serde_json::{json, Value};
 use support::reader::{catalog_json, status_json, MockReader};
@@ -112,6 +114,35 @@ impl Plant {
         let mut script = self.reader.script();
         script.together_reads.clear();
         script.together = Some(Arc::new(move |before, tags| answer(&plant, before, tags)));
+    }
+
+    /// The next batch the PLC has.
+    fn lot(&self, lot: i16) {
+        self.read_as(move |_, _, tags| {
+            let read = |tag: &String| match tag.as_str() {
+                "LOT" => ReadValue::Num(lot.into()),
+                tag => good(tag),
+            };
+            Ok(tags.iter().map(read).collect())
+        });
+    }
+
+    /// The PLC asks for a batch and takes the answer; what was written.
+    async fn ask(&self, lot: i16) -> Vec<String> {
+        self.lot(lot);
+        self.set("REQ", 1.0).await;
+        let answer = self.writes();
+        self.set("REQ", 0.0).await;
+        self.writes();
+        answer
+    }
+
+    fn answers(&self, answer: DbExecuteOutcome) {
+        *self.answer.lock().unwrap() = answer;
+    }
+
+    fn fails(&self, code: &str) {
+        self.answers(DbExecuteOutcome::Failed { code: code.into() });
     }
 
     fn reads(&self) -> usize {
@@ -274,6 +305,22 @@ fn last(core: &ServerCore) -> (RunRecord, Option<BatchRow>) {
     (run, batch)
 }
 
+/// The batch of the run `back` runs before the last one.
+fn batch(core: &ServerCore, back: usize) -> BatchRow {
+    let run = &core.automation_runs(100).unwrap()[back];
+    core.automation_batch(&run.id).unwrap().expect("kept")
+}
+
+fn states<const N: usize>(core: &ServerCore) -> [BatchState; N] {
+    let mut states = std::array::from_fn(|back| batch(core, back).state);
+    states.reverse();
+    states
+}
+
+fn is_lot(entry: &DbCommandRequest, lot: i16) -> bool {
+    entry.batch_id == DbBatchId::int16(lot)
+}
+
 fn runs(core: &ServerCore) -> usize {
     core.automation_runs(100).unwrap().len()
 }
@@ -284,11 +331,11 @@ fn state(core: &ServerCore) -> Option<ExecutionState> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_batch_is_read_in_groups_recorded_and_answered() {
+async fn a_batch_is_read_in_groups_kept_answered_and_recorded() {
     let (profile, plant) = (TempProfile::new(), Plant::new());
     let core = plant.running(&profile).await;
-    for _ in 0..2 {
-        plant.read_as(|_, _, tags| all_good(tags));
+    for lot in [42, 43] {
+        plant.lot(lot);
         plant.set("REQ", 1.0).await;
         let groups = plant.reader.script().together_reads.clone();
         let sizes: Vec<usize> = groups.iter().map(Vec::len).collect();
@@ -296,24 +343,29 @@ async fn a_batch_is_read_in_groups_recorded_and_answered() {
         assert!(groups.iter().all(|g| g[..2] == ["REQ", "LOT"]));
 
         let (run, batch) = last(&core);
+        let batch = batch.expect("kept");
         let entry = plant.entries().pop().expect("sent");
-        assert_eq!(entry.correlation_id, run.id);
+        assert_eq!(Some(&entry.correlation_id), batch.correlation_id.as_ref());
+        assert_ne!(entry.correlation_id, run.id);
         assert_eq!(entry.contract_version, "v-1");
         assert_eq!(entry.record_name, "line_a");
-        assert!(entry.batch_id == DbBatchId::int16(42));
+        assert!(is_lot(&entry, lot));
+        let at = i64::try_from(run.triggered_at_ms).unwrap();
+        let sent = chrono::DateTime::parse_from_rfc3339(&entry.triggered_at).unwrap();
+        assert_eq!(sent.timestamp_millis(), at);
         assert_eq!(entry.values.len(), COLUMNS);
         for (i, value) in entry.values.iter().enumerate() {
             assert!(value == &(format!("c{i}"), DbValue::Float32(i as f32)));
         }
         assert_eq!(plant.writes(), ["DONE=1"]);
         assert_eq!((run.outcome, run.writes), (RunOutcome::Succeeded, 0));
-        let batch = batch.expect("stored");
-        assert_eq!(batch.batch_id, json!(42));
+        assert_eq!(batch.batch_id, json!(lot));
         assert_eq!(
             (batch.contract_version, batch.record_name),
             ("v-1".into(), "line_a".into())
         );
         assert!(batch.sent_at_ms.is_some());
+        assert_eq!((batch.state, batch.tries), (BatchState::Recorded, 1));
         // The database has them.
         assert_eq!(batch.values, None);
 
@@ -324,45 +376,195 @@ async fn a_batch_is_read_in_groups_recorded_and_answered() {
     assert_eq!(runs(&core), 2);
 }
 
+/// Whatever keeps the database from taking them: the PLC is answered, and
+/// all go in, the oldest first, once it does.
 #[tokio::test(start_paused = true)]
-async fn what_was_sent_is_kept_when_it_was_not_recorded_or_is_not_known() {
+async fn batches_wait_for_the_database_and_go_in_in_order() {
     let (profile, plant) = (TempProfile::new(), Plant::new());
-    let core = plant.running(&profile).await;
-    let kept = |core: &ServerCore| {
-        let (run, batch) = last(core);
-        let batch = batch.expect("stored");
-        assert!(batch.sent_at_ms.is_some());
-        assert_eq!(batch.values.map(|v| v.len()), Some(COLUMNS));
-        (run.outcome, run.reason)
-    };
-    let code = "busy".to_owned();
-    for (answer, error_code, reason) in [
-        (DbExecuteOutcome::Failed { code }, 3, "db_busy"),
-        (DbExecuteOutcome::Duplicate, 6, BATCH_DUPLICATE),
+    let mut core = plant.running(&profile).await;
+    let reason = DbNotSentReason::Connect;
+    let not_sent = DbExecuteOutcome::NotSent { reason };
+    let failed = |code: &str| DbExecuteOutcome::Failed { code: code.into() };
+    let mut lot = 0;
+    for (answer, reason) in [
+        (failed("registration_stopped"), "db_registration_stopped"),
+        // A column was taken off: not every batch is held for it.
+        (failed("database_error"), "db_database_error"),
+        (not_sent, "hub_unreachable"),
     ] {
-        *plant.answer.lock().unwrap() = answer;
+        plant.answers(answer);
+        for next in 1..=3 {
+            assert_eq!(plant.ask(lot + next).await, ["DONE=1"]);
+        }
+        let first = batch(&core, 2);
+        assert_eq!(states(&core), [BatchState::Waiting; 3]);
+        assert_eq!(first.reason.as_deref(), Some(reason));
+        assert_eq!((first.sent_at_ms, first.tries), (None, 1));
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        // Never the second one before the first, nor more often than this.
+        let tried = plant.entries();
+        assert!(tried.iter().all(|entry| is_lot(entry, lot + 1)));
+        assert!((12..=15).contains(&tried.len()), "{}", tried.len());
+
+        // Kept over a restart too.
+        core.stop();
+        core = plant.start(&profile);
+        resubscribed().await;
+        plant.answers(DbExecuteOutcome::Success);
+        tokio::time::sleep(Duration::from_secs(62)).await;
+        let sent = plant.entries();
+        let sent = &sent[sent.len() - 3..];
+        for (entry, next) in sent.iter().zip(1..) {
+            assert!(is_lot(entry, lot + next));
+            assert_eq!(entry.values.len(), COLUMNS);
+        }
+        assert_ne!(sent[0].correlation_id, tried[0].correlation_id);
+        assert_eq!(sent[0].triggered_at, tried[0].triggered_at);
+        assert!(sent[0].values == tried[0].values);
+        assert_eq!(states(&core), [BatchState::Recorded; 3]);
+        lot += 3;
+    }
+}
+
+/// Today's Hub does not allow it to be sent again, nor tells whether a
+/// duplicate has the same values: that one is for a user, and the others go on.
+#[tokio::test(start_paused = true)]
+async fn what_may_be_recorded_or_is_a_duplicate_is_held_and_the_next_goes_on() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let mut core = plant.running(&profile).await;
+    let unknown = |reason| DbExecuteOutcome::Unknown { reason, code: None };
+    let cases = [
+        (
+            unknown(DbUnknownReason::ConnectionLost),
+            BATCH_ANSWER_LOST,
+            true,
+        ),
+        (
+            unknown(DbUnknownReason::ReportedByHub),
+            BATCH_RESULT_UNKNOWN,
+            true,
+        ),
+        (DbExecuteOutcome::Duplicate, BATCH_DUPLICATE, false),
+    ];
+    for (lot, (answer, reason, sent)) in (10..).step_by(2).zip(cases) {
+        plant.answers(answer);
+        assert_eq!(plant.ask(lot).await, ["DONE=1"]);
+        plant.answers(DbExecuteOutcome::Success);
+        assert_eq!(plant.ask(lot + 1).await, ["DONE=1"]);
+        core.stop();
+        core = plant.start(&profile);
+        resubscribed().await;
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert_eq!(plant.entries().len(), 2);
+        assert_eq!(states(&core), [BatchState::Held, BatchState::Recorded]);
+        let held = batch(&core, 1);
+        assert_eq!(held.reason.as_deref(), Some(reason));
+        assert_eq!(held.sent_at_ms.is_some(), sent);
+        assert_eq!(held.values.map(|v| v.len()), Some(COLUMNS));
+    }
+}
+
+/// The PLC may ask again when it missed `done`.
+#[tokio::test(start_paused = true)]
+async fn the_same_batch_is_answered_again_and_another_of_its_number_is_not() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let mut core = plant.running(&profile).await;
+    plant.fails("busy");
+    for recorded in [false, true] {
+        if recorded {
+            plant.answers(DbExecuteOutcome::Success);
+            tokio::time::sleep(Duration::from_secs(62)).await;
+            core.stop();
+            core = plant.start(&profile);
+            resubscribed().await;
+        }
+        assert_eq!(plant.ask(7).await, ["DONE=1"]);
+        plant.entries();
+        assert_eq!(plant.ask(7).await, ["DONE=1"]);
+        let (run, batch) = last(&core);
+        assert_eq!(run.reason.as_deref(), Some(BATCH_KEPT_BEFORE));
+        assert_eq!(batch, None);
+
+        plant.read_as(|_, _, tags| {
+            let read = |tag: &String| match tag.as_str() {
+                "LOT" => ReadValue::Num(7.0),
+                "V70" => ReadValue::Num(0.5),
+                tag => good(tag),
+            };
+            Ok(tags.iter().map(read).collect())
+        });
         plant.set("REQ", 1.0).await;
-        assert_eq!(plant.writes(), [format!("ERR={error_code}"), "NG=1".into()]);
-        assert_eq!(kept(&core), (RunOutcome::Failed, Some(reason.into())));
+        assert_eq!(plant.writes(), ["ERR=6", "NG=1"]);
+        assert_eq!(last(&core).0.reason.as_deref(), Some(BATCH_OTHER_VALUES));
         plant.set("REQ", 0.0).await;
         plant.writes();
+        assert!(plant.entries().is_empty());
     }
+}
 
-    *plant.answer.lock().unwrap() = DbExecuteOutcome::Unknown {
-        reason: DbUnknownReason::ConnectionLost,
-        code: None,
-    };
+#[tokio::test(start_paused = true)]
+async fn a_full_queue_is_told_and_keeps_what_it_has() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    plant.fails("busy");
+    plant.ask(1).await;
+    let db = rusqlite::Connection::open(profile.path().join(AUTOMATION_DB)).unwrap();
+    db.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 9999)
+         INSERT INTO batches (run_id, hub_id, command, contract_version, record_name, batch_id,
+             stored_at_ms, state)
+         SELECT 'x' || i, 'h', 'c', 'v', 'r', i, 0, 'held' FROM n;",
+    )
+    .unwrap();
+    assert_eq!(plant.ask(2).await, ["ERR=7", "NG=1"]);
+    assert_eq!(last(&core).0.reason.as_deref(), Some(BATCH_QUEUE_FULL));
+    db.execute_batch("DELETE FROM batches WHERE run_id = 'x1';")
+        .unwrap();
+    assert_eq!(plant.ask(2).await, ["DONE=1"]);
+    assert_eq!(batch(&core, 2).state, BatchState::Waiting);
+}
+
+/// The definition may change or go: what was kept is still sent, as it was.
+#[tokio::test(start_paused = true)]
+async fn a_kept_batch_is_sent_after_its_automation_is_gone() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    plant.fails("busy");
+    plant.ask(5).await;
+    let mut none: Value = serde_json::from_str(&project()).unwrap();
+    none.as_object_mut().unwrap().remove("automations");
+    core.apply_automations(&none.to_string(), "sha256:2", "管理者")
+        .await
+        .unwrap();
     plant.entries();
-    plant.set("REQ", 1.0).await;
-    // Neither `done` nor `ng`, and not sent again.
-    tokio::time::sleep(Duration::from_secs(60)).await;
-    assert!(plant.writes().is_empty());
+    plant.answers(DbExecuteOutcome::Success);
+    tokio::time::sleep(Duration::from_secs(62)).await;
+    assert!(is_lot(&plant.entries()[0], 5));
+    assert_eq!(states(&core), [BatchState::Recorded]);
+}
+
+/// Another Hub may have a DB Command of the same name.
+#[tokio::test(start_paused = true)]
+async fn a_kept_batch_is_sent_to_no_other_hub() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    plant.fails("busy");
+    plant.ask(5).await;
+    core.stop();
+
+    let other = Plant::of(HUB_B);
+    let core = other.running(&profile).await;
+    assert_eq!(other.ask(5).await, ["DONE=1"]);
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(other.entries().len(), 1);
+    assert_eq!(states(&core), [BatchState::Waiting, BatchState::Recorded]);
+    core.stop();
+
+    plant.entries();
+    plant.answers(DbExecuteOutcome::Success);
+    let _core = plant.start(&profile);
+    resubscribed().await;
     assert_eq!(plant.entries().len(), 1);
-    assert_eq!(state(&core), Some(ExecutionState::Uncertain));
-    let lost = Some(BATCH_ANSWER_LOST.to_owned());
-    assert_eq!(kept(&core), (RunOutcome::Uncertain, lost));
-    plant.set("REQ", 0.0).await;
-    assert_eq!(state(&core), None);
 }
 
 /// Whatever is found while reading: nothing is stored nor sent, and the PLC
@@ -476,7 +678,7 @@ async fn a_request_read_off_is_not_answered_and_waits_for_the_next() {
         assert_eq!(state(&core), None);
         assert!(plant.writes().is_empty());
         assert!(plant.entries().is_empty());
-        plant.read_as(|_, _, tags| all_good(tags));
+        plant.lot(off_in as i16);
         plant.set("REQ", 1.0).await;
         assert_eq!(plant.writes(), ["DONE=1"]);
         assert_eq!(plant.entries().len(), 1);
@@ -484,7 +686,7 @@ async fn a_request_read_off_is_not_answered_and_waits_for_the_next() {
 }
 
 /// The values were read whole, but the request fell or the values were lost
-/// before the record was sent: what was read stays, noted as not sent.
+/// before the record was kept.
 #[tokio::test(start_paused = true)]
 async fn a_request_lost_while_reading_is_not_recorded() {
     type Change = fn(&Plant);
@@ -510,29 +712,24 @@ async fn a_request_lost_while_reading_is_not_recorded() {
         plant.set("REQ", 1.0).await;
         let (run, batch) = last(&core);
         assert_eq!(run.reason.as_deref(), Some(reason));
-        let batch = batch.expect("stored");
-        assert_eq!((batch.sent_at_ms, run.batch_sent), (None, Some(false)));
-        assert_eq!(batch.values.map(|v| v.len()), Some(COLUMNS));
+        assert_eq!(batch, None);
         assert!(plant.entries().is_empty());
         assert!(plant.writes().is_empty());
     }
 }
 
-/// The same while the record waits for its connection.
+/// The PLC was answered: its request does not matter to the record any more.
 #[tokio::test(start_paused = true)]
-async fn a_request_lost_while_connecting_is_not_recorded() {
+async fn a_request_off_while_connecting_does_not_keep_the_record_back() {
     let (profile, plant) = (TempProfile::new(), Plant::new());
     let core = plant.running(&profile).await;
     *plant.connect.lock().unwrap() = Some(|plant| {
         plant.put("REQ", 0.0);
     });
     plant.set("REQ", 1.0).await;
-    let (run, batch) = last(&core);
-    assert_eq!(run.reason.as_deref(), Some("request_withdrawn"));
-    assert_eq!(run.outcome, RunOutcome::Failed);
-    assert!(batch.expect("stored").values.is_some());
-    assert!(plant.entries().is_empty());
-    assert!(plant.writes().is_empty());
+    settle().await;
+    assert_eq!(plant.entries().len(), 1);
+    assert_eq!(states(&core), [BatchState::Recorded]);
     assert_eq!(state(&core), None);
 }
 
@@ -593,40 +790,62 @@ async fn a_tag_of_another_type_than_applied_is_not_recorded() {
 }
 
 /// The Hub's version is another one: that is asked once, and nothing more is
-/// read nor sent, also after a restart, until the definition is applied again.
+/// read, kept nor sent, also after a restart, until the definition is applied
+/// again. What was kept for the old version is not sent for the new one.
 #[tokio::test(start_paused = true)]
 async fn a_changed_command_is_not_sent_to_before_the_next_apply() {
     let (profile, plant) = (TempProfile::new(), Plant::new());
     let mut core = plant.running(&profile).await;
-    let code = "contract_changed".to_owned();
-    *plant.answer.lock().unwrap() = DbExecuteOutcome::Failed { code };
-    for request in 0..3 {
-        if request == 2 {
+    plant.fails("contract_changed");
+    assert_eq!(plant.ask(1).await, ["DONE=1"]);
+    assert_eq!(plant.entries().len(), 1);
+    for restarted in [false, true] {
+        if restarted {
             core.stop();
             core = plant.start(&profile);
             resubscribed().await;
         }
-        plant.read_as(|_, _, tags| all_good(tags));
-        plant.set("REQ", 1.0).await;
-        assert_eq!(plant.entries().len(), usize::from(request == 0));
-        assert_eq!(plant.reads(), if request == 0 { 2 } else { 0 });
+        assert_eq!(plant.ask(2).await, ["ERR=3", "NG=1"]);
+        assert_eq!(plant.reads(), 0);
         let reason = last(&core).0.reason;
         assert_eq!(reason.as_deref(), Some(BATCH_CONTRACT_CHANGED));
-        assert_eq!(plant.writes(), ["ERR=3", "NG=1"]);
-        plant.set("REQ", 0.0).await;
-        plant.writes();
-        if request == 0 {
-            // However many runs of others came since: this one is not kept.
-            let db = rusqlite::Connection::open(profile.path().join(AUTOMATION_DB)).unwrap();
-            db.execute_batch("DELETE FROM runs;").unwrap();
-        }
     }
-    *plant.answer.lock().unwrap() = DbExecuteOutcome::Success;
+    plant.answers(DbExecuteOutcome::Success);
+    plant.schema.lock().unwrap().contract_version = "v-2".into();
     apply(&core).await.unwrap();
     resubscribed().await;
-    plant.set("REQ", 1.0).await;
+    assert_eq!(plant.ask(2).await, ["DONE=1"]);
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    let sent = plant.entries();
+    assert_eq!(sent.len(), 1);
+    assert!(is_lot(&sent[0], 2) && sent[0].contract_version == "v-2");
+    assert_eq!(batch(&core, 3).state, BatchState::Waiting);
+
+    // The old one is the one in the Hub again.
+    plant.schema.lock().unwrap().contract_version = "v-1".into();
+    apply(&core).await.unwrap();
+    settle().await;
+    let sent = plant.entries();
+    assert_eq!(sent.len(), 1);
+    assert!(is_lot(&sent[0], 1) && sent[0].contract_version == "v-1");
+}
+
+/// The key is told to be no good: tried again with the next one only.
+#[tokio::test(start_paused = true)]
+async fn a_refused_key_keeps_the_batches_for_the_next_one() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    plant.fails("unauthorized");
+    for lot in [1, 2] {
+        assert_eq!(plant.ask(lot).await, ["DONE=1"]);
+    }
+    tokio::time::sleep(Duration::from_secs(600)).await;
     assert_eq!(plant.entries().len(), 1);
-    assert_eq!(plant.writes(), ["DONE=1"]);
+    plant.answers(DbExecuteOutcome::Success);
+    core.set_batch_recorder(Some(Arc::new(plant.clone())));
+    settle().await;
+    assert_eq!(plant.entries().len(), 2);
+    assert_eq!(states(&core), [BatchState::Recorded; 2]);
 }
 
 /// What the apply fixed stays, also over a restart, whatever the DB Command
@@ -653,123 +872,150 @@ async fn the_version_of_the_apply_is_the_one_sent() {
     plant.schema.lock().unwrap().contract_version = "v-2".into();
     apply(&core).await.unwrap();
     resubscribed().await;
+    plant.lot(43);
     plant.set("REQ", 1.0).await;
     assert_eq!(plant.entries()[0].contract_version, "v-2");
 }
 
 #[tokio::test(start_paused = true)]
-async fn nothing_is_sent_that_could_not_be_stored() {
+async fn nothing_is_told_or_sent_that_could_not_be_stored() {
     let (profile, plant) = (TempProfile::new(), Plant::new());
     let core = plant.running(&profile).await;
     let db = rusqlite::Connection::open(profile.path().join(AUTOMATION_DB)).unwrap();
-    // First the record itself, then the note that it is sent.
-    for on in ["INSERT", "UPDATE"] {
+    let refuse = |on: &str| {
         db.execute_batch(&format!(
-            "CREATE TRIGGER refuse BEFORE {on} ON batches BEGIN SELECT RAISE(ABORT, 'no'); END;"
+            "CREATE TRIGGER refuse BEFORE {on} BEGIN SELECT RAISE(ABORT, 'no'); END;"
         ))
         .unwrap();
-        plant.set("REQ", 1.0).await;
-        assert!(plant.entries().is_empty(), "{on}");
+    };
+    let allow = || db.execute_batch("DROP TRIGGER refuse;").unwrap();
+    // The batch, or the end of its run with it.
+    for (on, lot) in [("INSERT ON batches", 1), ("INSERT ON batch_ids", 2)] {
+        refuse(on);
+        assert_eq!(plant.ask(lot).await, ["ERR=1", "NG=1"], "{on}");
         assert_eq!(last(&core).0.reason.as_deref(), Some("record_failed"));
-        assert_eq!(plant.writes(), ["ERR=1", "NG=1"]);
-        db.execute_batch("DROP TRIGGER refuse;").unwrap();
-        plant.set("REQ", 0.0).await;
-        plant.writes();
+        assert_eq!(last(&core).1, None);
+        allow();
     }
+    // The mark that it is sent.
+    refuse("UPDATE ON batches");
+    assert_eq!(plant.ask(3).await, ["DONE=1"]);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(plant.entries().is_empty());
+    allow();
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(plant.entries().len(), 1);
+
+    // The answer: it is not sent again, and stored once it can be.
+    let hold = Arc::new(Semaphore::new(0));
+    *plant.hold.lock().unwrap() = Some(Arc::clone(&hold));
+    plant.ask(4).await;
+    refuse("UPDATE ON batches");
+    hold.add_permits(1);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(states(&core), [BatchState::Waiting]);
+    allow();
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(states(&core), [BatchState::Recorded]);
+    assert_eq!(plant.entries().len(), 1);
 }
 
-/// Once armed, the next question whether the server executes is the one just
-/// before the note that the record is sent: the ledger is then locked, and
-/// the lock goes only after `change`.
-struct LockedLease {
-    profile: std::path::PathBuf,
-    armed: Arc<AtomicBool>,
-    allowed: Arc<AtomicBool>,
-    change: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-}
-
-impl ExecutionLease for LockedLease {
-    fn may_execute(&self) -> bool {
-        let allowed = self.allowed.load(Ordering::SeqCst);
-        if self.armed.swap(false, Ordering::SeqCst) {
-            let change = self.change.lock().unwrap().take().expect("once");
-            let db = rusqlite::Connection::open(self.profile.join(AUTOMATION_DB)).unwrap();
-            db.execute_batch("BEGIN IMMEDIATE;").unwrap();
-            std::thread::spawn(move || {
-                change();
-                std::thread::sleep(Duration::from_millis(500));
-                db.execute_batch("COMMIT;").unwrap();
-            });
-        }
-        allowed
-    }
-}
-
-/// What changes while the ledger waits to note that the record is sent. In
-/// real time: the wait is SQLite's, and it holds two workers per case.
-#[tokio::test(flavor = "multi_thread", worker_threads = 16)]
-async fn a_change_while_the_ledger_waits_is_not_missed() {
-    type Change = fn(&Plant, &AtomicBool);
-    let cases: [(Change, &str); 4] = [
-        (|plant, _| plant.put("REQ", 0.0), "request_withdrawn"),
-        (
-            |plant, _| {
-                plant.put("REQ", 0.0);
-                std::thread::sleep(Duration::from_millis(100));
-                plant.put("REQ", 1.0);
-            },
-            "request_withdrawn",
-        ),
-        (
-            |plant, _| {
-                let lost = TagClientConnectionState::Reconnecting;
-                plant.reader.set_connection(lost, None);
-            },
-            "request_unknown",
-        ),
-        (
-            |_, allowed| allowed.store(false, Ordering::SeqCst),
-            "not_executing",
-        ),
-    ];
-    let mut tasks = tokio::task::JoinSet::new();
-    for (change, reason) in cases {
-        tasks.spawn(async move {
-            let (profile, plant) = (TempProfile::new(), Plant::new());
-            let core = plant.running(&profile).await;
-            let armed = Arc::new(AtomicBool::new(false));
-            let allowed = Arc::new(AtomicBool::new(true));
-            let (changed, revoked) = (plant.clone(), Arc::clone(&allowed));
-            core.set_execution_lease(Arc::new(LockedLease {
-                profile: profile.path().to_owned(),
-                armed: Arc::clone(&armed),
-                allowed,
-                change: Mutex::new(Some(Box::new(move || change(&changed, &revoked)))),
-            }));
-            plant.read_as(move |_, before, tags| {
-                armed.store(before == 1, Ordering::SeqCst);
-                all_good(tags)
-            });
-            plant.put("REQ", 1.0);
-            tokio::time::sleep(Duration::from_secs(4)).await;
-            // The next request, if one is on, is another run.
-            let run = core.automation_runs(100).unwrap().pop().expect("a run");
-            assert_eq!(run.reason.as_deref(), Some(reason));
-            assert_eq!(run.outcome, RunOutcome::Failed);
-            let batch = core.automation_batch(&run.id).unwrap().expect("stored");
-            assert!(batch.sent_at_ms.is_some());
-            assert!(batch.values.is_some());
-            assert!(plant
-                .entries()
-                .iter()
-                .all(|entry| entry.correlation_id != run.id));
-            assert!(!plant.writes().contains(&"NG=1".to_owned()));
-            core.stop();
+/// The refusal of the key, or of the version, comes after another key was
+/// registered, or the definition applied again: it is asked once more.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_from_before_stops_nothing() {
+    for applied in [false, true] {
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        let core = plant.running(&profile).await;
+        let hold = Arc::new(Semaphore::new(0));
+        *plant.hold.lock().unwrap() = Some(Arc::clone(&hold));
+        plant.fails(if applied {
+            "contract_changed"
+        } else {
+            "unauthorized"
         });
+        plant.ask(1).await;
+        *plant.hold.lock().unwrap() = None;
+        plant.answers(DbExecuteOutcome::Success);
+        if applied {
+            apply(&core).await.unwrap();
+        } else {
+            core.set_batch_recorder(Some(Arc::new(plant.clone())));
+        }
+        hold.add_permits(1);
+        settle().await;
+        assert_eq!(states(&core), [BatchState::Recorded]);
+        assert_eq!(plant.entries().len(), 2);
     }
-    while let Some(ended) = tasks.join_next().await {
-        ended.unwrap();
+}
+
+/// The mark that a batch is sent must stay over a power failure: none is sent,
+/// also of those kept before, while the ledger cannot promise that.
+#[tokio::test(start_paused = true)]
+async fn a_batch_kept_before_waits_for_a_ledger_that_keeps_its_mark() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    plant.fails("busy");
+    plant.ask(1).await;
+    core.stop();
+    plant.entries();
+    plant.answers(DbExecuteOutcome::Success);
+    // Someone else holds it in another journal mode.
+    let db = rusqlite::Connection::open(profile.path().join(AUTOMATION_DB)).unwrap();
+    let mode = |mode: &str| {
+        db.query_row(&format!("PRAGMA journal_mode = {mode}"), [], |row| {
+            row.get::<_, String>(0)
+        })
+    };
+    assert_eq!(mode("WAL").unwrap(), "wal");
+    db.query_row("SELECT COUNT(*) FROM runs", [], |row| row.get::<_, i64>(0))
+        .unwrap();
+
+    let core = plant.start(&profile);
+    resubscribed().await;
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert!(plant.entries().is_empty());
+    let waits = batch(&core, 0);
+    assert_eq!((waits.state, waits.sent_at_ms), (BatchState::Waiting, None));
+    assert_eq!(plant.ask(2).await, ["ERR=1", "NG=1"]);
+    core.stop();
+
+    drop(db);
+    let core = plant.start(&profile);
+    resubscribed().await;
+    assert_eq!(plant.entries().len(), 1);
+    assert_eq!(batch(&core, 1).state, BatchState::Recorded);
+}
+
+struct Lease(Arc<AtomicBool>);
+
+impl ExecutionLease for Lease {
+    fn may_execute(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
     }
+}
+
+/// Another server took over while the batch waited for its connection.
+#[tokio::test(start_paused = true)]
+async fn a_server_that_does_not_execute_any_more_sends_nothing() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    let allowed = Arc::new(AtomicBool::new(true));
+    core.set_execution_lease(Arc::new(Lease(Arc::clone(&allowed))));
+    *plant.connect.lock().unwrap() = Some(|_| {});
+    plant.put("REQ", 1.0);
+    while plant.connect.lock().unwrap().is_some() {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    allowed.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(plant.entries().is_empty());
+    let waits = batch(&core, 0);
+    assert_eq!((waits.state, waits.sent_at_ms), (BatchState::Waiting, None));
+    assert_eq!(waits.reason.as_deref(), Some("not_executing"));
+    allowed.store(true, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(plant.entries().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -779,32 +1025,31 @@ async fn a_server_stopped_while_recording_does_not_send_again() {
     *plant.hold.lock().unwrap() = Some(Arc::new(Semaphore::new(0)));
     plant.set("REQ", 1.0).await;
     assert_eq!(plant.entries().len(), 1);
-    assert_eq!(state(&core), Some(ExecutionState::Running));
+    // The PLC does not wait for the database.
+    assert_eq!(plant.writes(), ["DONE=1"]);
     core.stop();
 
     *plant.hold.lock().unwrap() = None;
     let core = plant.start(&profile);
     resubscribed().await;
     assert!(plant.entries().is_empty());
-    assert!(plant.writes().is_empty());
-    let (run, batch) = last(&core);
-    assert_eq!(run.outcome, RunOutcome::Uncertain);
-    assert_eq!(run.reason.as_deref(), Some(RUN_INTERRUPTED));
-    // To compare with the database, and to name to the Hub.
+    let (run, held) = last(&core);
+    assert_eq!(run.outcome, RunOutcome::Succeeded);
     assert_eq!(run.batch_sent, Some(true));
-    assert_eq!(
-        core.open_automation_executions().unwrap()[0].batch_sent,
-        Some(true)
-    );
+    let held = held.expect("kept");
+    assert_eq!(held.state, BatchState::Held);
+    assert_eq!(held.values.as_ref().map(Vec::len), Some(COLUMNS));
+    // To compare with the database, and to name to the Hub.
+    assert!(held.correlation_id.is_some());
     let shown = core.automation_batch_shown(&run.id).unwrap().unwrap();
     assert_eq!(shown.source_id, core.service_id().to_string());
-    assert_eq!((&shown.run, Some(&shown.batch)), (&run, batch.as_ref()));
+    assert_eq!((&shown.run, &shown.batch), (&run, &held));
     assert_eq!(core.automation_batch_shown("other").unwrap(), None);
-    let batch = batch.expect("stored");
-    assert!(batch.sent_at_ms.is_some());
-    assert_eq!(batch.values.map(|v| v.len()), Some(COLUMNS));
     plant.set("REQ", 0.0).await;
     assert_eq!(state(&core), None);
+    plant.writes();
+    assert_eq!(plant.ask(43).await, ["DONE=1"]);
+    assert_eq!(plant.entries().len(), 1);
 }
 
 /// The answer lost on one Hub is looked into there, not on the one the
@@ -820,41 +1065,39 @@ async fn a_batch_keeps_the_hub_it_was_sent_to() {
     let other = Plant::of(HUB_B);
     let core = other.running(&profile).await;
     let status = core.automation_status().unwrap();
-    assert_eq!(status.hub_id.as_deref(), Some(HUB_B));
     assert_eq!(status.applied.unwrap().hub_id, HUB_B);
-    let run = &status.uncertain_runs[0];
-    assert_eq!(run.batch_sent, Some(true));
-    let shown = core.automation_batch_shown(&run.id).unwrap().unwrap();
-    assert_eq!(shown.hub_id.as_deref(), Some(HUB_A));
+    let shown = core.automation_batch_shown(&last(&core).0.id);
+    assert_eq!(shown.unwrap().unwrap().hub_id.as_deref(), Some(HUB_A));
+    assert!(other.entries().is_empty());
 }
 
-/// Stopped before it stored what to send: known not to be sent, after
-/// another apply too.
+/// Stopped before it kept the batch: the PLC, still asking, is told to ask
+/// again, and one that gave up is not.
 #[tokio::test(start_paused = true)]
-async fn a_batch_not_stored_is_known_unsent_after_another_apply() {
-    let (profile, plant) = (TempProfile::new(), Plant::new());
-    let core = plant.running(&profile).await;
-    let _held = plant.reader.hold_next_status(Ok(status(HUB_A)));
-    plant.set("REQ", 1.0).await;
-    assert_eq!(last(&core).0.outcome, RunOutcome::Running);
-    core.stop();
+async fn a_server_stopped_before_it_kept_the_batch_says_so() {
+    for asks in [true, false] {
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        let core = plant.running(&profile).await;
+        let _held = plant.reader.hold_next_status(Ok(status(HUB_A)));
+        plant.set("REQ", 1.0).await;
+        assert_eq!(last(&core).0.outcome, RunOutcome::Running);
+        core.stop();
+        plant.put("REQ", f64::from(u8::from(asks)));
 
-    let core = plant.start(&profile);
-    resubscribed().await;
-    let sent = |core: &ServerCore| {
-        let status = core.automation_status().unwrap();
-        let open = status.open_executions.first().map(|open| open.batch_sent);
-        (open, status.uncertain_runs[0].batch_sent)
-    };
-    assert_eq!(sent(&core), (Some(Some(false)), Some(false)));
-    plant.set("REQ", 0.0).await;
-    apply(&core).await.expect("applied");
-    assert_eq!(
-        core.automation_status().unwrap().applied.unwrap().revision,
-        2
-    );
-    assert_eq!(sent(&core), (None, Some(false)));
-    assert!(plant.entries().is_empty());
+        let core = plant.start(&profile);
+        resubscribed().await;
+        let (run, batch) = last(&core);
+        assert_eq!((run.outcome, batch), (RunOutcome::Failed, None));
+        assert_eq!(run.reason.as_deref(), Some(RUN_INTERRUPTED));
+        let expected: &[&str] = if asks { &["ERR=1", "NG=1"] } else { &[] };
+        assert_eq!(plant.writes(), expected);
+        assert!(plant.entries().is_empty());
+        assert!(core.automation_status().unwrap().uncertain_runs.is_empty());
+        plant.set("REQ", 0.0).await;
+        plant.writes();
+        assert_eq!(plant.ask(42).await, ["DONE=1"]);
+        assert_eq!(plant.entries().len(), 1);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -873,7 +1116,7 @@ async fn without_a_recorder_nothing_is_applied_nor_read() {
 
 /// The key deleted (or registered anew) while the batch waits to be sent.
 #[tokio::test(start_paused = true)]
-async fn a_key_taken_off_sends_nothing_more() {
+async fn a_key_taken_off_sends_nothing_more_before_the_next_one() {
     let (profile, plant) = (TempProfile::new(), Plant::new());
     let core = plant.running(&profile).await;
     *plant.connect.lock().unwrap() = Some(|_| {});
@@ -882,61 +1125,15 @@ async fn a_key_taken_off_sends_nothing_more() {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
     core.set_batch_recorder(None);
-    settle().await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
     assert!(plant.entries().is_empty());
-    assert_eq!(last(&core).0.reason.as_deref(), Some(BATCH_NO_KEY));
-    assert_eq!(plant.writes(), ["ERR=5", "NG=1"]);
-}
-
-/// After an answer that was lost, with the server started again: the PLC's
-/// next request goes on, the same batch is told as recorded before, and
-/// what is not known stays so.
-#[tokio::test(start_paused = true)]
-async fn the_next_requests_go_on_after_a_result_that_is_not_known() {
-    let (profile, plant) = (TempProfile::new(), Plant::new());
-    let core = plant.running(&profile).await;
-    *plant.answer.lock().unwrap() = DbExecuteOutcome::Unknown {
-        reason: DbUnknownReason::ConnectionLost,
-        code: None,
-    };
-    plant.set("REQ", 1.0).await;
-    let sent = plant.entries().pop().expect("sent");
-    let unknown = sent.correlation_id.clone();
-    core.stop();
-
-    // The request still on is not taken again.
-    let core = plant.start(&profile);
-    resubscribed().await;
-    assert_eq!(state(&core), Some(ExecutionState::Uncertain));
-    assert!(plant.entries().is_empty());
-    plant.set("REQ", 0.0).await;
-    assert_eq!(state(&core), None);
-    assert!(plant.writes().is_empty());
-
-    // The same batch: it had been recorded. Then the Hub takes none until
-    // its administrator looked, and then the next one.
-    let code = "registration_stopped".to_owned();
-    for (answer, writes) in [
-        (DbExecuteOutcome::Duplicate, ["ERR=6", "NG=1"].as_slice()),
-        (DbExecuteOutcome::Failed { code }, &["ERR=3", "NG=1"]),
-        (DbExecuteOutcome::Success, &["DONE=1"]),
-    ] {
-        *plant.answer.lock().unwrap() = answer;
-        plant.set("REQ", 1.0).await;
-        let next = plant.entries();
-        assert_eq!(next.len(), 1);
-        assert!(next[0].batch_id == sent.batch_id);
-        assert_ne!(next[0].correlation_id, unknown);
-        assert_eq!(plant.writes(), writes);
-        plant.set("REQ", 0.0).await;
-        plant.writes();
-        assert_eq!(state(&core), None);
-    }
-    let runs = core.automation_runs(100).unwrap();
-    let run = runs.iter().find(|run| run.id == unknown).unwrap();
-    assert_eq!(run.outcome, RunOutcome::Uncertain);
-    let batch = core.automation_batch(&unknown).unwrap().unwrap();
-    assert_eq!(batch.values.map(|v| v.len()), Some(COLUMNS));
+    assert_eq!(plant.writes(), ["DONE=1"]);
+    let waits = batch(&core, 0);
+    assert_eq!(waits.reason.as_deref(), Some(BATCH_NO_KEY));
+    assert_eq!((waits.state, waits.sent_at_ms), (BatchState::Waiting, None));
+    core.set_batch_recorder(Some(Arc::new(plant.clone())));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(plant.entries().len(), 1);
 }
 
 /// The key is deleted, or another one, between the check of the DB Commands

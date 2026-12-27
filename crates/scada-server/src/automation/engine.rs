@@ -32,7 +32,7 @@
 pub(crate) mod handshake;
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use banto_tagclient::ValueQuality;
@@ -43,9 +43,11 @@ use tokio::time::Instant;
 use self::handshake::{Open, StepEnd, Watching};
 use super::batch::{self, BatchPlan};
 use super::batch_db::{
-    self, BATCH_CONTRACT_CHANGED, BATCH_NO_KEY, BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT,
+    BATCH_CONTRACT_CHANGED, BATCH_NO_KEY, BATCH_OTHER_VALUES, BATCH_QUEUE_FULL,
+    BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT,
 };
 use super::definition::{Action, Automation, BatchColumn, Constant, Definition, Source, Trigger};
+use super::ledger::batches::{Kept, OPEN_BATCHES};
 use super::ledger::{
     now_ms, NewRun, OpenExecution, RunOutcome, StoppedAutomation, RUN_INTERRUPTED,
 };
@@ -779,7 +781,9 @@ type Ending = (RunOutcome, u32, Option<String>);
 impl Run {
     async fn execute(self) -> StepEnd {
         let (outcome, writes, reason) = match self.act().await {
-            Ok(ending) => ending,
+            Ok(Some(ending)) => ending,
+            // Stored with what it did.
+            Ok(None) => return StepEnd::Stored,
             // Refused before any send.
             Err(reason) => (RunOutcome::Failed, 0, Some(reason)),
         };
@@ -794,18 +798,23 @@ impl Run {
         StepEnd::Stored
     }
 
-    async fn act(&self) -> Result<Ending, String> {
+    async fn act(&self) -> Result<Option<Ending>, String> {
         let automation = self
             .definition
             .find(&self.automation)
             .ok_or_else(|| ErrorCode::Internal.as_str().to_owned())?;
         match &automation.action {
-            Action::Write { target, value } => self.write(automation, target, value).await,
+            Action::Write { target, value } => {
+                self.write(automation, target, value).await.map(Some)
+            }
             Action::BatchRecord {
                 command,
                 batch_id,
                 values,
-            } => self.record_batch(command, batch_id, values).await,
+            } => {
+                let kept = self.record_batch(command, batch_id, values).await;
+                kept.map(|()| None)
+            }
             Action::ShowScreen {} => Err(UNSUPPORTED_ACTION.into()),
         }
     }
@@ -853,16 +862,15 @@ impl Run {
         }
     }
 
-    /// Reads a batch's tags in groups and hands the record on (§4.5): what is
-    /// sent is stored first, and nothing is sent unless every group was read
-    /// of one batch, with one setting of the Hub, and the request is still
-    /// on.
+    /// Reads a batch's tags in groups and keeps the record to be sent (§4.5),
+    /// which ends the run too. Nothing is kept unless every group was read of
+    /// one batch, with one setting of the Hub, and the request is still on.
     async fn record_batch(
         &self,
         command: &str,
         batch_id: &str,
         columns: &[BatchColumn],
-    ) -> Result<Ending, String> {
+    ) -> Result<(), String> {
         let internal = || ErrorCode::Internal.as_str().to_owned();
         let side = &self.shared.automation;
         let recorder = side.recorder().ok_or(BATCH_NO_KEY)?;
@@ -872,15 +880,17 @@ impl Run {
             return Err(ErrorCode::HubMismatch.as_str().into());
         }
         // Until the user has checked the new version and applied again.
-        let changed = side
-            .lock()
-            .contract_changed(&self.automation, self.definition.revision);
+        let changed = side.lock().contract_changed(
+            &self.definition.hub_id,
+            command,
+            &target.contract_version,
+        );
         if changed.map_err(|error| error.code.as_str().to_owned())? {
             return Err(BATCH_CONTRACT_CHANGED.into());
         }
-        let request = self.request.as_deref().ok_or_else(internal)?;
+        let asked = self.request.as_deref().ok_or_else(internal)?;
         let watching = self.watching.as_ref().ok_or_else(internal)?;
-        let plan = BatchPlan::new(request, batch_id, columns);
+        let plan = BatchPlan::new(asked, batch_id, columns);
         let goes_on = |read: &[_]| !BatchPlan::is_off(read);
         let read = hub_read::read_groups(&self.shared, plan.groups(), goes_on)
             .await
@@ -911,56 +921,36 @@ impl Run {
             BATCH_VALUE_NOT_FIT
         })?;
         let entry = target.entry(command, &batch_id, &request);
-        let stored = |stored: Result<(), ServerError>| {
-            stored.map_err(|error| {
+        if let Some(code) = watching.given_up().await {
+            return Err(code.as_str().into());
+        }
+        let link = self.shared.hub_side().link();
+        if link.state != HubLinkState::Connected
+            || !same_hub(link.hub_id.as_deref(), link.generation)
+        {
+            return Err(ErrorCode::HubChanged.as_str().into());
+        }
+        if !side.may_execute() {
+            return Err(NOT_EXECUTING.into());
+        }
+        let kept = side
+            .lock()
+            .keep_batch(asked, &self.definition.hub_id, &entry, OPEN_BATCHES);
+        match kept {
+            Ok(Kept::Stored) => {
+                side.batches.notify_one();
+                Ok(())
+            }
+            Ok(Kept::OtherValues) => Err(BATCH_OTHER_VALUES.into()),
+            Ok(Kept::Full) => Err(BATCH_QUEUE_FULL.into()),
+            Err(error) => {
                 eprintln!(
-                    "scada-server: the batch record of the run {} was not stored: {error}",
+                    "scada-server: the batch record of the run {} was not kept: {error}",
                     self.id
                 );
-                error.code.as_str().to_owned()
-            })
-        };
-        stored(side.lock().store_batch(&entry))?;
-        let may_send = || async {
-            if let Some(code) = watching.given_up().await {
-                return Err(code.as_str().to_owned());
+                Err(error.code.as_str().into())
             }
-            let link = self.shared.hub_side().link();
-            if link.state != HubLinkState::Connected
-                || !same_hub(link.hub_id.as_deref(), link.generation)
-            {
-                return Err(ErrorCode::HubChanged.as_str().to_owned());
-            }
-            if !side.may_execute() {
-                return Err(NOT_EXECUTING.to_owned());
-            }
-            if !side.records_with(&recorder) {
-                return Err(BATCH_NO_KEY.to_owned());
-            }
-            Ok(())
-        };
-        may_send().await?;
-        stored(side.lock().note_batch_sent(&self.id))?;
-        // Asked again just before the first byte: the ledger may have waited
-        // for a lock, and the recorder for the connection.
-        let refused = Mutex::new(None);
-        let last = || -> batch_db::BatchFuture<'_, bool> {
-            Box::pin(async {
-                let refusal = may_send().await.err();
-                let sends = refusal.is_none();
-                *refused.lock().unwrap_or_else(|e| e.into_inner()) = refusal;
-                sends
-            })
-        };
-        let answer = recorder.record(command, &request, Box::new(last)).await;
-        let refusal = refused.lock().unwrap_or_else(|e| e.into_inner()).take();
-        let (outcome, reason) = batch_db::ending(answer);
-        // An answer that says otherwise is not made less than it is.
-        let reason = match outcome {
-            RunOutcome::Failed => refusal.or(reason),
-            _ => reason,
-        };
-        Ok((outcome, 0, reason))
+        }
     }
 
     /// The source tag's value, read now from the Hub the run started with.

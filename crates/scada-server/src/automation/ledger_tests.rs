@@ -5,10 +5,10 @@
 use super::*;
 use std::path::PathBuf;
 
-struct Dir(PathBuf);
+pub(in crate::automation::ledger) struct Dir(pub(super) PathBuf);
 
 impl Dir {
-    fn new() -> Self {
+    pub(in crate::automation::ledger) fn new() -> Self {
         let dir = std::env::temp_dir().join(format!(
             "scada-automation-{}",
             crate::ids::InstanceId::generate()
@@ -17,7 +17,7 @@ impl Dir {
         Self(dir)
     }
 
-    fn open(&self) -> Ledger {
+    pub(in crate::automation::ledger) fn open(&self) -> Ledger {
         Ledger::open(&self.0)
     }
 }
@@ -28,9 +28,10 @@ impl Drop for Dir {
     }
 }
 
-static NO_TARGETS: super::BatchTargets = super::BatchTargets::new();
+pub(in crate::automation::ledger) static NO_TARGETS: super::BatchTargets =
+    super::BatchTargets::new();
 
-fn definition(automations: &Value) -> NewDefinition<'_> {
+pub(in crate::automation::ledger) fn definition(automations: &Value) -> NewDefinition<'_> {
     NewDefinition {
         applied_by: "管理者",
         hub_id: "hub-1",
@@ -42,7 +43,11 @@ fn definition(automations: &Value) -> NewDefinition<'_> {
     }
 }
 
-fn run<'a>(id: &'a str, automation: &'a str, at: u64) -> NewRun<'a> {
+pub(in crate::automation::ledger) fn run<'a>(
+    id: &'a str,
+    automation: &'a str,
+    at: u64,
+) -> NewRun<'a> {
     NewRun {
         id,
         automation_id: automation,
@@ -54,7 +59,7 @@ fn run<'a>(id: &'a str, automation: &'a str, at: u64) -> NewRun<'a> {
     }
 }
 
-fn tags(request: &str) -> HandshakeTags {
+pub(in crate::automation::ledger) fn tags(request: &str) -> HandshakeTags {
     HandshakeTags {
         request: request.into(),
         done: format!("{request}.DONE"),
@@ -124,6 +129,9 @@ fn a_ledger_of_form_1_is_brought_up_and_its_requests_must_be_seen_off() {
          ALTER TABLE executions DROP COLUMN code_accepted;
          ALTER TABLE executions DROP COLUMN put_off;
          ALTER TABLE runs DROP COLUMN request_late_at_ms;
+         DROP TABLE batches;
+         DROP TABLE batch_ids;
+         DROP TABLE batch_stops;
          PRAGMA user_version = 1;",
     )
     .unwrap();
@@ -552,52 +560,6 @@ fn old_runs_are_deleted_but_for_those_still_needed() {
 }
 
 #[test]
-fn a_batch_is_stored_once_sent_once_and_goes_with_its_run() {
-    let dir = Dir::new();
-    let mut ledger = dir.open();
-    let entry = |run_id: &str| BatchEntry {
-        run_id: run_id.into(),
-        command: "batch_log".into(),
-        contract_version: "v-1".into(),
-        record_name: "line_a".into(),
-        batch_id: serde_json::json!("12"),
-        values: vec![SentValue {
-            column: "a".into(),
-            value: serde_json::json!(0.1 + 0.2),
-        }],
-    };
-    ledger
-        .begin_execution(&run("r1", "a", 1), "hub-1", &tags("REQ"))
-        .unwrap();
-    assert!(ledger.note_batch_sent("r1").is_err());
-    ledger.store_batch(&entry("r1")).unwrap();
-    assert!(ledger.store_batch(&entry("r1")).is_err());
-    ledger.note_batch_sent("r1").unwrap();
-    assert!(ledger.note_batch_sent("r1").is_err());
-    drop(ledger);
-    let mut ledger = dir.open();
-    let row = ledger.batch("r1").unwrap().unwrap();
-    assert_eq!(
-        (row.contract_version.as_str(), row.record_name.as_str()),
-        ("v-1", "line_a")
-    );
-    // A text stays one, and a number the same.
-    assert_eq!(row.batch_id, serde_json::json!("12"));
-    assert_eq!(row.values, Some(entry("r1").values));
-    assert!(row.sent_at_ms.is_some());
-    ledger
-        .finish_execution("REQ", "r1", RunOutcome::Failed, 0, Some("db"))
-        .unwrap();
-    assert!(ledger.batch("r1").unwrap().unwrap().values.is_some());
-
-    // One whose run is not kept any more.
-    ledger.store_batch(&entry("gone")).unwrap();
-    prune_runs(ledger.conn().unwrap(), 8).unwrap();
-    assert_eq!(ledger.batch("gone").unwrap(), None);
-    assert!(ledger.batch("r1").unwrap().is_some());
-}
-
-#[test]
 fn the_record_is_kept_to_its_size_as_runs_come_and_at_the_start() {
     let dir = Dir::new();
     let skipped = |ledger: &Ledger, id: &str| {
@@ -675,39 +637,4 @@ fn a_record_that_cannot_be_shortened_is_still_used() {
     let ledger = dir.open();
     assert_eq!(ledger.runs(99).unwrap().len(), 2);
     insert(&ledger, "after").unwrap();
-}
-
-/// The refusal is kept when its run is not, and only for its revision.
-#[test]
-fn a_changed_command_is_known_after_its_run_is_deleted() {
-    let dir = Dir::new();
-    let mut ledger = dir.open();
-    ledger
-        .begin_execution(&run("r1", "a", 1), "hub-1", &tags("REQ"))
-        .unwrap();
-    let revision = run("r1", "a", 1).revision;
-    assert!(!ledger.contract_changed("a", revision).unwrap());
-    let reason = Some(BATCH_CONTRACT_CHANGED);
-    ledger
-        .finish_execution("REQ", "r1", RunOutcome::Failed, 0, reason)
-        .unwrap();
-    ledger
-        .conn()
-        .unwrap()
-        .execute_batch("DELETE FROM executions;")
-        .unwrap();
-    // Another automation goes on.
-    for i in 0..20 {
-        let id = format!("other{i}");
-        ledger
-            .insert_run(&run(&id, "b", 2), RunOutcome::Succeeded, None)
-            .unwrap();
-    }
-    prune_runs(ledger.conn().unwrap(), 8).unwrap();
-    assert_eq!(ledger.run_outcome("r1").unwrap(), None);
-    drop(ledger);
-    let ledger = dir.open();
-    assert!(ledger.contract_changed("a", revision).unwrap());
-    assert!(!ledger.contract_changed("a", revision + 1).unwrap());
-    assert!(!ledger.contract_changed("b", revision).unwrap());
 }

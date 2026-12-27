@@ -46,12 +46,12 @@
         "error" in answer ? automationErrorText("read", answer.error) : null;
     },
   );
-  // 終わった実行の内容は変わらない。
+  // 送り終えたか保留になるまで、内容が変わる。
   $effect(() => {
     void snapshot;
     untrack(() => {
       const settled =
-        shown === null || (shown && shown.run.outcome !== "running");
+        shown === null || (shown && shown.batch.state !== "waiting");
       if ((!settled || issue) && !reader.waiting()) reader.ask();
     });
   });
@@ -114,7 +114,9 @@
       <dt>送信元 ID</dt>
       <dd class="copy" data-automation-batch-source>{sourceId}</dd>
       <dt>相関 ID</dt>
-      <dd class="copy" data-automation-batch-correlation>{run.id}</dd>
+      <dd class="copy" data-automation-batch-correlation>
+        {batch.correlationId ?? "まだ送っていません"}
+      </dd>
       <dt>記録の名前</dt>
       <dd class="copy">{batch.recordName}</dd>
       <dt>バッチの識別</dt>
@@ -123,9 +125,7 @@
       <dd>{timeText(run.triggeredAtMs)}</dd>
       <dt>送信直前の印の時刻</dt>
       <dd>
-        {batch.sentAtMs === undefined
-          ? "送っていません"
-          : timeText(batch.sentAtMs)}
+        {batch.sentAtMs === undefined ? "ありません" : timeText(batch.sentAtMs)}
       </dd>
       <dt>DB Command</dt>
       <dd>{batch.command}（版 {batch.contractVersion}）</dd>

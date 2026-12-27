@@ -5416,6 +5416,10 @@ test.describe("the server's automations (S10b A3-2)", () => {
               ],
               storedAtMs: run.triggeredAtMs,
               sentAtMs: run.triggeredAtMs + 100,
+              state: "held",
+              tries: 1,
+              correlationId: "0199f900-0000-7000-8000-0000000000cc",
+              reason: "batch_answer_lost",
             },
           };
         },
@@ -5433,7 +5437,7 @@ test.describe("the server's automations (S10b A3-2)", () => {
       await expect(detail.getByRole("heading").first()).toBeFocused();
       await expect(
         detail.locator("[data-automation-batch-steps] li"),
-      ).toHaveCount(6);
+      ).toHaveCount(5);
       await expect(detail.locator("[data-automation-batch-hub]")).toHaveText(
         "5e8a1c7d-2f4b-4a6c-8d9e-1f2a3b4c5d6e",
       );
@@ -5446,7 +5450,7 @@ test.describe("the server's automations (S10b A3-2)", () => {
       );
       await expect(
         detail.locator("[data-automation-batch-correlation]"),
-      ).toHaveText(run.id);
+      ).toHaveText("0199f900-0000-7000-8000-0000000000cc");
       await expect(detail.getByRole("row", { name: /total/ })).toContainText(
         "12.50",
       );

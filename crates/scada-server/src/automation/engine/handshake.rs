@@ -32,8 +32,8 @@ use tokio::time::Instant;
 use super::{on_hub, Engine, Task, NOT_EXECUTING, SOURCE_NOT_GOOD};
 use crate::api::{HubLink, HubLinkState};
 use crate::automation::batch::{is_of_the_values, HUB_SETTINGS_CHANGED};
-use crate::automation::batch_db::{BATCH_DUPLICATE, BATCH_NO_KEY};
-use crate::automation::definition::Definition;
+use crate::automation::batch_db::{BATCH_NO_KEY, BATCH_OTHER_VALUES, BATCH_QUEUE_FULL};
+use crate::automation::definition::{Action, Definition};
 use crate::automation::ledger::{
     now_ms, CloseNote, ExecutionState, OpenExecution, ResultWrite, RunOutcome, RUN_INTERRUPTED,
 };
@@ -64,7 +64,8 @@ mod error_code {
     pub(super) const REJECTED: i32 = 3;
     pub(super) const TAGGED_OUT: i32 = 4;
     pub(super) const HUB: i32 = 5;
-    pub(super) const RECORDED_BEFORE: i32 = 6;
+    pub(super) const OTHER_VALUES: i32 = 6;
+    pub(super) const QUEUE_FULL: i32 = 7;
 }
 
 /// What the engine saw of a request, for the write that waits in the relay.
@@ -170,6 +171,8 @@ pub(super) enum StepEnd {
 enum Change {
     /// The server stopped in the action: what it wrote is not known.
     Interrupted,
+    /// It stopped before it kept the batch: the PLC may ask again.
+    NotKept,
     /// It stopped while the result was sent: the PLC may have it.
     AnswerUnknown,
     /// The request fell.
@@ -256,6 +259,15 @@ impl Open {
                 ExecutionState::Ng => tags.ng.is_some() || tags.error_code.is_some(),
                 _ => false,
             }
+    }
+
+    /// Whether its action only keeps a batch, which ends its run in the same
+    /// change. Not one a server of the ledger's form 2 left, which sent it
+    /// first.
+    fn keeps_batches(&self) -> bool {
+        let automation = self.origin.find(&self.row.automation_id);
+        automation.is_some_and(|a| matches!(a.action, Action::BatchRecord { .. }))
+            && self.row.batch_sent != Some(true)
     }
 
     fn timeout(&self) -> Option<Duration> {
@@ -434,6 +446,7 @@ impl Engine {
             return false;
         }
         let change = match open.row.state {
+            ExecutionState::Running if open.keeps_batches() => Change::NotKept,
             ExecutionState::Running => Change::Interrupted,
             ExecutionState::Done | ExecutionState::Ng
                 if open.row.result_write == Some(ResultWrite::Sending) =>
@@ -472,6 +485,10 @@ impl Engine {
                 Change::Interrupted => {
                     let reason = Some(RUN_INTERRUPTED);
                     ledger.finish_execution(request, &run, RunOutcome::Uncertain, 0, reason)
+                }
+                Change::NotKept => {
+                    let reason = Some(RUN_INTERRUPTED);
+                    ledger.finish_execution(request, &run, RunOutcome::Failed, 0, reason)
                 }
                 Change::AnswerUnknown => {
                     let reason = Some(RUN_INTERRUPTED);
@@ -844,7 +861,8 @@ enum Unwritten {
 fn error_code_of(reason: Option<&str>) -> i32 {
     match reason {
         Some(SOURCE_NOT_GOOD) => error_code::SOURCE_NOT_GOOD,
-        Some(BATCH_DUPLICATE) => error_code::RECORDED_BEFORE,
+        Some(BATCH_OTHER_VALUES) => error_code::OTHER_VALUES,
+        Some(BATCH_QUEUE_FULL) => error_code::QUEUE_FULL,
         Some("tagged_out" | "tag_unknown") => error_code::TAGGED_OUT,
         Some(
             "hub_unavailable" | "hub_mismatch" | "hub_unreachable" | "hub_key_invalid"
@@ -853,7 +871,7 @@ fn error_code_of(reason: Option<&str>) -> i32 {
         ) => error_code::HUB,
         Some(
             "record_failed" | "section_timeout" | "internal" | "request_withdrawn"
-            | "request_unknown" | NOT_EXECUTING,
+            | "request_unknown" | NOT_EXECUTING | RUN_INTERRUPTED,
         )
         | None => error_code::OTHER,
         Some(reason) if is_of_the_values(reason) => error_code::SOURCE_NOT_GOOD,

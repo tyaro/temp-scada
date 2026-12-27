@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use super::batch::{id_of, BatchEntry, BatchId, BatchValue, SentValue, MAX_EXACT};
 use super::definition::{Action, Automation, BatchColumn};
-use super::ledger::RunOutcome;
+use super::ledger::batches::{Answered, BatchRow};
 use crate::error::ErrorCode;
 use crate::relay::{same_hub_id, WriteValue};
 
@@ -31,11 +31,20 @@ pub const BATCH_VALUE_NOT_FIT: &str = "batch_value_not_fit";
 /// The reason of a batch with a tag whose type in the Hub is not the one it
 /// was applied with: the definition is to be applied again.
 pub const BATCH_TAG_TYPE_CHANGED: &str = "batch_tag_type_changed";
-/// The reason of a batch that was recorded before.
+/// The reason of a batch of an identity kept before with other values.
+pub const BATCH_OTHER_VALUES: &str = "batch_other_values";
+/// Noted of a run whose batch was kept before with the same values.
+pub const BATCH_KEPT_BEFORE: &str = "batch_kept_before";
+/// The reason of a batch there was no room to keep.
+pub const BATCH_QUEUE_FULL: &str = "batch_queue_full";
+/// The reason of a held batch whose identity the database has: with which
+/// values is not known.
 pub const BATCH_DUPLICATE: &str = "batch_duplicate";
 /// The reason of a batch whose DB Command is not the one applied any more:
 /// nothing is sent until the definition is applied again.
 pub const BATCH_CONTRACT_CHANGED: &str = "db_contract_changed";
+/// The Hub refused the key: nothing is sent until one is registered anew.
+pub(super) const BATCH_KEY_REFUSED: [&str; 2] = ["db_unauthorized", "db_forbidden"];
 /// The reason of a batch refused before it was sent, for its form.
 pub const BATCH_REQUEST_INVALID: &str = "batch_request_invalid";
 /// The Hub answered that it does not know whether the batch was recorded; it
@@ -242,6 +251,39 @@ impl BatchType {
     }
 }
 
+impl BatchType {
+    /// The reverse of [`sent`].
+    fn kept(self, value: &Value) -> Option<DbValue> {
+        let text = || value.as_str().map(str::to_owned);
+        Some(match self {
+            Self::Bool => DbValue::Bool(value.as_bool()?),
+            Self::Int16 | Self::Int32 => self.integer(value.as_i64()?)?,
+            Self::Int64 => DbValue::Int64(value.as_str()?.parse().ok()?),
+            Self::Decimal { .. } => DbValue::Decimal(text()?),
+            // From the same digits, not by way of the `f64`.
+            Self::Float32 => DbValue::Float32(value.as_f64()?.to_string().parse().ok()?),
+            Self::Float64 => DbValue::Float64(value.as_f64()?),
+            Self::String { .. } => DbValue::String(text()?),
+        })
+    }
+
+    /// The reverse of [`sent_id`].
+    fn kept_id(self, id: &Value) -> Option<DbBatchId> {
+        match self.kept(id)? {
+            DbValue::Int16(v) => Some(DbBatchId::int16(v)),
+            DbValue::Int32(v) => Some(DbBatchId::int32(v)),
+            DbValue::Int64(v) => Some(DbBatchId::int64(v)),
+            DbValue::String(v) => DbBatchId::string(v).ok(),
+            _ => None,
+        }
+    }
+}
+
+fn timestamp(at_ms: u64) -> Option<String> {
+    let at = chrono::DateTime::from_timestamp_millis(at_ms.try_into().ok()?)?;
+    Some(at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+}
+
 impl BatchFit {
     /// `None` too for an integer the Hub's numbers do not hold exactly,
     /// whatever the column.
@@ -431,6 +473,32 @@ impl BatchTarget {
         }
     }
 
+    /// The record to send of a kept batch, with the values it was kept with;
+    /// `None` when they cannot be read as this target's.
+    pub(super) fn kept_request(
+        &self,
+        correlation_id: &str,
+        triggered_at_ms: u64,
+        batch: &BatchRow,
+    ) -> Option<DbCommandRequest> {
+        let kept = batch.values.as_ref()?;
+        if kept.len() != self.values.len() {
+            return None;
+        }
+        let values = kept.iter().zip(&self.values).map(|(kept, fit)| {
+            let value = fit.column.kept(&kept.value)?;
+            Some((kept.column.clone(), value))
+        });
+        Some(DbCommandRequest {
+            contract_version: batch.contract_version.clone(),
+            correlation_id: correlation_id.to_owned(),
+            record_name: batch.record_name.clone(),
+            batch_id: self.batch_id.column.kept_id(&batch.batch_id)?,
+            triggered_at: timestamp(triggered_at_ms)?,
+            values: values.collect::<Option<_>>()?,
+        })
+    }
+
     /// The record to send; `Err` with what does not fit: a column's name, or
     /// `None` for the identity.
     pub(super) fn request<'a>(
@@ -440,16 +508,12 @@ impl BatchTarget {
         triggered_at_ms: u64,
         values: &'a [BatchValue],
     ) -> Result<DbCommandRequest, Option<&'a str>> {
-        let at = i64::try_from(triggered_at_ms).ok();
-        let at = at.and_then(chrono::DateTime::from_timestamp_millis);
         Ok(DbCommandRequest {
             contract_version: self.contract_version.clone(),
             correlation_id: run_id.to_owned(),
             record_name: self.record_name.clone(),
             batch_id: self.batch_id.column.batch_id(batch_id).ok_or(None)?,
-            triggered_at: at
-                .ok_or(None)?
-                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            triggered_at: timestamp(triggered_at_ms).ok_or(None)?,
             values: values
                 .iter()
                 .zip(&self.values)
@@ -539,28 +603,41 @@ fn not_read(command: &str, kind: ErrorKind) -> String {
     }
 }
 
-/// What the answer means for the run. What the caller refused itself is its
-/// own to tell ([`DbNotSentReason::Cancelled`]).
-pub(super) fn ending(outcome: DbExecuteOutcome) -> (RunOutcome, Option<String>) {
-    let failed = |reason: &str| (RunOutcome::Failed, Some(reason.to_owned()));
+/// What the Hub's answer makes of a kept batch (batch-record-queue §3.2, as
+/// banto-industrial#1711 has it for a Hub that does not allow a batch to be
+/// sent again: neither an unknown result nor a duplicate is settled by
+/// itself). A reason not known is tried again: a wrong setting must not hold
+/// every batch.
+pub(super) fn answered(outcome: DbExecuteOutcome) -> Answered {
+    let held = |reason: &str, unknown| Answered::Held {
+        reason: reason.to_owned(),
+        unknown,
+    };
     match outcome {
-        DbExecuteOutcome::Success => (RunOutcome::Succeeded, None),
-        DbExecuteOutcome::Duplicate => failed(BATCH_DUPLICATE),
+        DbExecuteOutcome::Success => Answered::Recorded,
+        DbExecuteOutcome::Duplicate => held(BATCH_DUPLICATE, false),
         DbExecuteOutcome::Failed { code } | DbExecuteOutcome::Rejected { code } => {
-            failed(&hub_code(&code))
+            let reason = hub_code(&code);
+            match code.as_str() {
+                "invalid_request" => held(&reason, false),
+                "contract_changed" | "schema_changed" | "unauthorized" | "forbidden" => {
+                    Answered::Stopped(reason)
+                }
+                _ => Answered::Again(reason),
+            }
         }
         DbExecuteOutcome::NotSent { reason } => match reason {
-            DbNotSentReason::InvalidRequest(_) => failed(BATCH_REQUEST_INVALID),
-            DbNotSentReason::Cancelled => failed(ErrorCode::RequestUnknown.as_str()),
-            _ => failed(ErrorCode::HubUnreachable.as_str()),
+            DbNotSentReason::InvalidRequest(_) => held(BATCH_REQUEST_INVALID, false),
+            // The caller knows why.
+            DbNotSentReason::Cancelled => {
+                Answered::Again(ErrorCode::RequestUnknown.as_str().into())
+            }
+            _ => Answered::Again(ErrorCode::HubUnreachable.as_str().into()),
         },
-        DbExecuteOutcome::Unknown { reason, .. } => {
-            let reason = match reason {
-                DbUnknownReason::ReportedByHub => BATCH_RESULT_UNKNOWN,
-                _ => BATCH_ANSWER_LOST,
-            };
-            (RunOutcome::Uncertain, Some(reason.to_owned()))
-        }
+        DbExecuteOutcome::Unknown { reason, .. } => match reason {
+            DbUnknownReason::ReportedByHub => held(BATCH_RESULT_UNKNOWN, true),
+            _ => held(BATCH_ANSWER_LOST, true),
+        },
     }
 }
 
