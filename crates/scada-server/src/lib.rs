@@ -45,16 +45,18 @@ pub use automation::batch::{
 };
 pub use automation::batch_db::{
     BatchFit, BatchFuture, BatchRecorder, BatchTarget, BatchTargets, BatchType, HubBatchRecorder,
-    MaySend, BATCH_ANSWER_LOST, BATCH_CONTRACT_CHANGED, BATCH_DUPLICATE, BATCH_NO_KEY,
-    BATCH_REQUEST_INVALID, BATCH_RESULT_UNKNOWN, BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT,
+    MaySend, BATCH_ANSWER_LOST, BATCH_CONTRACT_CHANGED, BATCH_DUPLICATE, BATCH_KEPT_BEFORE,
+    BATCH_NO_KEY, BATCH_OTHER_VALUES, BATCH_QUEUE_FULL, BATCH_REQUEST_INVALID,
+    BATCH_RESULT_UNKNOWN, BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT,
 };
 pub use automation::engine::handshake::{CLEAR_NOT_READ, CLEAR_STILL_ON};
 pub use automation::engine::{
     ExecutionLease, NOT_EXECUTING, RUN_OVERLAPPED, SOURCE_NOT_GOOD, UNSUPPORTED_ACTION,
 };
+pub use automation::ledger::batches::{BatchRow, BatchState};
 pub use automation::ledger::{
-    AppliedDefinition, BatchRow, CloseNote, ExecutionState, HandshakeTags, OpenExecution,
-    ResultWrite, RunOutcome, RunRecord, StoppedAutomation, AUTOMATION_DB, MAX_AUTOMATION_RUN_ROWS,
+    AppliedDefinition, CloseNote, ExecutionState, HandshakeTags, OpenExecution, ResultWrite,
+    RunOutcome, RunRecord, StoppedAutomation, AUTOMATION_DB, MAX_AUTOMATION_RUN_ROWS,
     RUN_INTERRUPTED, START_WINDOW_MS,
 };
 pub use automation::status::{AutomationBatch, AutomationStatus, StandingReason, StandingRequest};

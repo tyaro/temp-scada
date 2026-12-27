@@ -1,7 +1,8 @@
 //! The server's automations (S10b, server-automation design): the ledger
 //! `automation.db`, the apply of the definitions (A2-1) and the engine that
 //! runs them (A2-3) with their handshakes and recovery (A2-4), which follows
-//! the applied revision through [`AutomationSide::revision`].
+//! the applied revision through [`AutomationSide::revision`], and the sender of
+//! the batches they kept (B4-4, [`queue`]).
 
 pub(crate) mod apply;
 pub(crate) mod batch;
@@ -9,6 +10,7 @@ pub(crate) mod batch_db;
 mod definition;
 pub(crate) mod engine;
 pub(crate) mod ledger;
+pub(crate) mod queue;
 mod schedule;
 mod signal;
 pub(crate) mod status;
@@ -51,6 +53,8 @@ pub(crate) struct AutomationSide {
     zero_first: Mutex<HashMap<String, u64>>,
     // The engine has something to look at again: a resume, a retry, a writer.
     wake: Notify,
+    // The queue of the kept batches has something to look at again.
+    batches: Notify,
 }
 
 /// The moment of a resume. What came up to it came while stopped.
@@ -63,7 +67,8 @@ pub(crate) struct Resumed {
 
 #[derive(Debug, Default)]
 struct EngineSlot {
-    task: Option<JoinHandle<()>>,
+    // The engine and the sender of the kept batches.
+    tasks: Option<[JoinHandle<()>; 2]>,
     closed: bool,
 }
 
@@ -92,6 +97,7 @@ impl AutomationSide {
             resumed: Mutex::default(),
             zero_first: Mutex::new(zero_first.into_iter().map(|tag| (tag, 0)).collect()),
             wake: Notify::new(),
+            batches: Notify::new(),
         }
     }
 
@@ -106,6 +112,7 @@ impl AutomationSide {
 
     pub(crate) fn applied(&self, revision: u64) {
         self.revision.send_replace(revision);
+        self.batches.notify_one();
     }
 
     /// Whether this server executes the automations now (§4.11).
@@ -144,7 +151,14 @@ impl AutomationSide {
     }
 
     pub(crate) fn set_recorder(&self, recorder: Option<Arc<dyn BatchRecorder>>) {
+        let registered = recorder.is_some();
         *self.recorder.lock().unwrap_or_else(|e| e.into_inner()) = recorder;
+        if registered {
+            if let Err(error) = self.lock().clear_key_stops() {
+                eprintln!("scada-server: what was stopped for its key stays so: {error}");
+            }
+            self.batches.notify_one();
+        }
     }
 
     /// When the automation was resumed last, by this process.
@@ -204,16 +218,16 @@ impl AutomationSide {
         }
     }
 
-    /// Ends the engine and refuses every later change. A run in progress is
-    /// cut off; a write it sent goes on in the relay. Its row stays
+    /// Ends the engine and the sender, and refuses every later change. A run
+    /// in progress is cut off; a write it sent goes on in the relay. Its row stays
     /// `running` and is `uncertain` at the next start.
     pub(crate) fn close(&self) {
-        let task = {
+        let tasks = {
             let mut slot = self.engine.lock().unwrap_or_else(|e| e.into_inner());
             slot.closed = true;
-            slot.task.take()
+            slot.tasks.take()
         };
-        if let Some(task) = task {
+        for task in tasks.into_iter().flatten() {
             task.abort();
         }
         self.lock().close();
@@ -225,11 +239,14 @@ impl AutomationSide {
 pub(crate) fn start(shared: &Arc<Shared>) {
     let side = &shared.automation;
     let mut slot = side.engine.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.closed || slot.task.is_some() {
+    if slot.closed || slot.tasks.is_some() {
         return;
     }
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-        slot.task = Some(runtime.spawn(engine::run(Arc::clone(shared))));
+        slot.tasks = Some([
+            runtime.spawn(engine::run(Arc::clone(shared))),
+            runtime.spawn(queue::run(Arc::clone(shared))),
+        ]);
     }
 }
 
