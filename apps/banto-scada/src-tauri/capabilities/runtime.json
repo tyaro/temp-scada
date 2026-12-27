@@ -75,6 +75,7 @@
     "allow-server-relay-records",
     "allow-server-automations",
     "allow-server-automation-runs",
+    "allow-server-automation-batch",
     "allow-server-automation-stop",
     "allow-server-automation-resume",
     "allow-server-automation-cleanup-retry",

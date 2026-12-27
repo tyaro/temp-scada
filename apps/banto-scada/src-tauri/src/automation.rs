@@ -29,8 +29,8 @@ use scada_host::alarm_project::{file_hash, project_document};
 use scada_host::project_file::FILE_LIMIT;
 use scada_model::Project;
 use scada_server::{
-    AutomationApplyError, AutomationStatus, AutomationsApplied, BatchTrial, ResumeConfirmed,
-    RunRecord, ServerError, StoppedAutomation,
+    AutomationApplyError, AutomationBatch, AutomationStatus, AutomationsApplied, BatchTrial,
+    ResumeConfirmed, RunRecord, ServerError, StoppedAutomation,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -216,6 +216,18 @@ pub async fn server_automation_runs(
 ) -> Result<Vec<RunRecord>, ServerError> {
     server
         .with_core(|core| core.automation_runs(limit.min(RUNS_SHOWN)))
+        .await
+}
+
+/// What the run's batch record sent, or was about to; `None` when it made no
+/// record or is not kept any more. As open as the runs are.
+#[tauri::command]
+pub async fn server_automation_batch(
+    server: State<'_, ServerHost>,
+    run_id: String,
+) -> Result<Option<AutomationBatch>, ServerError> {
+    server
+        .with_core(|core| core.automation_batch_shown(&run_id))
         .await
 }
 

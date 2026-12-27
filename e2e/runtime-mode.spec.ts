@@ -179,6 +179,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         automationHold: null as null | Promise<void>,
         /** The rows `server_automation_runs` answers, newest first. */
         automationRuns: [] as Record<string, unknown>[],
+        /** What `server_automation_batch` answers, by run. */
+        automationBatches: {} as Record<string, unknown>,
         /** The changes of the automations received. */
         automationChanges: [] as unknown[],
         seq: 1,
@@ -703,6 +705,7 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                       };
               case "server_automations":
               case "server_automation_runs":
+              case "server_automation_batch":
               case "server_automation_stop":
               case "server_automation_resume":
               case "server_automation_cleanup_retry": {
@@ -716,6 +719,10 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                 }
                 if (command === "server_automation_runs")
                   return structuredClone(host.automationRuns);
+                if (command === "server_automation_batch")
+                  return structuredClone(
+                    host.automationBatches[args!.runId as string] ?? null,
+                  );
                 host.automationChanges.push([command, args]);
                 const id = args!.automationId;
                 const stopped = host.automations.stopped as any[];
@@ -5370,6 +5377,100 @@ test.describe("the server's automations (S10b A3-2)", () => {
       ["server_automation_stop", { automationId: "a" }],
     ]);
   });
+
+  for (const theme of ["light", "dark"] as const)
+    test(`shows how to look into a batch of an unknown result (${theme})`, async ({
+      page,
+    }) => {
+      const run = {
+        ...RUNS[0],
+        id: "0199f900-0000-7000-8000-00000000000a",
+        automationName: "ロットの記録",
+        outcome: "uncertain",
+        reason: "batch_answer_lost",
+        batchSent: true,
+      };
+      await start(page, {
+        ...quiet(),
+        hubId: READ_HUB.hubId,
+        uncertainRuns: [run],
+      });
+      await page.evaluate(
+        ({ run, theme }) => {
+          document.documentElement.dataset.theme = theme;
+          const host = (window as any).__runtimeHost;
+          host.automationRuns = [run, { ...host.automationRuns[1] }];
+          host.automationBatches[run.id] = {
+            sourceId: "0199f900-0000-7000-8000-0000000000ff",
+            hubId: "5e8a1c7d-2f4b-4a6c-8d9e-1f2a3b4c5d6e",
+            run,
+            batch: {
+              runId: run.id,
+              command: "batch_log",
+              contractVersion: "v-1",
+              recordName: "line_a",
+              batchId: 42,
+              values: [
+                { column: "speed", value: 1.5 },
+                { column: "total", value: "12.50" },
+              ],
+              storedAtMs: run.triggeredAtMs,
+              sentAtMs: run.triggeredAtMs + 100,
+            },
+          };
+        },
+        { run, theme },
+      );
+      const entry = page.locator(ENTRY);
+      await expect(entry).toHaveText("自動: 結果不明 1");
+      await entry.click();
+      const list = dialog(page);
+      const issue = list.locator("[data-automation-issue]");
+      await expect(issue).toContainText("DB に記録されたか分かりません");
+      await expect(issue).not.toContainText("設備の値");
+      await issue.getByRole("button", { name: "ロットの記録: 調べ方" }).click();
+      const detail = list.getByRole("region", { name: "バッチの記録の内容" });
+      await expect(detail.getByRole("heading").first()).toBeFocused();
+      await expect(
+        detail.locator("[data-automation-batch-steps] li"),
+      ).toHaveCount(6);
+      await expect(detail.locator("[data-automation-batch-hub]")).toHaveText(
+        "5e8a1c7d-2f4b-4a6c-8d9e-1f2a3b4c5d6e",
+      );
+      // Sent to the Hub of before.
+      await expect(
+        detail.locator("[data-automation-batch-other-hub]"),
+      ).toContainText(READ_HUB.hubId);
+      await expect(detail.locator("[data-automation-batch-source]")).toHaveText(
+        "0199f900-0000-7000-8000-0000000000ff",
+      );
+      await expect(
+        detail.locator("[data-automation-batch-correlation]"),
+      ).toHaveText(run.id);
+      await expect(detail.getByRole("row", { name: /total/ })).toContainText(
+        "12.50",
+      );
+      await page.screenshot({
+        path: test.info().outputPath(`batch-detail-${theme}.png`),
+      });
+
+      // The next batch succeeds: what is being looked into stays.
+      await page.evaluate((next) => {
+        (window as any).__runtimeHost.automations = next;
+      }, quiet());
+      await expect(entry).toHaveText("自動 2");
+      await expect(detail).toBeVisible();
+      await detail.getByRole("button").click();
+      await expect(detail).toHaveCount(0);
+      // Only a run with a batch record has it, and it can be opened again.
+      const opener = list.getByRole("button", { name: /バッチの内容/ });
+      await expect(opener).toHaveCount(1);
+      await opener.click();
+      await expect(detail).toContainText("line_a");
+      await detail.getByRole("button").click();
+      await expect(opener).toBeFocused();
+      expect(await changes(page)).toEqual([]);
+    });
 
   test("closes a confirmation once another definition is applied", async ({
     page,

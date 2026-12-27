@@ -267,6 +267,78 @@ describe("the rows", () => {
   });
 });
 
+describe("a batch record", () => {
+  const batchRow = automation("a", {
+    action: { kind: "batchRecord", command: "c", batchId: "LOT", values: [] },
+  });
+  const status = (over: Partial<AutomationStatus>): AutomationStatus => ({
+    applied: {
+      revision: 1,
+      appliedAtMs: 1,
+      appliedBy: "x",
+      hubId: "hub",
+      projectId: "p",
+      projectDigest: "d",
+      automations: [batchRow],
+    },
+    onAppliedHub: true,
+    openExecutions: [],
+    stopped: [],
+    standingRequests: [],
+    uncertainRuns: [],
+    ...over,
+  });
+  const issueOf = (over: Partial<AutomationStatus>) =>
+    automationIssues(status(over))[0];
+
+  it("says what is not known of the database, not of the equipment", () => {
+    const lost = issueOf({
+      uncertainRuns: [
+        run("a", { reason: "batch_answer_lost", batchSent: true }),
+      ],
+    });
+    expect(lost.text).toContain("DB に記録されたか分かりません（Hub の答えを");
+    expect(lost.text).toContain("動いたまま");
+    expect(lost.text).not.toContain("設備");
+    expect(lost.batch).toEqual({ runId: "run-a", sent: true });
+    const reported = issueOf({
+      openExecutions: [
+        open("a", {
+          state: "uncertain",
+          reason: "batch_result_unknown",
+          batchSent: true,
+        }),
+      ],
+    });
+    expect(reported.text).toContain("受付は止まっています。");
+    expect(reported.text).toContain("REQ.a が落ちるのを待っています");
+    expect(reported.batch).toEqual({ runId: "run-a", sent: true });
+  });
+
+  it("knows a batch that was never sent", () => {
+    const stored = issueOf({
+      uncertainRuns: [run("a", { reason: "interrupted", batchSent: false })],
+    });
+    expect(stored.text).toContain("記録されていません");
+    expect(stored.batch?.sent).toBe(false);
+    // The server says of which it is, whatever is applied now.
+    const write = issueOf({
+      uncertainRuns: [run("a", { reason: "interrupted" })],
+    });
+    expect(write.text).toContain("設備の値");
+    expect(write.batch).toBeUndefined();
+  });
+
+  it("puts the reasons into words", () => {
+    const text = (reason: string) =>
+      runOutcomeText(run("a", { outcome: "failed", reason }));
+    expect(text("db_registration_stopped")).toBe(
+      "失敗（Hub の DB 登録受付が止まっている）",
+    );
+    expect(text("db_other")).toBe("失敗（Hub が DB への登録を断った: other）");
+  });
+});
+
 describe("the changes", () => {
   it("sends what the row shows", async () => {
     const calls: unknown[] = [];

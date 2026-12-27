@@ -154,8 +154,9 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // `personal_language_set`, #607 L4b).
     // The key of the DB Commands has 3 (`server_db_key`,
     // `server_db_key_register`, `server_db_key_delete`, S10b B3-2).
-    // Trying a batch record has 1 (`server_automation_batch_try`, S10b B4-2).
-    assert_eq!(listed.len(), 147);
+    // The batch records have 2 (`server_automation_batch_try`, S10b B4-2,
+    // and `server_automation_batch`, B4-3).
+    assert_eq!(listed.len(), 148);
     // 段階 3 A5: the enrollment code's commands are neither listed nor
     // handled; a shared terminal registers by a pairing only.
     for gone in ["server_register", "server_enrollment_code_issue"] {

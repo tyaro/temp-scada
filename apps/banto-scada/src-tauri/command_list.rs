@@ -130,6 +130,7 @@ pub const BOTH: &[&str] = &[
     "server_relay_records",
     "server_automations",
     "server_automation_runs",
+    "server_automation_batch",
     "server_automation_stop",
     "server_automation_resume",
     "server_automation_cleanup_retry",

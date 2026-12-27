@@ -41,6 +41,7 @@ type Change = fn(&Plant);
 /// The Hub, the PLC behind it and the database.
 #[derive(Clone)]
 struct Plant {
+    hub: &'static str,
     reader: MockReader,
     writes: Arc<Mutex<Vec<String>>>,
     entries: Arc<Mutex<Vec<DbCommandRequest>>>,
@@ -66,8 +67,11 @@ fn all_good(tags: &[String]) -> Result<Vec<ReadValue>, ReadTogetherError> {
 
 impl Plant {
     fn new() -> Self {
-        let reader = MockReader::connected();
-        reader.set_status(Ok(status(HUB_A)));
+        Self::of(HUB_A)
+    }
+
+    fn of(hub: &'static str) -> Self {
+        let reader = MockReader::answering(Ok(status(hub)));
         let values: Vec<String> = (0..COLUMNS).map(|i| format!("V{i}")).collect();
         let mut names = vec!["REQ", "DONE", "NG", "ERR", "LOT"];
         names.extend(values.iter().map(String::as_str));
@@ -80,6 +84,7 @@ impl Plant {
         }
         reader.script().catalog = serde_json::from_value(catalog).unwrap();
         let plant = Self {
+            hub,
             reader,
             writes: Arc::default(),
             entries: Arc::default(),
@@ -152,7 +157,8 @@ impl Plant {
 
 impl HubWriter for Plant {
     fn hub_id(&self) -> HubIdFuture {
-        Box::pin(async { Ok(Some(HUB_A.to_owned())) })
+        let hub = self.hub.to_owned();
+        Box::pin(async { Ok(Some(hub)) })
     }
 
     fn write(&self, write: HubWrite) -> HubWriteFuture {
@@ -186,7 +192,7 @@ fn schema() -> DbCommandSchema {
 
 impl BatchRecorder for Plant {
     fn hub_id(&self) -> &str {
-        HUB_A
+        self.hub
     }
 
     fn schema<'a>(
@@ -505,7 +511,7 @@ async fn a_request_lost_while_reading_is_not_recorded() {
         let (run, batch) = last(&core);
         assert_eq!(run.reason.as_deref(), Some(reason));
         let batch = batch.expect("stored");
-        assert_eq!(batch.sent_at_ms, None);
+        assert_eq!((batch.sent_at_ms, run.batch_sent), (None, Some(false)));
         assert_eq!(batch.values.map(|v| v.len()), Some(COLUMNS));
         assert!(plant.entries().is_empty());
         assert!(plant.writes().is_empty());
@@ -784,12 +790,71 @@ async fn a_server_stopped_while_recording_does_not_send_again() {
     let (run, batch) = last(&core);
     assert_eq!(run.outcome, RunOutcome::Uncertain);
     assert_eq!(run.reason.as_deref(), Some(RUN_INTERRUPTED));
-    // To compare with the database.
+    // To compare with the database, and to name to the Hub.
+    assert_eq!(run.batch_sent, Some(true));
+    assert_eq!(
+        core.open_automation_executions().unwrap()[0].batch_sent,
+        Some(true)
+    );
+    let shown = core.automation_batch_shown(&run.id).unwrap().unwrap();
+    assert_eq!(shown.source_id, core.service_id().to_string());
+    assert_eq!((&shown.run, Some(&shown.batch)), (&run, batch.as_ref()));
+    assert_eq!(core.automation_batch_shown("other").unwrap(), None);
     let batch = batch.expect("stored");
     assert!(batch.sent_at_ms.is_some());
     assert_eq!(batch.values.map(|v| v.len()), Some(COLUMNS));
     plant.set("REQ", 0.0).await;
     assert_eq!(state(&core), None);
+}
+
+/// The answer lost on one Hub is looked into there, not on the one the
+/// definition was applied to since.
+#[tokio::test(start_paused = true)]
+async fn a_batch_keeps_the_hub_it_was_sent_to() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    *plant.hold.lock().unwrap() = Some(Arc::new(Semaphore::new(0)));
+    plant.set("REQ", 1.0).await;
+    core.stop();
+
+    let other = Plant::of(HUB_B);
+    let core = other.running(&profile).await;
+    let status = core.automation_status().unwrap();
+    assert_eq!(status.hub_id.as_deref(), Some(HUB_B));
+    assert_eq!(status.applied.unwrap().hub_id, HUB_B);
+    let run = &status.uncertain_runs[0];
+    assert_eq!(run.batch_sent, Some(true));
+    let shown = core.automation_batch_shown(&run.id).unwrap().unwrap();
+    assert_eq!(shown.hub_id.as_deref(), Some(HUB_A));
+}
+
+/// Stopped before it stored what to send: known not to be sent, after
+/// another apply too.
+#[tokio::test(start_paused = true)]
+async fn a_batch_not_stored_is_known_unsent_after_another_apply() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    let _held = plant.reader.hold_next_status(Ok(status(HUB_A)));
+    plant.set("REQ", 1.0).await;
+    assert_eq!(last(&core).0.outcome, RunOutcome::Running);
+    core.stop();
+
+    let core = plant.start(&profile);
+    resubscribed().await;
+    let sent = |core: &ServerCore| {
+        let status = core.automation_status().unwrap();
+        let open = status.open_executions.first().map(|open| open.batch_sent);
+        (open, status.uncertain_runs[0].batch_sent)
+    };
+    assert_eq!(sent(&core), (Some(Some(false)), Some(false)));
+    plant.set("REQ", 0.0).await;
+    apply(&core).await.expect("applied");
+    assert_eq!(
+        core.automation_status().unwrap().applied.unwrap().revision,
+        2
+    );
+    assert_eq!(sent(&core), (None, Some(false)));
+    assert!(plant.entries().is_empty());
 }
 
 #[tokio::test(start_paused = true)]

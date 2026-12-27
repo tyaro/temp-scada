@@ -8,6 +8,7 @@ import type { DisplayLocale } from "../../lib/localization.svelte";
 import * as m from "../../lib/paraglide/messages.js";
 import { formatTagTime } from "../../lib/tagout";
 import { serverSettingsRefusedText } from "../server/settings-permission";
+import { uncertainBatchText, type AutomationBatch } from "./batch-record";
 
 export type ExecutionState =
   "running" | "done" | "ng" | "uncertain" | "clearing" | "clear_failed";
@@ -29,6 +30,8 @@ export interface OpenExecution {
   requestLateAtMs?: number;
   requestFellAtMs?: number;
   requestLostAtMs?: number;
+  /** バッチ記録が送る値を控えたとき: 送る印があるか。false なら確かに送っていない。 */
+  batchSent?: boolean;
 }
 
 export interface RunRecord {
@@ -47,6 +50,8 @@ export interface RunRecord {
   finishedAtMs?: number;
   closeNote?: "cleared" | "cleared_after_change" | "hub_changed";
   requestLateAtMs?: number;
+  /** バッチ記録が送る値を控えたとき: 送る印があるか。false なら確かに送っていない。 */
+  batchSent?: boolean;
 }
 
 export interface StoppedAutomation {
@@ -107,6 +112,8 @@ export const AUTOMATION_RUNS_SHOWN = 200;
 export interface AutomationHost {
   status(): Promise<AutomationStatus>;
   runs(limit: number): Promise<RunRecord[]>;
+  /** その実行のバッチ記録の控え。無いか、もう残っていなければ null。 */
+  batch(runId: string): Promise<AutomationBatch | null>;
   stop(automationId: string): Promise<void>;
   /** 止まっていなければ false。 */
   resume(automationId: string, confirmed: ResumeConfirmed): Promise<boolean>;
@@ -117,6 +124,8 @@ export function createAutomationHost(invoke: Invoke): AutomationHost {
   return {
     status: () => invoke<AutomationStatus>("server_automations"),
     runs: (limit) => invoke<RunRecord[]>("server_automation_runs", { limit }),
+    batch: (runId) =>
+      invoke<AutomationBatch | null>("server_automation_batch", { runId }),
     stop: async (automationId) => {
       await invoke("server_automation_stop", { automationId });
     },
@@ -263,9 +272,44 @@ const reasonTexts: Record<string, string> = {
   hub_unavailable: "Hub へ書けない",
   hub_unreachable: "Hub に届かない",
   record_failed: "記録を書けない",
+  hub_changed: "途中で Hub との接続が変わった",
+  // バッチ記録（設計 §4.5）
+  batch_id_changed: "読んでいる間にバッチの識別が変わった",
+  batch_id_not_exact: "バッチの識別が整数でないか、正確に読めない大きさ",
+  batch_value_not_fit: "DB の列に入らない値がある",
+  batch_tag_type_changed: "タグの型が適用したときと違う。適用し直しが要る",
+  batch_no_key: "使える DB 操作専用キーが無い",
+  batch_request_invalid: "送る内容の形が正しくない",
+  batch_duplicate: "同じバッチが既に記録されている",
+  batch_result_unknown: "記録できたか分からないと Hub が答えた",
+  batch_answer_lost: "Hub の答えを受け取れなかった",
+  hub_settings_changed: "読んでいる間に Hub の設定が変わった",
+  read_not_one_request: "タグが PLC への 1 回の要求にまとまらない",
+  read_not_found: "Hub に無いタグがある",
+  read_forbidden: "Hub の接続キーで読めないタグがある",
+  read_not_supported: "Hub がまとめて読めないタグがある",
+  read_unavailable: "PLC から読めない状態",
+  read_failed: "PLC から読めなかった",
+  invalid_tag_selection: "Hub がタグの組を受け付けない",
+  db_contract_changed:
+    "DB Command の定義が適用したときと違う。適用し直しが要る",
+  db_schema_changed: "DB の表が DB Command の定義と違う",
+  db_registration_stopped: "Hub の DB 登録受付が止まっている",
+  db_unauthorized: "DB 操作専用キーを Hub が受け付けない",
+  db_forbidden: "DB 操作専用キーに登録の許可が無い",
+  db_invalid_request: "送った値を Hub が受け付けない",
+  db_busy: "Hub の DB の処理が混んでいる",
+  db_timeout: "DB の処理が時間内に終わらなかった",
+  db_database_error: "DB で登録に失敗した",
+  db_audit_unavailable: "Hub が監査の記録を書けない",
+  db_reflection_pending: "Hub が設定の反映を待っている",
 };
 export function reasonText(reason: string): string {
-  return reasonTexts[reason] ?? reason;
+  const known = reasonTexts[reason];
+  if (known) return known;
+  return reason.startsWith("db_")
+    ? `Hub が DB への登録を断った: ${reason.slice(3)}`
+    : reason;
 }
 
 export type IssueKind =
@@ -317,6 +361,8 @@ export interface AutomationIssue {
   text: string;
   atMs?: number;
   action?: IssueAction;
+  /** 控えた内容を開ける、バッチ記録の実行。 */
+  batch?: { runId: string; sent: boolean };
 }
 
 /** 完了の応答を PLC に返せなかったか（設計 §4.9 の 2）。 */
@@ -367,6 +413,16 @@ function resumeOf(
   };
 }
 
+const keptBatch = (runId: string, sent?: boolean) =>
+  sent === undefined ? undefined : { runId, sent };
+
+/** 結果不明の文（やり直さないことの前まで）。 */
+function uncertainText(sent: boolean | undefined, reason?: string): string {
+  return sent === undefined
+    ? `${withReason("書込みが設備に届いたか分かりません", reason)}。設備の値を確かめてください。`
+    : `${uncertainBatchText(sent, reason, withReason("", reason))}${sent ? "「調べ方」を見て確かめてください。" : ""}`;
+}
+
 /** 人が確かめることの一覧。重い順、その中は server の順。 */
 export function automationIssues(status: AutomationStatus): AutomationIssue[] {
   const out: AutomationIssue[] = [];
@@ -392,13 +448,14 @@ export function automationIssues(status: AutomationStatus): AutomationIssue[] {
       uncertainOpen.add(open.runId);
       const what = resultNotGiven(open)
         ? `${withReason("処理は終わりましたが、完了の応答を PLC に返せたか分かりません", open.reason)}。`
-        : `${withReason("書込みが設備に届いたか分かりません", open.reason)}。設備の値を確かめてください。`;
+        : uncertainText(open.batchSent, open.reason);
       out.push({
         key: `uncertain:${open.runId}`,
         kind: "uncertain",
         name,
         text: `${what}やり直しません。${request} が落ちるのを待っています。`,
         atMs: open.updatedAtMs,
+        batch: keptBatch(open.runId, open.batchSent),
       });
     }
     if (
@@ -420,8 +477,9 @@ export function automationIssues(status: AutomationStatus): AutomationIssue[] {
         key: `uncertain:${run.id}`,
         kind: "uncertain",
         name: run.automationName,
-        text: `${withReason("書込みが設備に届いたか分かりません", run.reason)}。設備の値を確かめてください。やり直しません。この表示は、この処理が次に成功するまで残ります。`,
+        text: `${uncertainText(run.batchSent, run.reason)}やり直しません。この表示は、この処理が次に成功するまで残ります。`,
         atMs: run.finishedAtMs ?? run.triggeredAtMs,
+        batch: keptBatch(run.id, run.batchSent),
       });
   if (status.applied && status.onAppliedHub === false)
     out.push({
