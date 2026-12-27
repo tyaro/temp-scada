@@ -5,6 +5,7 @@ import {
   type AutomationHandshake,
   type AutomationTrigger,
 } from "../../automations";
+import { batchValuesText, hubName, parseBatchValues } from "./batch-values";
 
 type Fields = Pick<FormData, "get">;
 const text = (data: Fields, key: string) => String(data.get(key) ?? "").trim();
@@ -74,10 +75,28 @@ function handshakeOf(data: Fields): AutomationHandshake {
   };
 }
 
+function batchRecordOf(data: Fields, base: Automation): Automation["action"] {
+  const raw = String(data.get("batchValues") ?? "");
+  const before =
+    base.action.kind === "batchRecord" ? base.action.values : undefined;
+  return {
+    kind: "batchRecord",
+    command: hubName(text(data, "command"), "DB Command の名前"),
+    batchId: requiredTag(data, "batchId", "バッチの識別のタグ"),
+    // 欄で書けないタグの名前（タブを含むなど）も、変えていなければ残す。
+    values:
+      before && raw === batchValuesText(before)
+        ? before
+        : parseBatchValues(raw),
+  };
+}
+
 function actionOf(data: Fields, base: Automation): Automation["action"] {
-  // 画面の切替（D 段）とバッチ記録（B4）はまだここで作れない。ある定義は、書込みに替えない限りそのまま残す。
-  if (base.action.kind !== "write" && text(data, "action") === base.action.kind)
+  const kind = text(data, "action");
+  // 画面の切替（D 段）はまだここで作れない。ある定義は、ほかの処理に替えない限りそのまま残す。
+  if (base.action.kind === "showScreen" && kind === "showScreen")
     return base.action;
+  if (kind === "batchRecord") return batchRecordOf(data, base);
   const target = requiredTag(data, "target", "書込先のタグ");
   const value = (() => {
     switch (text(data, "valueKind")) {
@@ -112,14 +131,19 @@ export function automationFormCommand(
   if (!name) throw new Error("処理の名前を入力してください");
   const trigger = triggerOf(data);
   const perMinute = integer(data, "perMinute", "1 分の上限（回）", 1, 6000);
+  const handshake =
+    trigger.kind === "risingEdge" && text(data, "handshake") === "yes";
+  // 隠れている欄の誤りより先に、何を選ぶかを言う。
+  if (text(data, "action") === "batchRecord" && !handshake)
+    throw new Error(
+      "バッチ記録では、合図を「bit の立ち上がり」にし、完了を PLC に「返す」にしてください",
+    );
   const automation: Automation = {
     id: base.id,
     name,
     enabled: base.enabled,
     trigger,
-    ...(trigger.kind === "risingEdge" && text(data, "handshake") === "yes"
-      ? { handshake: handshakeOf(data) }
-      : {}),
+    ...(handshake ? { handshake: handshakeOf(data) } : {}),
     action: actionOf(data, base),
     ...(perMinute === undefined ? {} : { limit: { perMinute } }),
   };
@@ -161,6 +185,10 @@ export function automationFormValues(
             ? "off"
             : "on",
     constant: typeof constant === "number" ? String(constant) : "",
+    command: action.kind === "batchRecord" ? action.command : "",
+    batchId: action.kind === "batchRecord" ? action.batchId : "",
+    batchValues:
+      action.kind === "batchRecord" ? batchValuesText(action.values) : "",
     sourceTag: value && "tag" in value ? value.tag : "",
     perMinute: limit ? String(limit.perMinute) : "",
   };
