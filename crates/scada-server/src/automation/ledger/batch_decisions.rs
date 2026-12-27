@@ -63,7 +63,7 @@ pub struct BatchDecision {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResendConfirmed {
     /// The batch's, as the screen showed it.
-    pub tries: u32,
+    pub changes: u32,
     /// The version it is to be sent to. Another one than the batch's: the user
     /// confirmed that it records to the same place.
     pub contract_version: String,
@@ -74,6 +74,9 @@ pub struct ResendConfirmed {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SameDestination {
+    /// The Hub and the revision of the definition in effect, as shown.
+    pub hub_id: String,
+    pub revision: u64,
     pub command: String,
     pub from: String,
     pub to: String,
@@ -167,7 +170,7 @@ impl Ledger {
             BatchDecisionKind::Moved
         };
         self.decide(
-            (run_id, confirmed.tries, user),
+            (run_id, confirmed.changes, user),
             (BatchState::Held, BatchState::Waiting, kind),
             None,
             to,
@@ -179,12 +182,12 @@ impl Ledger {
     pub(crate) fn drop_batch(
         &self,
         run_id: &str,
-        tries: u32,
+        changes: u32,
         user: &str,
     ) -> Result<(), ServerError> {
         let batch = self.subject(run_id)?;
         self.decide(
-            (run_id, tries, user),
+            (run_id, changes, user),
             (
                 BatchState::Held,
                 BatchState::Dropped,
@@ -200,12 +203,12 @@ impl Ledger {
     pub(crate) fn hold_batch(
         &self,
         run_id: &str,
-        tries: u32,
+        changes: u32,
         user: &str,
     ) -> Result<(), ServerError> {
         let batch = self.subject(run_id)?;
         self.decide(
-            (run_id, tries, user),
+            (run_id, changes, user),
             (
                 BatchState::Waiting,
                 BatchState::Held,
@@ -218,20 +221,21 @@ impl Ledger {
 
     fn decide(
         &self,
-        (run_id, tries, user): (&str, u32, &str),
+        (run_id, changes, user): (&str, u32, &str),
         (from, to, kind): (BatchState, BatchState, BatchDecisionKind),
         reason: Option<&str>,
         contract_version: &str,
     ) -> Result<(), ServerError> {
+        self.keeps_changes()?;
         let changed = self
             .conn()?
             .execute(
                 "UPDATE batches SET state = ?3, decision = ?4, decided_by = ?5, \
                  decided_at_ms = ?6, reason = COALESCE(?7, reason), contract_version = ?8 \
-                 WHERE run_id = ?1 AND tries = ?2 AND state = ?9 AND sending = 0",
+                 WHERE run_id = ?1 AND changes = ?2 AND state = ?9 AND sending = 0",
                 params![
                     run_id,
-                    tries,
+                    changes,
                     to.as_str(),
                     kind.as_str(),
                     user,
@@ -259,13 +263,16 @@ impl Ledger {
         same: &SameDestination,
         user: &str,
     ) -> Result<BatchesMoved, ServerError> {
-        let hub_id = self.current()?.map(|d| hub_key(&d.hub_id));
-        let applied = match &hub_id {
-            Some(hub_id) => self.applied_shape(hub_id, &same.command)?,
-            None => None,
-        };
-        let (Some(hub_id), Some((version, shape))) = (hub_id, applied) else {
-            return Err(refused(format!("{} is not applied", same.command)));
+        self.keeps_changes()?;
+        if self.revision()? != same.revision {
+            return Err(refused("another definition was applied since".into()));
+        }
+        let hub_id = hub_key(&same.hub_id);
+        let Some((version, shape)) = self.applied_shape(&hub_id, &same.command)? else {
+            return Err(refused(format!(
+                "{} is not applied for this Hub",
+                same.command
+            )));
         };
         if version != same.to || same.from == same.to {
             return Err(refused(format!(

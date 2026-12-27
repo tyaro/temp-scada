@@ -98,6 +98,9 @@ pub struct BatchRow {
     /// Its answer is awaited, or not stored yet.
     pub sending: bool,
     pub state: BatchState,
+    /// Counts every change of this row: what a user decides is of the row as
+    /// it was shown.
+    pub changes: u32,
     /// How often it was tried.
     pub tries: u32,
     /// Of the last try, another one each time; of the one that may have
@@ -149,6 +152,12 @@ pub(crate) enum Answered {
     Stopped(String),
 }
 
+/// Counts the changes of a row, whoever makes them.
+pub(super) const COUNT_CHANGES: &str = "
+    CREATE TRIGGER batches_changed AFTER UPDATE ON batches BEGIN
+        UPDATE batches SET changes = OLD.changes + 1 WHERE seq = NEW.seq;
+    END;";
+
 /// The tables; also of a ledger brought up to this form.
 pub(super) const TABLES: &str = "
     CREATE TABLE batches (
@@ -169,7 +178,8 @@ pub(super) const TABLES: &str = "
         sending INTEGER NOT NULL DEFAULT 0,
         decision TEXT,
         decided_by TEXT,
-        decided_at_ms INTEGER
+        decided_at_ms INTEGER,
+        changes INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX batches_open ON batches (state, hub_id, command, contract_version, seq)
         WHERE state IN ('waiting', 'held');
@@ -220,6 +230,8 @@ pub(super) fn add_decisions(conn: &Connection) -> rusqlite::Result<()> {
     add_column(conn, "batches", "decision", "TEXT")?;
     add_column(conn, "batches", "decided_by", "TEXT")?;
     add_column(conn, "batches", "decided_at_ms", "INTEGER")?;
+    add_column(conn, "batches", "changes", "INTEGER NOT NULL DEFAULT 0")?;
+    conn.execute_batch(COUNT_CHANGES)?;
     conn.execute(
         "UPDATE batches SET sending = 1 WHERE state = 'waiting' AND sent_at_ms IS NOT NULL",
         [],
@@ -269,7 +281,7 @@ fn prune_ids(conn: &Connection, kept: i64) -> rusqlite::Result<usize> {
 
 const BATCH_COLUMNS: &str = "b.run_id, b.command, b.contract_version, b.record_name, b.batch_id, \
     b.column_values, b.stored_at_ms, b.sent_at_ms, b.state, b.tries, b.correlation_id, b.reason, \
-    b.sending, b.decision, b.decided_by, b.decided_at_ms";
+    b.sending, b.decision, b.decided_by, b.decided_at_ms, b.changes";
 
 fn batch_of(row: &Row<'_>) -> rusqlite::Result<Result<BatchRow, ServerError>> {
     let batch_id: String = row.get(4)?;
@@ -307,6 +319,7 @@ fn batch_of(row: &Row<'_>) -> rusqlite::Result<Result<BatchRow, ServerError>> {
         correlation_id: row.get(10)?,
         reason: row.get(11)?,
         sending: row.get(12)?,
+        changes: row.get(16)?,
         decision,
     }))
 }
@@ -314,7 +327,7 @@ fn batch_of(row: &Row<'_>) -> rusqlite::Result<Result<BatchRow, ServerError>> {
 impl Ledger {
     /// Refuses when a power failure may take a change back: `done` may then be
     /// told for a batch that is gone, or one sent twice whose mark is.
-    fn keeps_changes(&self) -> Result<(), ServerError> {
+    pub(super) fn keeps_changes(&self) -> Result<(), ServerError> {
         if self.durable {
             return Ok(());
         }
@@ -384,14 +397,18 @@ impl Ledger {
         Ok(Kept::Stored)
     }
 
-    /// The runs whose batches may be sent to the Hub, the oldest first. Each DB
+    /// The runs whose batches may be sent to the Hub, the oldest first, and when
+    /// a user decided last about each. Each DB
     /// Command, by version, is a queue of its own: only its oldest one is ever
     /// sent, and one stopped does not keep the others back.
-    pub(crate) fn batches_to_send(&self, hub_id: &str) -> Result<Vec<String>, ServerError> {
+    pub(crate) fn batches_to_send(
+        &self,
+        hub_id: &str,
+    ) -> Result<Vec<(String, Option<u64>)>, ServerError> {
         let conn = self.conn()?;
         let mut statement = conn
             .prepare(
-                "SELECT run_id, MIN(seq) AS first FROM batches b \
+                "SELECT run_id, decided_at_ms, MIN(seq) AS first FROM batches b \
                  WHERE state = 'waiting' AND hub_id = ?1 \
                  AND NOT EXISTS (SELECT 1 FROM batch_stops s WHERE s.hub_id = b.hub_id \
                    AND s.command = b.command AND s.contract_version = b.contract_version) \
@@ -399,7 +416,9 @@ impl Ledger {
             )
             .map_err(|e| record_failed(&e))?;
         let runs = statement
-            .query_map([hub_key(hub_id)], |row| row.get(0))
+            .query_map([hub_key(hub_id)], |row| {
+                Ok((row.get(0)?, row.get::<_, Option<i64>>(1)?.map(unsigned)))
+            })
             .map_err(|e| record_failed(&e))?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| record_failed(&e))?;
@@ -418,8 +437,8 @@ impl Ledger {
                 ),
                 [run_id],
                 |row| {
-                    let target: Option<String> = row.get(17)?;
-                    let triggered_at_ms = unsigned(row.get(16)?);
+                    let target: Option<String> = row.get(18)?;
+                    let triggered_at_ms = unsigned(row.get(17)?);
                     Ok(batch_of(row)?.map(|batch| ToSend {
                         triggered_at_ms,
                         batch,

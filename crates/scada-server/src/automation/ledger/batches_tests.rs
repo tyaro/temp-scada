@@ -44,7 +44,8 @@ pub(in crate::automation::ledger) fn keep(ledger: &mut Ledger, entry: &BatchEntr
 
 /// The runs whose batches may be sent.
 pub(in crate::automation::ledger) fn next(ledger: &Ledger) -> Vec<String> {
-    ledger.batches_to_send(HUB).unwrap()
+    let runs = ledger.batches_to_send(HUB).unwrap();
+    runs.into_iter().map(|(run, _)| run).collect()
 }
 
 pub(in crate::automation::ledger) fn row(ledger: &Ledger, run_id: &str) -> BatchRow {
@@ -144,7 +145,7 @@ fn a_batch_asked_again_is_told_by_its_values_also_once_they_are_dropped() {
     assert_eq!(next(&ledger), ["r4"]);
     let of = |hub| ledger.batches_to_send(hub).unwrap();
     assert!(of("hub-3").is_empty());
-    assert_eq!(of(" Hub-2 "), ["r5"]);
+    assert_eq!(of(" Hub-2 ")[0].0, "r5");
 }
 
 #[test]
@@ -432,9 +433,10 @@ fn a_ledger_of_form_3_is_brought_up() {
     drop(ledger);
     let conn = Connection::open(dir.0.join(AUTOMATION_DB)).unwrap();
     conn.execute_batch(
-        "ALTER TABLE batches DROP COLUMN sending; ALTER TABLE batches DROP COLUMN decision;
+        "DROP TRIGGER batches_changed; ALTER TABLE batches DROP COLUMN sending; ALTER TABLE batches DROP COLUMN decision;
          ALTER TABLE batches DROP COLUMN decided_by;
          ALTER TABLE batches DROP COLUMN decided_at_ms;
+         ALTER TABLE batches DROP COLUMN changes;
          PRAGMA user_version = 3;",
     )
     .unwrap();
@@ -446,5 +448,13 @@ fn a_ledger_of_form_3_is_brought_up() {
         assert_eq!((held.state, held.sending), (BatchState::Held, false));
         assert_eq!(row(&ledger, "r3").reason.as_deref(), Some("why"));
         assert_eq!(next(&ledger), ["r2"]);
+        let before = row(&ledger, "r2").changes;
+        ledger.note_batch_sent(&row(&ledger, "r2"), "two").unwrap();
+        assert_eq!(row(&ledger, "r2").changes, before + 1);
+        ledger
+            .conn()
+            .unwrap()
+            .execute_batch("UPDATE batches SET sending = 0, sent_at_ms = NULL WHERE run_id = 'r2';")
+            .unwrap();
     }
 }

@@ -36,6 +36,7 @@ const kept = (
     sentAtMs,
     sending,
     state,
+    changes: 0,
     tries: 1,
     reason,
   },

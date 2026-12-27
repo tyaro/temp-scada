@@ -1001,14 +1001,14 @@ async fn a_user_holds_sends_again_and_gives_up() {
     tokio::time::sleep(Duration::from_secs(600)).await;
     plant.entries();
     plant.answers(DbExecuteOutcome::Success);
-    let tries = batch(&core, 1).tries;
-    core.hold_automation_batch(&first, tries, "管理者").unwrap();
+    let shown = batch(&core, 1).changes;
+    core.hold_automation_batch(&first, shown, "管理者").unwrap();
     settle().await;
     let sent = plant.entries();
     assert!(sent.len() == 1 && is_lot(&sent[0], 2));
 
     let again = ResendConfirmed {
-        tries,
+        changes: batch(&core, 1).changes,
         contract_version: "v-1".into(),
     };
     assert!(core.resend_automation_batch(&first, &again, " ").is_err());
@@ -1019,9 +1019,25 @@ async fn a_user_holds_sends_again_and_gives_up() {
     assert!(sent.len() == 1 && is_lot(&sent[0], 1));
     assert_eq!(states(&core), [BatchState::Recorded; 2]);
 
+    // Held and sent again before the queue looks: the wait ends too.
+    plant.fails("busy");
+    plant.ask(4).await;
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    plant.entries();
+    plant.answers(DbExecuteOutcome::Success);
+    let (run, shown) = (id(0), batch(&core, 0).changes);
+    core.hold_automation_batch(&run, shown, "管理者").unwrap();
+    let changes = batch(&core, 0).changes;
+    let again = ResendConfirmed { changes, ..again };
+    core.resend_automation_batch(&run, &again, "管理者")
+        .unwrap();
+    settle().await;
+    assert_eq!(plant.entries().len(), 1);
+
     plant.answers(DbExecuteOutcome::Duplicate);
     plant.ask(3).await;
-    core.drop_automation_batch(&id(0), 1, "管理者").unwrap();
+    let shown = batch(&core, 0).changes;
+    core.drop_automation_batch(&id(0), shown, "管理者").unwrap();
     assert_eq!(batch(&core, 0).state, BatchState::Dropped);
 }
 
@@ -1044,6 +1060,8 @@ async fn a_user_sends_the_batches_of_the_version_before_to_the_new_one() {
     settle().await;
     assert!(plant.entries().is_empty());
     let same = SameDestination {
+        hub_id: HUB_A.into(),
+        revision: 2,
         command: "batch_log".into(),
         from: "v-1".into(),
         to: "v-2".into(),

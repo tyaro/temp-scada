@@ -1592,6 +1592,7 @@ fn upgrade_from_2(conn: &Connection) -> rusqlite::Result<()> {
     add_column(&tx, "definitions", "batch_targets", targets)?;
     tx.execute_batch("ALTER TABLE batches RENAME TO batches_2;")?;
     tx.execute_batch(batches::TABLES)?;
+    tx.execute_batch(batches::COUNT_CHANGES)?;
     batches::take_over(&tx)?;
     tx.execute_batch(&format!(
         "DROP TABLE batches_2;
@@ -1676,9 +1677,11 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
          );
          CREATE TABLE zero_first (request_tag TEXT PRIMARY KEY);
          {batches}
+         {count_changes}
          PRAGMA user_version = {SCHEMA_VERSION};
          COMMIT;",
-        batches = batches::TABLES
+        batches = batches::TABLES,
+        count_changes = batches::COUNT_CHANGES
     ))
     .map_err(|e| ServerError::storage("cannot create the automation ledger", e))
 }

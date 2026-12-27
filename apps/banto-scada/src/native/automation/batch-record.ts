@@ -25,6 +25,8 @@ export interface BatchRow {
    * やめたもの。
    */
   state: "waiting" | "held" | "recorded" | "not_recorded" | "dropped";
+  /** この行が変わった回数。操作は、画面で見たときのままの行にだけ効く。 */
+  changes: number;
   /** 送ろうとした回数。 */
   tries: number;
   /**

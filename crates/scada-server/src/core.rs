@@ -631,16 +631,16 @@ impl ServerCore {
         })
     }
 
-    /// Gives up a held batch: it is not sent any more. `tries` is as the
+    /// Gives up a held batch: it is not sent any more. `changes` is as the
     /// screen showed it.
     pub fn drop_automation_batch(
         &self,
         run_id: &str,
-        tries: u32,
+        changes: u32,
         user: &str,
     ) -> Result<(), ServerError> {
         crate::automation::decide_batches(&self.shared, user, |ledger| {
-            ledger.drop_batch(run_id, tries, user)
+            ledger.drop_batch(run_id, changes, user)
         })
     }
 
@@ -649,11 +649,11 @@ impl ServerCore {
     pub fn hold_automation_batch(
         &self,
         run_id: &str,
-        tries: u32,
+        changes: u32,
         user: &str,
     ) -> Result<(), ServerError> {
         crate::automation::decide_batches(&self.shared, user, |ledger| {
-            ledger.hold_batch(run_id, tries, user)
+            ledger.hold_batch(run_id, changes, user)
         })
     }
 
