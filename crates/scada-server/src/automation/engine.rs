@@ -902,19 +902,25 @@ impl Run {
             })
         };
         stored(side.lock().store_batch(&entry))?;
-        if let Some(code) = watching.given_up().await {
-            return Err(code.as_str().into());
-        }
-        let link = self.shared.hub_side().link();
-        if link.state != HubLinkState::Connected
-            || !same_hub(link.hub_id.as_deref(), link.generation)
-        {
-            return Err(ErrorCode::HubChanged.as_str().into());
-        }
-        if !side.may_execute() {
-            return Err(NOT_EXECUTING.into());
-        }
+        let may_send = || async {
+            if let Some(code) = watching.given_up().await {
+                return Err(code.as_str().to_owned());
+            }
+            let link = self.shared.hub_side().link();
+            if link.state != HubLinkState::Connected
+                || !same_hub(link.hub_id.as_deref(), link.generation)
+            {
+                return Err(ErrorCode::HubChanged.as_str().to_owned());
+            }
+            if !side.may_execute() {
+                return Err(NOT_EXECUTING.to_owned());
+            }
+            Ok(())
+        };
+        may_send().await?;
         stored(side.lock().note_batch_sent(&self.id))?;
+        // The ledger may have waited for a lock: what came meanwhile counts.
+        may_send().await?;
         Ok(match recorder.record(entry).await {
             BatchAnswer::Recorded => (RunOutcome::Succeeded, 0, None),
             BatchAnswer::NotRecorded { reason } => (RunOutcome::Failed, 0, Some(reason)),

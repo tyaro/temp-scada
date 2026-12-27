@@ -87,7 +87,8 @@ pub enum BatchAnswer {
 pub type BatchFuture = Pin<Box<dyn Future<Output = BatchAnswer> + Send + 'static>>;
 
 /// Records a batch, once per call and without trying again. It answers
-/// within a bounded time.
+/// within a bounded time. The request and the Hub were checked just before
+/// the call: one that waits before it sends must send to that same Hub.
 pub trait BatchRecorder: Send + Sync + 'static {
     fn record(&self, entry: BatchEntry) -> BatchFuture;
 }

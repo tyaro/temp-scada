@@ -5,15 +5,17 @@
 //! The clock is paused, so [`settle`] sees all that a change causes.
 mod support;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use banto_tagclient::{ErrorKind, ReadValue, TagClientConnectionState};
 use scada_server::{
     AutomationApplyError, BatchAnswer, BatchEntry, BatchFuture, BatchId, BatchRecorder, BatchRow,
-    ExecutionState, HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter, ReadTogetherError,
-    RunOutcome, RunRecord, ServerCore, WriteValue, AUTOMATION_DB, BATCH_ID_CHANGED,
-    BATCH_ID_NOT_EXACT, HUB_SETTINGS_CHANGED, RUN_INTERRUPTED, UNSUPPORTED_ACTION,
+    ExecutionLease, ExecutionState, HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter,
+    ReadTogetherError, RunOutcome, RunRecord, ServerCore, WriteValue, AUTOMATION_DB,
+    BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT, HUB_SETTINGS_CHANGED, RUN_INTERRUPTED,
+    UNSUPPORTED_ACTION,
 };
 use serde_json::{json, Value};
 use support::reader::{catalog_json, status_json, MockReader};
@@ -460,6 +462,97 @@ async fn nothing_is_sent_that_could_not_be_stored() {
         db.execute_batch("DROP TRIGGER refuse;").unwrap();
         plant.set("REQ", 0.0).await;
         plant.writes();
+    }
+}
+
+/// Once armed, the next question whether the server executes is the one just
+/// before the note that the record is sent: the ledger is then locked, and
+/// the lock goes only after `change`.
+struct LockedLease {
+    profile: std::path::PathBuf,
+    armed: Arc<AtomicBool>,
+    allowed: Arc<AtomicBool>,
+    change: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl ExecutionLease for LockedLease {
+    fn may_execute(&self) -> bool {
+        let allowed = self.allowed.load(Ordering::SeqCst);
+        if self.armed.swap(false, Ordering::SeqCst) {
+            let change = self.change.lock().unwrap().take().expect("once");
+            let db = rusqlite::Connection::open(self.profile.join(AUTOMATION_DB)).unwrap();
+            db.execute_batch("BEGIN IMMEDIATE;").unwrap();
+            std::thread::spawn(move || {
+                change();
+                std::thread::sleep(Duration::from_millis(500));
+                db.execute_batch("COMMIT;").unwrap();
+            });
+        }
+        allowed
+    }
+}
+
+/// What changes while the ledger waits to note that the record is sent. In
+/// real time: the wait is SQLite's, and it holds two workers per case.
+#[tokio::test(flavor = "multi_thread", worker_threads = 16)]
+async fn a_change_while_the_ledger_waits_is_not_missed() {
+    type Change = fn(&Plant, &AtomicBool);
+    let cases: [(Change, &str); 4] = [
+        (|plant, _| plant.put("REQ", 0.0), "request_withdrawn"),
+        (
+            |plant, _| {
+                plant.put("REQ", 0.0);
+                std::thread::sleep(Duration::from_millis(100));
+                plant.put("REQ", 1.0);
+            },
+            "request_withdrawn",
+        ),
+        (
+            |plant, _| {
+                let lost = TagClientConnectionState::Reconnecting;
+                plant.reader.set_connection(lost, None);
+            },
+            "request_unknown",
+        ),
+        (
+            |_, allowed| allowed.store(false, Ordering::SeqCst),
+            "not_executing",
+        ),
+    ];
+    let mut tasks = tokio::task::JoinSet::new();
+    for (change, reason) in cases {
+        tasks.spawn(async move {
+            let (profile, plant) = (TempProfile::new(), Plant::new());
+            let core = plant.running(&profile).await;
+            let armed = Arc::new(AtomicBool::new(false));
+            let allowed = Arc::new(AtomicBool::new(true));
+            let (changed, revoked) = (plant.clone(), Arc::clone(&allowed));
+            core.set_execution_lease(Arc::new(LockedLease {
+                profile: profile.path().to_owned(),
+                armed: Arc::clone(&armed),
+                allowed,
+                change: Mutex::new(Some(Box::new(move || change(&changed, &revoked)))),
+            }));
+            plant.read_as(move |_, before, tags| {
+                armed.store(before == 1, Ordering::SeqCst);
+                all_good(tags)
+            });
+            plant.put("REQ", 1.0);
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            // The next request, if one is on, is another run.
+            let run = core.automation_runs(100).unwrap().pop().expect("a run");
+            assert_eq!(run.reason.as_deref(), Some(reason));
+            assert_eq!(run.outcome, RunOutcome::Failed);
+            let batch = core.automation_batch(&run.id).unwrap().expect("stored");
+            assert!(batch.sent_at_ms.is_some());
+            assert!(batch.values.is_some());
+            assert!(plant.entries().iter().all(|entry| entry.run_id != run.id));
+            assert!(!plant.writes().contains(&"NG=1".to_owned()));
+            core.stop();
+        });
+    }
+    while let Some(ended) = tasks.join_next().await {
+        ended.unwrap();
     }
 }
 

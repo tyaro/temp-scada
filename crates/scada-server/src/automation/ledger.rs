@@ -234,7 +234,8 @@ pub struct BatchRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub values: Option<Vec<BatchValue>>,
     pub stored_at_ms: u64,
-    /// Just before it was sent; absent: certainly not sent.
+    /// Just before it was to be sent; absent: certainly not sent. With it the
+    /// run's outcome tells: a failed one was not recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sent_at_ms: Option<u64>,
 }
