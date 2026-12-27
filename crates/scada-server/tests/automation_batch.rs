@@ -920,6 +920,35 @@ async fn nothing_is_told_or_sent_that_could_not_be_stored() {
     assert_eq!(plant.entries().len(), 1);
 }
 
+/// The refusal of the key, or of the version, comes after another key was
+/// registered, or the definition applied again: it is asked once more.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_from_before_stops_nothing() {
+    for applied in [false, true] {
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        let core = plant.running(&profile).await;
+        let hold = Arc::new(Semaphore::new(0));
+        *plant.hold.lock().unwrap() = Some(Arc::clone(&hold));
+        plant.fails(if applied {
+            "contract_changed"
+        } else {
+            "unauthorized"
+        });
+        plant.ask(1).await;
+        *plant.hold.lock().unwrap() = None;
+        plant.answers(DbExecuteOutcome::Success);
+        if applied {
+            apply(&core).await.unwrap();
+        } else {
+            core.set_batch_recorder(Some(Arc::new(plant.clone())));
+        }
+        hold.add_permits(1);
+        settle().await;
+        assert_eq!(states(&core), [BatchState::Recorded]);
+        assert_eq!(plant.entries().len(), 2);
+    }
+}
+
 struct Lease(Arc<AtomicBool>);
 
 impl ExecutionLease for Lease {

@@ -106,7 +106,11 @@ async fn send(
     let run = &next.batch.run_id;
     let correlation = uuid::Uuid::now_v7().to_string();
     let before = next.batch.sent_at_ms;
-    let noted = side.lock().note_batch_sent(run, &correlation);
+    let (revision, noted) = {
+        let ledger = side.lock();
+        let revision = ledger.revision().ok();
+        (revision, ledger.note_batch_sent(run, &correlation))
+    };
     if let Err(error) = noted {
         eprintln!("scada-server: the batch of the run {run} was not sent: {error}");
         return Next::After(STORE_RETRY);
@@ -151,7 +155,21 @@ async fn send(
     }
     // The answer is not asked for again, so it is kept here until it is stored.
     loop {
-        let settled = side.lock().settle_batch(run, before, &answered);
+        let settled = {
+            let mut ledger = side.lock();
+            // Another key, or a definition applied, since it was sent put right
+            // what was refused, and cleared the stops: it is asked again. Both
+            // clear them with the ledger locked, so one that comes now clears
+            // this one too.
+            let stale = || !side.records_with(recorder) || ledger.revision().ok() != revision;
+            match &answered {
+                Answered::Stopped(reason) if stale() => {
+                    let again = Answered::Again(reason.clone());
+                    ledger.settle_batch(run, before, &again)
+                }
+                answered => ledger.settle_batch(run, before, answered),
+            }
+        };
         let Err(error) = settled else {
             return Next::Now;
         };
