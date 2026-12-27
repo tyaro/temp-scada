@@ -533,7 +533,7 @@ pub(crate) type GivenUp =
     Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Option<ErrorCode>> + Send>> + Send + Sync>;
 
 /// How long the answer to [`GivenUp`] may take: the gate is held meanwhile.
-const GIVEN_UP_LIMIT: Duration = Duration::from_secs(1);
+pub(crate) const GIVEN_UP_LIMIT: Duration = Duration::from_secs(1);
 
 /// Who asked the write the section runs.
 enum Source {

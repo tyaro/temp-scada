@@ -70,9 +70,19 @@ pub(crate) enum Action {
         value: Source,
     },
     ShowScreen {},
-    /// The apply refuses it until stage B3; one that is here all the same
-    /// fails its runs, so that no request is answered as recorded.
-    BatchRecord {},
+    #[serde(rename_all = "camelCase")]
+    BatchRecord {
+        command: String,
+        batch_id: String,
+        values: Vec<BatchColumn>,
+    },
+}
+
+/// One measurement of a batch record.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub(crate) struct BatchColumn {
+    pub column: String,
+    pub tag: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

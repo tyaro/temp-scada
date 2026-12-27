@@ -1,5 +1,5 @@
 //! The Hub reader of the tests (PR-R1): a scripted mock, and a loopback
-//! Hub answering the three REST reads for [`scada_server::RestHubReader`].
+//! Hub answering the REST reads for [`scada_server::RestHubReader`].
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -10,10 +10,13 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use banto_tagclient::{
-    BindingResolution, CatalogSnapshot, GenerationSnapshot, HubStatus, TagClientConnectionState,
-    ValuesSnapshot,
+    BindingResolution, CatalogSnapshot, GenerationSnapshot, HubStatus, ReadValue,
+    TagClientConnectionState, ValuesSnapshot,
 };
-use scada_server::{HubFeed, HubFeedState, HubReadError, HubReadFuture, HubReader};
+use scada_server::{
+    HubFeed, HubFeedState, HubReadError, HubReadFuture, HubReader, ReadTogetherError,
+    ReadTogetherFuture,
+};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
@@ -86,6 +89,10 @@ pub fn values_of(names: &[String]) -> ValuesSnapshot {
     serde_json::from_value(values_json(names)).expect("values")
 }
 
+/// Answers the read of several tags together, by how many came before it.
+pub type Together =
+    Arc<dyn Fn(usize, &[String]) -> Result<Vec<ReadValue>, ReadTogetherError> + Send + Sync>;
+
 /// What [`MockReader`] answers.
 pub struct ReaderScript {
     pub status: Result<HubStatus, HubReadError>,
@@ -95,6 +102,9 @@ pub struct ReaderScript {
     pub catalog: CatalogSnapshot,
     pub read_values: std::collections::HashMap<String, f64>,
     pub value_reads: Vec<Vec<String>>,
+    /// Called without the script locked: it may change what comes next.
+    pub together: Option<Together>,
+    pub together_reads: Vec<Vec<String>>,
     /// The next status read answers this, but only once released: a read
     /// that started first and finishes last.
     pub held: Option<(
@@ -211,6 +221,8 @@ impl MockReader {
             catalog: catalog_of(&["T1", "T2", "T3"]),
             read_values: Default::default(),
             value_reads: Vec::new(),
+            together: None,
+            together_reads: Vec::new(),
             held: None,
             held_catalog: None,
             held_answered: Arc::default(),
@@ -404,6 +416,20 @@ impl HubReader for MockReader {
         Box::pin(async move { answer })
     }
 
+    fn read_together(&self, tags: Vec<String>) -> ReadTogetherFuture {
+        let (together, before) = {
+            let mut script = self.script();
+            script.together_reads.push(tags.clone());
+            (script.together.clone(), script.together_reads.len() - 1)
+        };
+        let answer = together.expect("a script")(before, &tags);
+        Box::pin(async move {
+            // The PLC takes a while: what the script changed is published.
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            answer
+        })
+    }
+
     /// Live at once while the status answers; reconnecting otherwise.
     fn subscribe(&self, tags: Vec<String>) -> Result<Box<dyn HubFeed>, HubReadError> {
         let (reachable, catalog, feeds) = {
@@ -499,6 +525,23 @@ pub async fn serve_rest_hub_with(
         let names: Vec<String> = joined.split(',').map(str::to_owned).collect();
         Json(values_json(&names)).into_response()
     }
+    // Every tag `1.5`, except one named `far`: not read with one request.
+    async fn read_now(
+        State(hub): State<Hub>,
+        headers: axum::http::HeaderMap,
+        Json(request): Json<Value>,
+    ) -> Response {
+        if !authorized(&hub, &headers) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        let tags = request["tags"].as_array().unwrap();
+        if tags.contains(&json!("far")) {
+            let refused = Json(json!({ "error": "not_one_request" }));
+            return (StatusCode::UNPROCESSABLE_ENTITY, refused).into_response();
+        }
+        let values: Vec<Value> = tags.iter().map(|t| json!({ "tag": t, "v": 1.5 })).collect();
+        Json(json!({ "t": 1000, "values": values })).into_response()
+    }
     // The subscription (PR-R2): one data frame of the tags subscribed,
     // then pongs.
     async fn stream(ws: axum::extract::ws::WebSocketUpgrade) -> Response {
@@ -538,6 +581,7 @@ pub async fn serve_rest_hub_with(
         .route("/api/v1/status", get(status))
         .route("/api/v1/tags", get(tags))
         .route("/api/v1/values", get(values))
+        .route("/api/v1/values/read-now", axum::routing::post(read_now))
         .with_state(Hub { key, hub_id, names });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

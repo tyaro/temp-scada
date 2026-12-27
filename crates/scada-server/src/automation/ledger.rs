@@ -11,6 +11,9 @@
 //!   [`RUNS_KEPT`] are kept ([`prune_runs`]).
 //! - `stopped`: the stopped automations (§4.10), by id and, for handshake
 //!   ones, also by request tag.
+//! - `batches`: what a batch record (§4.5) was about to send, by run: kept
+//!   to compare with the database when its answer is not known. The values
+//!   of a recorded one are dropped, as the database has them.
 //! - `timers`: the last scheduled time each timer fired at (§4.10).
 //! - `zero_first`: the request tags that must be seen off before a request
 //!   of theirs is taken (§4.2): of an automation newly applied, enabled or
@@ -29,6 +32,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::batch::{BatchEntry, BatchId, BatchValue};
 use super::schedule::LATEST_MS;
 use crate::error::{ErrorCode, ServerError};
 
@@ -217,6 +221,23 @@ pub struct OpenExecution {
     /// How often the result was put off before it was sent.
     #[serde(default)]
     pub put_off: u32,
+}
+
+/// What a batch record sent, or was about to (§4.5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchRow {
+    pub run_id: String,
+    pub command: String,
+    pub batch_id: BatchId,
+    /// Absent once it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub values: Option<Vec<BatchValue>>,
+    pub stored_at_ms: u64,
+    /// Just before it was to be sent; absent: certainly not sent. With it the
+    /// run's outcome tells: a failed one was not recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_at_ms: Option<u64>,
 }
 
 /// How a run ended (§4.8).
@@ -631,6 +652,13 @@ impl Ledger {
             reason,
         )?;
         finish_run(&tx, run_id, outcome, writes, reason)?;
+        if outcome == RunOutcome::Succeeded {
+            tx.execute(
+                "UPDATE batches SET column_values = NULL WHERE run_id = ?1",
+                [run_id],
+            )
+            .map_err(|e| record_failed(&e))?;
+        }
         tx.commit().map_err(|e| record_failed(&e))
     }
 
@@ -868,6 +896,82 @@ impl Ledger {
             .map_err(|e| record_failed(&e))?;
         }
         tx.commit().map_err(|e| record_failed(&e))
+    }
+
+    // ---- batch records (§4.5) ----
+
+    /// Stores what is about to be sent, before it is.
+    pub(crate) fn store_batch(&self, entry: &BatchEntry) -> Result<(), ServerError> {
+        let json = |value: serde_json::Result<String>| value.map_err(|_| bad_row());
+        self.conn()?
+            .execute(
+                "INSERT INTO batches (run_id, command, batch_id, column_values, stored_at_ms) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    entry.run_id,
+                    entry.command,
+                    json(serde_json::to_string(&entry.batch_id))?,
+                    json(serde_json::to_string(&entry.values))?,
+                    ms(now_ms())
+                ],
+            )
+            .map(|_| ())
+            .map_err(|e| record_failed(&e))
+    }
+
+    /// Notes once, just before it is sent, that it may have been.
+    pub(crate) fn note_batch_sent(&self, run_id: &str) -> Result<(), ServerError> {
+        let changed = self
+            .conn()?
+            .execute(
+                "UPDATE batches SET sent_at_ms = ?1 WHERE run_id = ?2 AND sent_at_ms IS NULL",
+                params![ms(now_ms()), run_id],
+            )
+            .map_err(|e| record_failed(&e))?;
+        if changed == 1 {
+            Ok(())
+        } else {
+            Err(ServerError::new(
+                ErrorCode::InvalidRequest,
+                format!("the run {run_id} has no batch record to send"),
+            ))
+        }
+    }
+
+    /// What the run sent, or was about to; `None` when it made no record.
+    pub(crate) fn batch(&self, run_id: &str) -> Result<Option<BatchRow>, ServerError> {
+        let row = self
+            .conn()?
+            .query_row(
+                "SELECT command, batch_id, column_values, stored_at_ms, sent_at_ms \
+                 FROM batches WHERE run_id = ?1",
+                [run_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, Option<i64>>(4)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| record_failed(&e))?;
+        row.map(|(command, batch_id, values, stored, sent)| {
+            Ok(BatchRow {
+                run_id: run_id.to_owned(),
+                command,
+                batch_id: serde_json::from_str(&batch_id).map_err(|_| bad_row())?,
+                values: values
+                    .map(|values| serde_json::from_str(&values))
+                    .transpose()
+                    .map_err(|_| bad_row())?,
+                stored_at_ms: unsigned(stored),
+                sent_at_ms: sent.map(unsigned),
+            })
+        })
+        .transpose()
     }
 
     // ---- the run record (§4.8) ----
@@ -1337,7 +1441,7 @@ fn prune_failed(error: &rusqlite::Error) {
 /// each automation, so that an unknown write nobody has resolved does not
 /// go unseen ([`Ledger::unresolved_run`]).
 fn prune_runs(conn: &Connection, kept: i64) -> rusqlite::Result<usize> {
-    conn.execute(
+    let deleted = conn.execute(
         &format!(
             "DELETE FROM runs WHERE seq <= (SELECT MAX(seq) FROM runs) - ?1 \
              AND outcome <> 'running' AND triggered_at_ms <= ?2 \
@@ -1347,7 +1451,12 @@ fn prune_runs(conn: &Connection, kept: i64) -> rusqlite::Result<usize> {
                AND later.{RESULTS}))"
         ),
         params![kept, ms(now_ms().saturating_sub(COUNTED_FOR_MS))],
-    )
+    )?;
+    conn.execute(
+        "DELETE FROM batches WHERE run_id NOT IN (SELECT id FROM runs)",
+        [],
+    )?;
+    Ok(deleted)
 }
 
 fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
@@ -1357,7 +1466,15 @@ fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
     finish_interrupted(&conn)?;
     // Not a change of the form: a server without it opens the ledger too.
     conn.execute_batch(&format!(
-        "CREATE INDEX IF NOT EXISTS runs_results ON runs (automation_id, seq) WHERE {RESULTS};"
+        "CREATE INDEX IF NOT EXISTS runs_results ON runs (automation_id, seq) WHERE {RESULTS};
+         CREATE TABLE IF NOT EXISTS batches (
+             run_id TEXT PRIMARY KEY,
+             command TEXT NOT NULL,
+             batch_id TEXT NOT NULL,
+             column_values TEXT,
+             stored_at_ms INTEGER NOT NULL,
+             sent_at_ms INTEGER
+         );"
     ))
     .map_err(|e| record_failed(&e))?;
     // Old rows left behind do not make the ledger unusable.

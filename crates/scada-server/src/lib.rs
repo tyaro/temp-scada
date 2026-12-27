@@ -40,13 +40,17 @@ pub use automation::apply::{
     AutomationApplyError, AutomationApplyWarning, AutomationsApplied, PreparedAutomations,
     ReservedTag, TagRole, MAX_APPLY_FIELD_CHARS,
 };
+pub use automation::batch::{
+    BatchAnswer, BatchEntry, BatchFuture, BatchId, BatchRecorder, BatchValue, BATCH_ID_CHANGED,
+    BATCH_ID_NOT_EXACT, HUB_SETTINGS_CHANGED,
+};
 pub use automation::engine::handshake::{CLEAR_NOT_READ, CLEAR_STILL_ON};
 pub use automation::engine::{
     ExecutionLease, NOT_EXECUTING, RUN_OVERLAPPED, SOURCE_NOT_GOOD, UNSUPPORTED_ACTION,
 };
 pub use automation::ledger::{
-    AppliedDefinition, CloseNote, ExecutionState, HandshakeTags, OpenExecution, ResultWrite,
-    RunOutcome, RunRecord, StoppedAutomation, AUTOMATION_DB, MAX_AUTOMATION_RUN_ROWS,
+    AppliedDefinition, BatchRow, CloseNote, ExecutionState, HandshakeTags, OpenExecution,
+    ResultWrite, RunOutcome, RunRecord, StoppedAutomation, AUTOMATION_DB, MAX_AUTOMATION_RUN_ROWS,
     RUN_INTERRUPTED, START_WINDOW_MS,
 };
 pub use automation::status::{AutomationStatus, StandingReason, StandingRequest};
@@ -173,8 +177,8 @@ pub use http_client::{
 };
 pub use hub_read::{
     HubCatalog, HubFeed, HubFeedClient, HubFeedState, HubRead, HubReadClient, HubReadError,
-    HubReadFuture, HubReadRequest, HubReader, RestHubReader, HUB_QUERY_TIMEOUT, HUB_WATCH_INTERVAL,
-    MAX_HUB_READ_TAGS,
+    HubReadFuture, HubReadRequest, HubReader, ReadTogetherError, ReadTogetherFuture, RestHubReader,
+    HUB_QUERY_TIMEOUT, HUB_WATCH_INTERVAL, MAX_HUB_READ_TAGS,
 };
 pub use ids::{
     AlarmConnectionId, AlarmTextsId, InstanceId, PairingId, RelayId, ServiceId, TagId, TerminalId,

@@ -40,8 +40,9 @@ use tokio::sync::watch;
 use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::Instant;
 
-use self::handshake::{Open, StepEnd};
-use super::definition::{Action, Automation, Constant, Definition, Source, Trigger};
+use self::handshake::{Open, StepEnd, Watching};
+use super::batch::{self, BatchAnswer, BatchEntry, BatchPlan};
+use super::definition::{Action, Automation, BatchColumn, Constant, Definition, Source, Trigger};
 use super::ledger::{
     now_ms, NewRun, OpenExecution, RunOutcome, StoppedAutomation, RUN_INTERRUPTED,
 };
@@ -50,7 +51,7 @@ use super::signal::Signal;
 use crate::api::{HubLink, HubLinkState};
 use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
-use crate::hub_read::{HubRead, HubReadRequest};
+use crate::hub_read::{self, GroupsFailed, HubRead, HubReadRequest};
 use crate::relay::{same_hub_id, AutomationWrite, RelayOutcome, WriteValue};
 use crate::values::{self, TapNext, TapSource, TapView, ValuesTap};
 
@@ -554,16 +555,20 @@ impl Engine {
             let signal = self.watched.get(id).map(|w| w.signal).unwrap_or_default();
             let request = row.tags.request.clone();
             let open = Open::taken(*row, Arc::clone(&definition), signal);
+            let watching = open.watching(&self.shared, self.read.subscribe());
             self.open.insert(request.clone(), open);
-            request
+            (request, watching)
         });
+        let (request, watching) = request.unzip();
         let run = Run {
             shared: Arc::clone(&self.shared),
             definition: Arc::clone(&definition),
             automation: id.to_owned(),
             id: trigger.run_id.clone(),
+            triggered_at_ms: trigger.at,
             link: link.clone(),
             request: request.clone(),
+            watching,
         };
         let task = self.tasks.spawn(run.execute());
         self.running.insert(
@@ -758,8 +763,11 @@ struct Run {
     definition: Arc<Definition>,
     automation: String,
     id: String,
+    triggered_at_ms: u64,
     link: HubLink,
     request: Option<String>,
+    // Of its request.
+    watching: Option<Watching>,
 }
 
 /// How a run ended: the outcome, the writes sent and the reason.
@@ -790,7 +798,12 @@ impl Run {
             .ok_or_else(|| ErrorCode::Internal.as_str().to_owned())?;
         match &automation.action {
             Action::Write { target, value } => self.write(automation, target, value).await,
-            Action::ShowScreen {} | Action::BatchRecord {} => Err(UNSUPPORTED_ACTION.into()),
+            Action::BatchRecord {
+                command,
+                batch_id,
+                values,
+            } => self.record_batch(command, batch_id, values).await,
+            Action::ShowScreen {} => Err(UNSUPPORTED_ACTION.into()),
         }
     }
 
@@ -835,6 +848,84 @@ impl Run {
             }
             Err(error) => Err(error.code.as_str().into()),
         }
+    }
+
+    /// Reads a batch's tags in groups and hands the record on (§4.5): what is
+    /// sent is stored first, and nothing is sent unless every group was read
+    /// of one batch, with one setting of the Hub, and the request is still
+    /// on.
+    async fn record_batch(
+        &self,
+        command: &str,
+        batch_id: &str,
+        columns: &[BatchColumn],
+    ) -> Result<Ending, String> {
+        let internal = || ErrorCode::Internal.as_str().to_owned();
+        let side = &self.shared.automation;
+        let recorder = side.recorder().ok_or(UNSUPPORTED_ACTION)?;
+        let request = self.request.as_deref().ok_or_else(internal)?;
+        let watching = self.watching.as_ref().ok_or_else(internal)?;
+        let plan = BatchPlan::new(request, batch_id, columns);
+        let goes_on = |read: &[_]| !BatchPlan::is_off(read);
+        let read = hub_read::read_groups(&self.shared, plan.groups(), goes_on)
+            .await
+            .map_err(|failed| {
+                if matches!(failed, GroupsFailed::Stopped) {
+                    watching.read_off();
+                }
+                batch::read_reason(failed)
+            })?;
+        let same_hub = |hub_id: Option<&str>, generation: u64| {
+            generation == self.link.generation
+                && hub_id.is_some_and(|now| same_hub_id(now, &self.definition.hub_id))
+        };
+        if !same_hub(Some(&read.hub_id), read.generation) {
+            return Err(ErrorCode::HubChanged.as_str().into());
+        }
+        let (batch_id, values) = plan.take(&read.values)?;
+        let entry = BatchEntry {
+            run_id: self.id.clone(),
+            hub_id: read.hub_id,
+            hub_generation: read.generation,
+            command: command.to_owned(),
+            batch_id,
+            triggered_at_ms: self.triggered_at_ms,
+            values,
+        };
+        let stored = |stored: Result<(), ServerError>| {
+            stored.map_err(|error| {
+                eprintln!(
+                    "scada-server: the batch record of the run {} was not stored: {error}",
+                    self.id
+                );
+                error.code.as_str().to_owned()
+            })
+        };
+        stored(side.lock().store_batch(&entry))?;
+        let may_send = || async {
+            if let Some(code) = watching.given_up().await {
+                return Err(code.as_str().to_owned());
+            }
+            let link = self.shared.hub_side().link();
+            if link.state != HubLinkState::Connected
+                || !same_hub(link.hub_id.as_deref(), link.generation)
+            {
+                return Err(ErrorCode::HubChanged.as_str().to_owned());
+            }
+            if !side.may_execute() {
+                return Err(NOT_EXECUTING.to_owned());
+            }
+            Ok(())
+        };
+        may_send().await?;
+        stored(side.lock().note_batch_sent(&self.id))?;
+        // The ledger may have waited for a lock: what came meanwhile counts.
+        may_send().await?;
+        Ok(match recorder.record(entry).await {
+            BatchAnswer::Recorded => (RunOutcome::Succeeded, 0, None),
+            BatchAnswer::NotRecorded { reason } => (RunOutcome::Failed, 0, Some(reason)),
+            BatchAnswer::Unknown { reason } => (RunOutcome::Uncertain, 0, Some(reason)),
+        })
     }
 
     /// The source tag's value, read now from the Hub the run started with.
