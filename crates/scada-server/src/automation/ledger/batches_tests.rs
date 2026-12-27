@@ -9,9 +9,9 @@ use super::super::{prune_runs, HandshakeTags, NewDefinition, AUTOMATION_DB};
 use super::*;
 use crate::automation::batch_db::{BatchFit, BatchTargets, BatchType};
 
-const HUB: &str = "HUB-1";
+pub(in crate::automation::ledger) const HUB: &str = "HUB-1";
 
-fn entry(run_id: &str, id: i64, value: f64) -> BatchEntry {
+pub(in crate::automation::ledger) fn entry(run_id: &str, id: i64, value: f64) -> BatchEntry {
     let value = |column: &str| SentValue {
         column: column.into(),
         value: json!(value),
@@ -38,27 +38,27 @@ fn keep_up_to(ledger: &mut Ledger, entry: &BatchEntry, limit: i64) -> Kept {
     ledger.keep_batch(&entry.run_id, HUB, entry, limit).unwrap()
 }
 
-fn keep(ledger: &mut Ledger, entry: &BatchEntry) -> Kept {
+pub(in crate::automation::ledger) fn keep(ledger: &mut Ledger, entry: &BatchEntry) -> Kept {
     keep_up_to(ledger, entry, OPEN_BATCHES)
 }
 
 /// The runs whose batches may be sent.
-fn next(ledger: &Ledger) -> Vec<String> {
+pub(in crate::automation::ledger) fn next(ledger: &Ledger) -> Vec<String> {
     ledger.batches_to_send(HUB).unwrap()
 }
 
-fn row(ledger: &Ledger, run_id: &str) -> BatchRow {
+pub(in crate::automation::ledger) fn row(ledger: &Ledger, run_id: &str) -> BatchRow {
     ledger.batch(run_id).unwrap().expect("kept")
 }
 
 /// One try of the batch and its answer.
-fn answer(ledger: &mut Ledger, run_id: &str, answered: Answered) {
-    let before = row(ledger, run_id).sent_at_ms;
-    ledger.note_batch_sent(run_id, "try").unwrap();
-    ledger.settle_batch(run_id, before, &answered).unwrap();
+pub(in crate::automation::ledger) fn answer(ledger: &mut Ledger, run_id: &str, answered: Answered) {
+    let batch = row(ledger, run_id);
+    ledger.note_batch_sent(&batch, "try").unwrap();
+    ledger.settle_batch(&batch, &answered).unwrap();
 }
 
-fn held(unknown: bool) -> Answered {
+pub(in crate::automation::ledger) fn held(unknown: bool) -> Answered {
     Answered::Held {
         reason: "why".into(),
         unknown,
@@ -190,7 +190,7 @@ fn the_oldest_of_each_command_is_the_one_to_send() {
     answer(&mut ledger, "r1", held(true));
     assert_eq!(next(&ledger), ["r2"]);
     assert!(row(&ledger, "r1").values.is_some());
-    assert!(ledger.note_batch_sent("r1", "try").is_err());
+    assert!(ledger.note_batch_sent(&row(&ledger, "r1"), "try").is_err());
 }
 
 #[test]
@@ -198,16 +198,17 @@ fn a_mark_from_before_stays_when_a_later_try_recorded_nothing() {
     let dir = Dir::new();
     let mut ledger = dir.open();
     keep(&mut ledger, &entry("r1", 1, 1.0));
-    ledger.note_batch_sent("r1", "one").unwrap();
-    let before = row(&ledger, "r1").sent_at_ms;
-    assert!(before.is_some());
-    ledger.note_batch_sent("r1", "two").unwrap();
+    ledger.note_batch_sent(&row(&ledger, "r1"), "one").unwrap();
+    let before = row(&ledger, "r1");
+    assert!(before.sent_at_ms.is_some());
+    ledger.note_batch_sent(&row(&ledger, "r1"), "two").unwrap();
     ledger
-        .settle_batch("r1", before, &Answered::Again("busy".into()))
+        .settle_batch(&before, &Answered::Again("busy".into()))
         .unwrap();
     let kept = row(&ledger, "r1");
-    assert_eq!((kept.sent_at_ms, kept.tries), (before, 2));
-    assert_eq!(kept.correlation_id.as_deref(), Some("two"));
+    assert_eq!((kept.sent_at_ms, kept.tries), (before.sent_at_ms, 2));
+    // The try to look into, not the one that recorded nothing.
+    assert_eq!(kept.correlation_id.as_deref(), Some("one"));
 }
 
 #[test]
@@ -216,7 +217,7 @@ fn one_marked_as_sent_is_held_at_the_next_start() {
     let mut ledger = dir.open();
     keep(&mut ledger, &entry("r1", 1, 1.0));
     keep(&mut ledger, &entry("r2", 2, 1.0));
-    ledger.note_batch_sent("r1", "one").unwrap();
+    ledger.note_batch_sent(&row(&ledger, "r1"), "one").unwrap();
     drop(ledger);
     let ledger = dir.open();
     let held = row(&ledger, "r1");
@@ -227,6 +228,14 @@ fn one_marked_as_sent_is_held_at_the_next_start() {
 }
 
 fn applied(ledger: &mut Ledger, version: &str) {
+    applied_with(ledger, version, ["a", "b"]);
+}
+
+pub(in crate::automation::ledger) fn applied_with(
+    ledger: &mut Ledger,
+    version: &str,
+    columns: [&str; 2],
+) {
     let fit = |column| BatchFit {
         column,
         tag: "i32".into(),
@@ -239,7 +248,10 @@ fn applied(ledger: &mut Ledger, version: &str) {
     };
     let targets = BatchTargets::from([("a1".into(), target)]);
     let automations = json!([
-        { "id": "a1", "action": { "kind": "batchRecord", "command": "batch_log" } },
+        { "id": "a1", "action": {
+            "kind": "batchRecord", "command": "batch_log",
+            "values": columns.map(|column| json!({ "column": column })),
+        } },
     ]);
     ledger
         .append_definition(&NewDefinition {
@@ -260,7 +272,7 @@ fn a_stopped_command_goes_on_when_the_same_version_is_applied_again() {
         keep(&mut ledger, &entry(run, id, 1.0));
     }
     // One that may have been sent: only a user can tell for the new version.
-    ledger.note_batch_sent("r1", "one").unwrap();
+    ledger.note_batch_sent(&row(&ledger, "r1"), "one").unwrap();
     answer(
         &mut ledger,
         "r0",
@@ -404,5 +416,35 @@ fn of_a_ledger_of_form_2_only_what_is_not_known_is_held() {
             assert_eq!(keep(&mut ledger, &entry("new", 7, 1.0)), Kept::Stored);
             answer(&mut ledger, "new", Answered::Recorded);
         }
+    }
+}
+
+/// One being sent is not known of; the others go on as they were.
+#[test]
+fn a_ledger_of_form_3_is_brought_up() {
+    let dir = Dir::new();
+    let mut ledger = dir.open();
+    for (run, id) in [("r1", 1), ("r2", 2), ("r3", 3)] {
+        keep(&mut ledger, &entry(run, id, 1.0));
+    }
+    answer(&mut ledger, "r3", held(false));
+    ledger.note_batch_sent(&row(&ledger, "r1"), "one").unwrap();
+    drop(ledger);
+    let conn = Connection::open(dir.0.join(AUTOMATION_DB)).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE batches DROP COLUMN sending; ALTER TABLE batches DROP COLUMN decision;
+         ALTER TABLE batches DROP COLUMN decided_by;
+         ALTER TABLE batches DROP COLUMN decided_at_ms;
+         PRAGMA user_version = 3;",
+    )
+    .unwrap();
+    drop(conn);
+    for _ in 0..2 {
+        let ledger = dir.open();
+        let held = row(&ledger, "r1");
+        assert_eq!(held.reason.as_deref(), Some(BATCH_ANSWER_LOST));
+        assert_eq!((held.state, held.sending), (BatchState::Held, false));
+        assert_eq!(row(&ledger, "r3").reason.as_deref(), Some("why"));
+        assert_eq!(next(&ledger), ["r2"]);
     }
 }

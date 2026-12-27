@@ -616,6 +616,60 @@ impl ServerCore {
         crate::automation::retry_cleanup(&self.shared, request_tag, run_id)
     }
 
+    /// Sends a held batch again for `user`, whom the host checked with
+    /// `as_admin` (S10b B4-4b, batch-record-queue design §3.3), as the three
+    /// below. Refused (`invalid_request`) when it is not as `confirmed` any
+    /// more, or its columns are not those of the version it would be sent to.
+    pub fn resend_automation_batch(
+        &self,
+        run_id: &str,
+        confirmed: &crate::ResendConfirmed,
+        user: &str,
+    ) -> Result<(), ServerError> {
+        crate::automation::decide_batches(&self.shared, user, |ledger| {
+            ledger.resend_batch(run_id, confirmed, user)
+        })
+    }
+
+    /// Gives up a held batch: it is not sent any more. `tries` is as the
+    /// screen showed it.
+    pub fn drop_automation_batch(
+        &self,
+        run_id: &str,
+        tries: u32,
+        user: &str,
+    ) -> Result<(), ServerError> {
+        crate::automation::decide_batches(&self.shared, user, |ledger| {
+            ledger.drop_batch(run_id, tries, user)
+        })
+    }
+
+    /// Holds a batch that waits, so that the ones after it go on. Refused
+    /// while its answer is awaited.
+    pub fn hold_automation_batch(
+        &self,
+        run_id: &str,
+        tries: u32,
+        user: &str,
+    ) -> Result<(), ServerError> {
+        crate::automation::decide_batches(&self.shared, user, |ledger| {
+            ledger.hold_batch(run_id, tries, user)
+        })
+    }
+
+    /// Sends the batches kept for an earlier version of a DB Command, and
+    /// never sent, to the applied one, which the user confirmed to record to
+    /// the same place (§3.2).
+    pub fn move_automation_batches(
+        &self,
+        same: &crate::SameDestination,
+        user: &str,
+    ) -> Result<crate::BatchesMoved, ServerError> {
+        crate::automation::decide_batches(&self.shared, user, |ledger| {
+            ledger.move_batches(same, user)
+        })
+    }
+
     /// Replaces the check whether this server executes the automations
     /// (§4.11; tests, and the Hub's redundancy later).
     #[doc(hidden)]

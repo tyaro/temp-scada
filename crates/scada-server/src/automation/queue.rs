@@ -60,6 +60,10 @@ async fn step(shared: &Shared, waits: &mut Waits) -> Next {
         return Next::Told;
     };
     let runs = side.lock().batches_to_send(recorder.hub_id());
+    if let Ok(runs) = &runs {
+        // One a user sends again is tried at once.
+        waits.retain(|run, _| runs.contains(run));
+    }
     let due = |run: &&String| waits.get(*run).is_none_or(|at| *at <= Instant::now());
     let next = match runs {
         Ok(runs) if runs.is_empty() => return Next::Told,
@@ -105,11 +109,10 @@ async fn send(
     let side = &shared.automation;
     let run = &next.batch.run_id;
     let correlation = uuid::Uuid::now_v7().to_string();
-    let before = next.batch.sent_at_ms;
     let (revision, noted) = {
         let ledger = side.lock();
         let revision = ledger.revision().ok();
-        (revision, ledger.note_batch_sent(run, &correlation))
+        (revision, ledger.note_batch_sent(&next.batch, &correlation))
     };
     if let Err(error) = noted {
         eprintln!("scada-server: the batch of the run {run} was not sent: {error}");
@@ -165,9 +168,9 @@ async fn send(
             match &answered {
                 Answered::Stopped(reason) if stale() => {
                     let again = Answered::Again(reason.clone());
-                    ledger.settle_batch(run, before, &again)
+                    ledger.settle_batch(&next.batch, &again)
                 }
-                answered => ledger.settle_batch(run, before, answered),
+                answered => ledger.settle_batch(&next.batch, answered),
             }
         };
         let Err(error) = settled else {

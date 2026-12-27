@@ -43,6 +43,11 @@ pub const BATCH_DUPLICATE: &str = "batch_duplicate";
 /// The reason of a batch whose DB Command is not the one applied any more:
 /// nothing is sent until the definition is applied again.
 pub const BATCH_CONTRACT_CHANGED: &str = "db_contract_changed";
+/// The reason of a batch a user holds.
+pub const BATCH_HELD_BY_USER: &str = "batch_held_by_user";
+/// The reason of a batch kept for an earlier version of its DB Command, whose
+/// columns are not those of the applied one.
+pub const BATCH_COLUMNS_CHANGED: &str = "batch_columns_changed";
 /// The Hub refused the key: nothing is sent until one is registered anew.
 pub(super) const BATCH_KEY_REFUSED: [&str; 2] = ["db_unauthorized", "db_forbidden"];
 /// The reason of a batch refused before it was sent, for its form.

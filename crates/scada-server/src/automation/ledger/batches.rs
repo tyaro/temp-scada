@@ -15,9 +15,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::batch_decisions::{BatchDecision, BatchDecisionKind};
 use super::{
-    bad_row, finish_run, ms, now_ms, record_failed, transition, unsigned, ExecutionState, Ledger,
-    ResultWrite, RunOutcome, RUN_INTERRUPTED,
+    add_column, bad_row, finish_run, ms, now_ms, record_failed, transition, unsigned,
+    ExecutionState, Ledger, ResultWrite, RunOutcome, RUN_INTERRUPTED,
 };
 use crate::automation::batch::{BatchEntry, SentValue};
 use crate::automation::batch_db::{
@@ -47,22 +48,31 @@ pub enum BatchState {
     /// Of a server that sent before it answered the PLC: it was not
     /// recorded, and the PLC was told so.
     NotRecorded,
+    /// A user gave it up.
+    Dropped,
 }
 
 impl BatchState {
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Waiting => "waiting",
             Self::Held => "held",
             Self::Recorded => "recorded",
             Self::NotRecorded => "not_recorded",
+            Self::Dropped => "dropped",
         }
     }
 
     fn parse(text: &str) -> Option<Self> {
-        [Self::Waiting, Self::Held, Self::Recorded, Self::NotRecorded]
-            .into_iter()
-            .find(|state| state.as_str() == text)
+        [
+            Self::Waiting,
+            Self::Held,
+            Self::Recorded,
+            Self::NotRecorded,
+            Self::Dropped,
+        ]
+        .into_iter()
+        .find(|state| state.as_str() == text)
     }
 }
 
@@ -85,15 +95,21 @@ pub struct BatchRow {
     /// this server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sent_at_ms: Option<u64>,
+    /// Its answer is awaited, or not stored yet.
+    pub sending: bool,
     pub state: BatchState,
     /// How often it was tried.
     pub tries: u32,
-    /// Of the last try: another one each time.
+    /// Of the last try, another one each time; of the one that may have
+    /// recorded it, when no later one did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correlation_id: Option<String>,
     /// Why it was not recorded the last time, or is held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// What a user decided last about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<BatchDecision>,
 }
 
 /// What became of a batch to be kept.
@@ -149,7 +165,11 @@ pub(super) const TABLES: &str = "
         state TEXT NOT NULL,
         tries INTEGER NOT NULL DEFAULT 0,
         correlation_id TEXT,
-        reason TEXT
+        reason TEXT,
+        sending INTEGER NOT NULL DEFAULT 0,
+        decision TEXT,
+        decided_by TEXT,
+        decided_at_ms INTEGER
     );
     CREATE INDEX batches_open ON batches (state, hub_id, command, contract_version, seq)
         WHERE state IN ('waiting', 'held');
@@ -193,20 +213,34 @@ pub(super) fn take_over(conn: &Connection) -> rusqlite::Result<()> {
     .map(|_| ())
 }
 
-/// A server that stopped while it sent left the mark: it may have been
+/// A ledger of form 3, which knew of no user's decisions: whatever has the mark
+/// was being sent.
+pub(super) fn add_decisions(conn: &Connection) -> rusqlite::Result<()> {
+    add_column(conn, "batches", "sending", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column(conn, "batches", "decision", "TEXT")?;
+    add_column(conn, "batches", "decided_by", "TEXT")?;
+    add_column(conn, "batches", "decided_at_ms", "INTEGER")?;
+    conn.execute(
+        "UPDATE batches SET sending = 1 WHERE state = 'waiting' AND sent_at_ms IS NOT NULL",
+        [],
+    )
+    .map(|_| ())
+}
+
+/// A server that stopped while it sent did not see the answer: it may have been
 /// recorded. Not sent again by itself, as today's Hub does not allow that
 /// (banto-industrial#1711).
 pub(super) fn hold_unanswered(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE batches SET state = 'held', reason = ?1 \
-         WHERE state = 'waiting' AND sent_at_ms IS NOT NULL",
+        "UPDATE batches SET state = 'held', sending = 0, reason = ?1 \
+         WHERE state = 'waiting' AND sending = 1",
         [BATCH_ANSWER_LOST],
     )
     .map(|_| ())
 }
 
 /// One spelling of a Hub's id ([`crate::relay::same_hub_id`]).
-fn hub_key(hub_id: &str) -> String {
+pub(super) fn hub_key(hub_id: &str) -> String {
     hub_id.trim().to_ascii_lowercase()
 }
 
@@ -234,13 +268,24 @@ fn prune_ids(conn: &Connection, kept: i64) -> rusqlite::Result<usize> {
 }
 
 const BATCH_COLUMNS: &str = "b.run_id, b.command, b.contract_version, b.record_name, b.batch_id, \
-    b.column_values, b.stored_at_ms, b.sent_at_ms, b.state, b.tries, b.correlation_id, b.reason";
+    b.column_values, b.stored_at_ms, b.sent_at_ms, b.state, b.tries, b.correlation_id, b.reason, \
+    b.sending, b.decision, b.decided_by, b.decided_at_ms";
 
 fn batch_of(row: &Row<'_>) -> rusqlite::Result<Result<BatchRow, ServerError>> {
     let batch_id: String = row.get(4)?;
     let values: Option<String> = row.get(5)?;
     let state: String = row.get(8)?;
     let values = values.map(|values| serde_json::from_str(&values));
+    let decision: Option<String> = row.get(13)?;
+    let decision = match decision.map(|kind| BatchDecisionKind::parse(&kind)) {
+        Some(Some(kind)) => Some(BatchDecision {
+            kind,
+            user: row.get(14)?,
+            at_ms: unsigned(row.get(15)?),
+        }),
+        Some(None) => return Ok(Err(bad_row())),
+        None => None,
+    };
     let (Ok(batch_id), Ok(values), Some(state)) = (
         serde_json::from_str(&batch_id),
         values.transpose(),
@@ -261,6 +306,8 @@ fn batch_of(row: &Row<'_>) -> rusqlite::Result<Result<BatchRow, ServerError>> {
         tries: row.get(9)?,
         correlation_id: row.get(10)?,
         reason: row.get(11)?,
+        sending: row.get(12)?,
+        decision,
     }))
 }
 
@@ -371,8 +418,8 @@ impl Ledger {
                 ),
                 [run_id],
                 |row| {
-                    let target: Option<String> = row.get(13)?;
-                    let triggered_at_ms = unsigned(row.get(12)?);
+                    let target: Option<String> = row.get(17)?;
+                    let triggered_at_ms = unsigned(row.get(16)?);
                     Ok(batch_of(row)?.map(|batch| ToSend {
                         triggered_at_ms,
                         batch,
@@ -384,29 +431,42 @@ impl Ledger {
     }
 
     /// Notes, just before it is sent, that it may have been; `correlation_id`
-    /// names this try.
+    /// names this try. Refused when a user has decided about it since it was
+    /// read.
     pub(crate) fn note_batch_sent(
         &self,
-        run_id: &str,
+        batch: &BatchRow,
         correlation_id: &str,
     ) -> Result<(), ServerError> {
         self.keeps_changes()?;
-        self.change_waiting(
-            run_id,
-            "sent_at_ms = ?2, tries = tries + 1, correlation_id = ?3",
-            params![run_id, ms(now_ms()), correlation_id],
-        )
+        let changed = self
+            .conn()?
+            .execute(
+                "UPDATE batches SET sending = 1, sent_at_ms = ?2, tries = tries + 1, \
+                 correlation_id = ?3 \
+                 WHERE run_id = ?1 AND state = 'waiting' AND contract_version = ?4",
+                params![
+                    batch.run_id,
+                    ms(now_ms()),
+                    correlation_id,
+                    batch.contract_version
+                ],
+            )
+            .map_err(|e| record_failed(&e))?;
+        one_changed(changed, &batch.run_id)
     }
 
-    /// What the answer makes of the batch. `before` is its mark from before
-    /// this try: it is put back when this one certainly recorded nothing.
+    /// What the answer makes of the batch. `before` is the batch from before
+    /// this try: its mark, and the name of the try that left it, are put back
+    /// when this one certainly recorded nothing.
     pub(crate) fn settle_batch(
         &mut self,
-        run_id: &str,
-        before: Option<u64>,
+        before: &BatchRow,
         answered: &Answered,
     ) -> Result<(), ServerError> {
-        let before = before.map(ms);
+        let run_id = before.run_id.as_str();
+        let tried = before.sent_at_ms.and(before.correlation_id.as_deref());
+        let before = (before.sent_at_ms.map(ms), tried);
         match answered {
             Answered::Recorded => self.change_waiting(
                 run_id,
@@ -415,8 +475,8 @@ impl Ledger {
             ),
             Answered::Again(reason) => self.change_waiting(
                 run_id,
-                "sent_at_ms = ?2, reason = ?3",
-                params![run_id, before, reason],
+                "sent_at_ms = ?2, correlation_id = COALESCE(?3, correlation_id), reason = ?4",
+                params![run_id, before.0, before.1, reason],
             ),
             Answered::Held {
                 reason,
@@ -431,8 +491,9 @@ impl Ledger {
                 unknown: false,
             } => self.change_waiting(
                 run_id,
-                "state = 'held', sent_at_ms = ?2, reason = ?3",
-                params![run_id, before, reason],
+                "state = 'held', sent_at_ms = ?2, \
+                 correlation_id = COALESCE(?3, correlation_id), reason = ?4",
+                params![run_id, before.0, before.1, reason],
             ),
             Answered::Stopped(reason) => self.stop_line(run_id, before, reason),
         }
@@ -441,7 +502,7 @@ impl Ledger {
     fn stop_line(
         &mut self,
         run_id: &str,
-        before: Option<i64>,
+        before: (Option<i64>, Option<&str>),
         reason: &str,
     ) -> Result<(), ServerError> {
         let tx = self
@@ -450,9 +511,10 @@ impl Ledger {
             .map_err(|e| record_failed(&e))?;
         let stored = (|| {
             tx.execute(
-                "UPDATE batches SET sent_at_ms = ?2, reason = ?3 \
+                "UPDATE batches SET sending = 0, sent_at_ms = ?2, \
+                 correlation_id = COALESCE(?3, correlation_id), reason = ?4 \
                  WHERE run_id = ?1 AND state = 'waiting'",
-                params![run_id, before, reason],
+                params![run_id, before.0, before.1, reason],
             )?;
             tx.execute(
                 "INSERT OR REPLACE INTO batch_stops \
@@ -485,18 +547,14 @@ impl Ledger {
         let changed = self
             .conn()?
             .execute(
-                &format!("UPDATE batches SET {set} WHERE run_id = ?1 AND state = 'waiting'"),
+                &format!(
+                    "UPDATE batches SET sending = 0, {set} \
+                     WHERE run_id = ?1 AND state = 'waiting'"
+                ),
                 params,
             )
             .map_err(|e| record_failed(&e))?;
-        if changed == 1 {
-            Ok(())
-        } else {
-            Err(ServerError::new(
-                ErrorCode::InvalidRequest,
-                format!("the run {run_id} has no batch record to send"),
-            ))
-        }
+        one_changed(changed, run_id)
     }
 
     /// Whether the Hub's DB Command is not of this version any more: a new
@@ -548,6 +606,17 @@ impl Ledger {
             .optional()
             .map_err(|e| record_failed(&e))?
             .transpose()
+    }
+}
+
+fn one_changed(changed: usize, run_id: &str) -> Result<(), ServerError> {
+    if changed == 1 {
+        Ok(())
+    } else {
+        Err(ServerError::new(
+            ErrorCode::InvalidRequest,
+            format!("the run {run_id} has no batch record to send"),
+        ))
     }
 }
 
@@ -607,4 +676,4 @@ fn insert(
 
 #[cfg(test)]
 #[path = "batches_tests.rs"]
-mod tests;
+pub(super) mod tests;
