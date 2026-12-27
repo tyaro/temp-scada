@@ -198,3 +198,33 @@ fn a_registration_overtaken_by_another_change_keeps_nothing() {
     assert!(entry().is_some());
     assert_eq!(apply_batch(&app, webview, &dir)["kind"], json!("types"));
 }
+
+/// Only of the file the screen showed; what the Hub's tags say comes back.
+#[test]
+fn a_batch_record_of_the_shown_file_is_tried() {
+    let hub = block_on(MockHub::start());
+    let dir = TempDir::new();
+    let (app, webview) = app(&dir, AppMode::Editor, "editor");
+    give_reader(&app, &hub);
+    hub_seen(&webview);
+    let path = dir.0.join("plant.json");
+    std::fs::write(&path, batch_project().to_string()).unwrap();
+    let files = app.state::<ProjectFileState>();
+    let file_id = files.0.read(&path).unwrap().file_id;
+    let call = |command: &str, args: Value| invoke(&webview, command, args).unwrap();
+    let digest = call("server_automations_saved", json!({ "fileId": file_id }))["saved"]
+        ["projectDigest"]
+        .clone();
+    let attempt = |file_id: u64, digest: &Value| {
+        let id = "0199f900-0000-7000-8000-000000000001";
+        let args = json!({"fileId": file_id, "projectDigest": digest, "automationId": id});
+        call("server_automation_batch_try", args)
+    };
+    let refused = |reason: &str| json!({"kind": "refused", "reason": reason});
+    // This Hub has not all the tags.
+    let answer = attempt(file_id, &digest);
+    assert_eq!(answer["kind"], json!("rejected"));
+    assert_eq!(answer["error"]["kind"], json!("types"));
+    assert_eq!(attempt(999, &digest), refused("unknownFile"));
+    assert_eq!(attempt(file_id, &json!("other")), refused("projectChanged"));
+}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Modal } from "@banto/ui";
   import { onDestroy, untrack } from "svelte";
+  import BatchTrialSection from "./BatchTrialSection.svelte";
   import {
     APPLY_READ_TIMEOUT_MS,
     applyAnswerMessage,
@@ -248,6 +249,18 @@
     </p>
   {/if}
 </section>
+
+{#if fileId !== null && view?.saved.kind === "saved"}
+  {@const { saved } = view.saved}
+  {#key `${fileId}:${saves}:${saved.projectDigest}`}
+    <BatchTrialSection
+      attempt={port.tryBatch}
+      {fileId}
+      projectDigest={saved.projectDigest}
+      automations={saved.automations}
+    />
+  {/key}
+{/if}
 
 <Modal
   open={!!confirm}

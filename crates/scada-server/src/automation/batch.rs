@@ -120,6 +120,11 @@ impl<'a> BatchPlan<'a> {
         &self.groups
     }
 
+    /// All the tags read; those of every group more than once.
+    pub(super) fn tags(&self) -> impl Iterator<Item = &str> {
+        self.groups.iter().flatten().map(String::as_str)
+    }
+
     /// The identity and the values, from what each group was read as, in the
     /// order of [`BatchPlan::groups`].
     pub(super) fn take(
@@ -147,15 +152,9 @@ impl<'a> BatchPlan<'a> {
             values.extend(group);
         }
         let columns = self.columns.iter().map(|column| {
-            let value = match values.get(column.tag.as_str())? {
-                ReadValue::Bool(v) => WriteValue::Bool(*v),
-                ReadValue::Num(v) => WriteValue::Num(*v),
-                ReadValue::Text(v) => WriteValue::Text(v.clone()),
-                _ => return None,
-            };
             Some(BatchValue {
                 column: column.column.clone(),
-                value,
+                value: written(values.get(column.tag.as_str())?)?,
             })
         });
         let columns: Option<Vec<BatchValue>> = columns.collect();
@@ -163,12 +162,26 @@ impl<'a> BatchPlan<'a> {
     }
 }
 
+/// `None` for a kind of value this version does not know.
+pub(super) fn written(value: &ReadValue) -> Option<WriteValue> {
+    Some(match value {
+        ReadValue::Bool(v) => WriteValue::Bool(*v),
+        ReadValue::Num(v) => WriteValue::Num(*v),
+        ReadValue::Text(v) => WriteValue::Text(v.clone()),
+        _ => return None,
+    })
+}
+
 fn exact_id(value: &ReadValue) -> Option<BatchId> {
+    id_of(&written(value)?)
+}
+
+pub(super) fn id_of(value: &WriteValue) -> Option<BatchId> {
     match value {
-        ReadValue::Num(v) if v.fract() == 0.0 && v.abs() <= MAX_EXACT => {
+        WriteValue::Num(v) if v.fract() == 0.0 && v.abs() <= MAX_EXACT => {
             Some(BatchId::Int(*v as i64))
         }
-        ReadValue::Text(v) => Some(BatchId::Text(v.clone())),
+        WriteValue::Text(v) => Some(BatchId::Text(v.clone())),
         _ => None,
     }
 }
@@ -187,7 +200,7 @@ pub(super) fn read_reason(failed: GroupsFailed) -> String {
 }
 
 /// Whether the Hub answered that these tags cannot be read (so).
-fn is_of_the_tags(kind: ErrorKind) -> bool {
+pub(super) fn is_of_the_tags(kind: ErrorKind) -> bool {
     TAG_KINDS.contains(&kind)
 }
 

@@ -33,6 +33,8 @@ async function entry(page: Page, automations: unknown[]) {
       const state = {
         key: { registered: null, hubId: "hub-1", usable: false },
         keys: [],
+        tries: [],
+        trial: null,
         saved: ${project},
         digest: 1,
         status: { hubId: "hub-1", openExecutions: [], stopped: [], standingRequests: [], uncertainRuns: [] },
@@ -71,6 +73,12 @@ async function entry(page: Page, automations: unknown[]) {
           state.status.onAppliedHub = true;
           return { kind: "applied", applied: {
             revision, hubId: "hub-1", warnings: [], openExecutions: state.status.openExecutions } };
+        }
+        if (command === "server_automation_batch_try") {
+          state.tries.push(args);
+          const answer = state.trial;
+          if (answer.throws) throw answer.throws;
+          return structuredClone(answer);
         }
         if (command === "server_db_key") return structuredClone(state.key);
         if (command === "server_db_key_register") {
@@ -375,6 +383,115 @@ for (const theme of ["light", "dark"] as const)
     await submit.click();
     await save(page);
     expect(await state(page, "saved.automations[0].action.kind")).toBe("write");
+  });
+
+for (const theme of ["light", "dark"] as const)
+  test(`a saved batch record is tried before it is applied (${theme})`, async ({
+    page,
+  }) => {
+    await open(page, [
+      {
+        ...REQUEST,
+        name: "ロットの記録",
+        action: {
+          kind: "batchRecord",
+          command: "batch_log",
+          batchId: "PLC.LOT",
+          values: [
+            { column: "speed", tag: "PLC.SPEED" },
+            { column: "temp", tag: "PLC.TEMP" },
+          ],
+        },
+      },
+      {
+        ...REQUEST,
+        id: "0199f6a1-0000-7000-8000-0000000000b2",
+        name: "書込み",
+        trigger: { kind: "timer", periodMs: 1000 },
+        handshake: undefined,
+      },
+    ]);
+    await chooseTheme(page, theme);
+    const trial = screen(page).getByRole("region", {
+      name: "バッチ記録の確かめ",
+      exact: true,
+    });
+    // バッチ記録だけを並べる。
+    await expect(trial.getByRole("listitem")).toHaveCount(1);
+    const press = () =>
+      trial
+        .getByRole("button", { name: "ロットの記録 を確かめる", exact: true })
+        .click();
+    const tags = ["PLC.REQ", "PLC.LOT", "PLC.SPEED", "PLC.TEMP"];
+    const answer = (database: unknown, read: unknown) =>
+      set(
+        page,
+        `trial = ${JSON.stringify({ kind: "tried", trial: { hubId: "hub-1", database, read } })}`,
+      );
+    await answer(
+      { kind: "differs", problems: ["計測値「temp」はありません"] },
+      {
+        kind: "read",
+        groups: [{ tags, problem: "read_not_one_request" }],
+        batchId: { tag: "PLC.LOT" },
+        values: [{ tag: "PLC.SPEED" }, { tag: "PLC.TEMP" }],
+      },
+    );
+    await press();
+    await expect(trial).toContainText("このままでは適用できません");
+    await expect(trial).toContainText("計測値「temp」はありません");
+    await expect(trial).toContainText("1 回の要求にまとまりません");
+    await trial.getByText("1 回目のタグ（4 件）").click();
+    await expect(trial).toContainText("PLC.REQ、PLC.LOT、PLC.SPEED、PLC.TEMP");
+    expect(await state(page, "tries")).toEqual([
+      { fileId: 7, projectDigest: "digest-1", automationId: ID },
+    ]);
+    await trial.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: test.info().outputPath(`batch-trial-bad-${theme}.png`),
+    });
+
+    await answer(
+      { kind: "fits", contractVersion: "v-1", recordName: "line_a" },
+      {
+        kind: "read",
+        groups: [{ tags }],
+        batchId: { tag: "PLC.LOT", value: 42, fits: true },
+        values: [
+          { tag: "PLC.SPEED", value: 1.5, fits: true },
+          { tag: "PLC.TEMP", value: 1e300, fits: false },
+        ],
+      },
+    );
+    await press();
+    await expect(trial).toContainText("記録の名前 line_a・版 v-1");
+    await expect(trial).toContainText("すべてのタグを読めました");
+    await expect(trial).not.toContainText("このままでは適用できません");
+    await expect(trial.locator("[data-batch-trial-misfits]")).toContainText(
+      "temp",
+    );
+    await trial.getByText("読んだ値（2 列）").click();
+    const row = trial.getByRole("row", { name: /PLC.LOT/ });
+    await expect(row).toContainText("42");
+    await expect(trial.getByRole("row", { name: /PLC.TEMP/ })).toContainText(
+      "列に入りません",
+    );
+    await trial.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: test.info().outputPath(`batch-trial-good-${theme}.png`),
+    });
+
+    await answer(null, null);
+    await set(page, 'trial = { throws: "forbidden" }');
+    await press();
+    await expect(trial).toContainText("管理者だけ");
+    // 保存し直したら、前の結果を今の定義の結果として残さない。
+    await table(page)
+      .getByRole("checkbox", { name: "ロットの記録 を有効にする" })
+      .uncheck();
+    await save(page);
+    await expect(trial.locator("[data-batch-trial]")).toHaveCount(0);
+    expect(await state(page, "applies.length")).toBe(0);
   });
 
 test("refusals are told apart from a lost answer, and nothing is sent again by itself", async ({

@@ -109,6 +109,10 @@ fn changing_the_server_settings_needs_an_admin_in_operation() {
             "server_automations_apply",
             json!({"fileId": 1, "projectDigest": "d", "revision": 0, "hubId": "h"}),
         ),
+        (
+            "server_automation_batch_try",
+            json!({"fileId": 1, "projectDigest": "d", "automationId": ID}),
+        ),
         ("server_automation_stop", json!({"automationId": ID})),
         (
             "server_automation_resume",

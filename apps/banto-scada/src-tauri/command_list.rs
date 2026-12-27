@@ -61,6 +61,7 @@ pub const EDITOR_ONLY: &[&str] = &[
     "server_tagout_restore",
     "server_automations_saved",
     "server_automations_apply",
+    "server_automation_batch_try",
     "server_db_key",
     "server_db_key_register",
     "server_db_key_delete",

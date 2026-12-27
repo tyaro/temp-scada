@@ -17,7 +17,7 @@ use banto_tagclient::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::batch::{BatchEntry, BatchId, BatchValue, SentValue, MAX_EXACT};
+use super::batch::{id_of, BatchEntry, BatchId, BatchValue, SentValue, MAX_EXACT};
 use super::definition::{Action, Automation, BatchColumn};
 use super::ledger::RunOutcome;
 use crate::error::ErrorCode;
@@ -305,18 +305,18 @@ fn decimal(v: f64, precision: u32, scale: u32) -> Option<String> {
 
 impl BatchTarget {
     /// Checks one automation's columns against the schema and the tags'
-    /// types. The refusal is told to the user as it is.
+    /// types. All that does not fit is told to the user as it is.
     fn of(
         schema: &DbCommandSchema,
         batch_id: &str,
         columns: &[BatchColumn],
         tags: &HashMap<String, String>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Vec<String>> {
         let command = &schema.name;
         if !schema.operations.iter().any(|o| o == "execute") {
-            return Err(format!(
+            return Err(vec![format!(
                 "DB 操作専用キーに、DB Command「{command}」へ登録する許可がありません"
-            ));
+            )]);
         }
         let typed = |field: &DbCommandField, tag: &str, what: &str| {
             let tag_type = tags.get(tag).map(String::as_str).unwrap_or_default();
@@ -333,23 +333,30 @@ impl BatchTarget {
             column,
             tag: tags.get(tag).cloned().unwrap_or_default(),
         };
-        let id = fit(typed(&schema.batch_id, batch_id, "バッチの識別")?, batch_id);
+        let mut problems = Vec::new();
+        let id = typed(&schema.batch_id, batch_id, "バッチの識別");
+        let id = id.map(|column| fit(column, batch_id));
+        let id = id.map_err(|problem| problems.push(problem)).ok();
         let fields: HashMap<&str, &DbCommandField> = schema
             .values
             .iter()
             .filter_map(|field| Some((field.name.as_deref()?, field)))
             .collect();
-        let values = columns
-            .iter()
-            .map(|column| {
+        let mut values = Vec::with_capacity(columns.len());
+        for column in columns {
+            let checked = (|| {
                 let name = column.column.as_str();
                 let field = fields.get(name).ok_or_else(|| {
                     format!("DB Command「{command}」に、計測値「{name}」はありません")
                 })?;
                 let column_type = typed(field, &column.tag, &format!("計測値「{name}」"))?;
-                Ok(fit(column_type, &column.tag))
-            })
-            .collect::<Result<_, String>>()?;
+                Ok::<_, String>(fit(column_type, &column.tag))
+            })();
+            match checked {
+                Ok(fit) => values.push(fit),
+                Err(problem) => problems.push(problem),
+            }
+        }
         // The Hub takes no record with a value missing, not even a null one.
         let given: BTreeSet<&str> = columns.iter().map(|c| c.column.as_str()).collect();
         let missing: Vec<&str> = schema
@@ -359,17 +366,31 @@ impl BatchTarget {
             .filter(|name| !given.contains(name))
             .collect();
         if !missing.is_empty() {
-            return Err(format!(
+            problems.push(format!(
                 "DB Command「{command}」の計測値に、タグの割り当てがありません: {}",
                 missing.join(", ")
             ));
         }
+        let Some(id) = id.filter(|_| problems.is_empty()) else {
+            return Err(problems);
+        };
         Ok(Self {
             contract_version: schema.contract_version.clone(),
             record_name: schema.record_name.clone(),
             batch_id: id,
             values,
         })
+    }
+
+    /// Whether the identity's column holds what its tag was read as.
+    pub(super) fn takes_id(&self, value: &WriteValue) -> bool {
+        id_of(value).is_some_and(|id| self.batch_id.column.batch_id(&id).is_some())
+    }
+
+    /// Whether the column at `at` of the definition holds this value.
+    pub(super) fn takes(&self, at: usize, value: &WriteValue) -> bool {
+        let fit = self.values.get(at);
+        fit.is_some_and(|fit| fit.value(value).is_some())
     }
 
     /// Whether the tags are still of the types the columns were checked
@@ -463,7 +484,7 @@ pub(super) async fn targets(
             continue;
         };
         if !same_hub_id(recorder.hub_id(), hub_id) {
-            return Err("DB 操作専用キーが、つながっている Hub のものではありません".into());
+            return Err(OTHER_HUBS_KEY.into());
         }
         if !schemas.contains_key(command.as_str()) {
             let schema = recorder.schema(command).await;
@@ -471,11 +492,37 @@ pub(super) async fn targets(
             schemas.insert(command, schema);
         }
         let target = BatchTarget::of(&schemas[command.as_str()], batch_id, values, tags)
-            .map_err(|message| format!("{message}（処理「{}」）", automation.name))?;
+            .map_err(|problems| format!("{}（処理「{}」）", problems[0], automation.name))?;
         targets.insert(automation.id.clone(), target);
     }
     Ok(targets)
 }
+
+/// The DB Command of one batch record beside its columns and tags, asked of
+/// the Hub now: all that differs is told to the user as it is.
+pub(super) async fn compare(
+    recorder: &dyn BatchRecorder,
+    hub_id: &str,
+    automation: &Automation,
+    tags: &HashMap<String, String>,
+) -> Result<BatchTarget, Vec<String>> {
+    let Action::BatchRecord {
+        command,
+        batch_id,
+        values,
+    } = &automation.action
+    else {
+        return Err(Vec::new());
+    };
+    if !same_hub_id(recorder.hub_id(), hub_id) {
+        return Err(vec![OTHER_HUBS_KEY.into()]);
+    }
+    let schema = recorder.schema(command).await;
+    let schema = schema.map_err(|kind| vec![not_read(command, kind)])?;
+    BatchTarget::of(&schema, batch_id, values, tags)
+}
+
+const OTHER_HUBS_KEY: &str = "DB 操作専用キーが、つながっている Hub のものではありません";
 
 fn not_read(command: &str, kind: ErrorKind) -> String {
     match kind {

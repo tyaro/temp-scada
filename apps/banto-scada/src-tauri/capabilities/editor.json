@@ -102,6 +102,7 @@
     "allow-server-tagout-restore",
     "allow-server-automations-saved",
     "allow-server-automations-apply",
+    "allow-server-automation-batch-try",
     "allow-server-db-key",
     "allow-server-db-key-register",
     "allow-server-db-key-delete",
