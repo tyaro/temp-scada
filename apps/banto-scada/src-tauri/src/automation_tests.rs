@@ -333,6 +333,10 @@ fn the_saved_automations_are_applied_stopped_and_resumed_by_name() {
         call("server_automation_runs", json!({"limit": 10})),
         Ok(json!([]))
     );
+    assert_eq!(
+        call("server_automation_batch", json!({"runId": ID})),
+        Ok(Value::Null)
+    );
 
     // Not a Project, and no file.
     std::fs::write(&path, b"{}").unwrap();
@@ -384,6 +388,7 @@ fn the_runtime_stops_and_resumes_and_a_shared_terminal_has_no_automations() {
     for (command, args) in [
         ("server_automations", json!({})),
         ("server_automation_runs", json!({"limit": 1})),
+        ("server_automation_batch", json!({"runId": ID})),
         ("server_automation_stop", json!({"automationId": ID})),
         (
             "server_automation_resume",

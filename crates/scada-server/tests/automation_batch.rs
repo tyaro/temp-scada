@@ -505,7 +505,7 @@ async fn a_request_lost_while_reading_is_not_recorded() {
         let (run, batch) = last(&core);
         assert_eq!(run.reason.as_deref(), Some(reason));
         let batch = batch.expect("stored");
-        assert_eq!(batch.sent_at_ms, None);
+        assert_eq!((batch.sent_at_ms, run.batch_sent), (None, Some(false)));
         assert_eq!(batch.values.map(|v| v.len()), Some(COLUMNS));
         assert!(plant.entries().is_empty());
         assert!(plant.writes().is_empty());
@@ -784,7 +784,16 @@ async fn a_server_stopped_while_recording_does_not_send_again() {
     let (run, batch) = last(&core);
     assert_eq!(run.outcome, RunOutcome::Uncertain);
     assert_eq!(run.reason.as_deref(), Some(RUN_INTERRUPTED));
-    // To compare with the database.
+    // To compare with the database, and to name to the Hub.
+    assert_eq!(run.batch_sent, Some(true));
+    assert_eq!(
+        core.open_automation_executions().unwrap()[0].batch_sent,
+        Some(true)
+    );
+    let shown = core.automation_batch_shown(&run.id).unwrap().unwrap();
+    assert_eq!(shown.source_id, core.service_id().to_string());
+    assert_eq!((&shown.run, Some(&shown.batch)), (&run, batch.as_ref()));
+    assert_eq!(core.automation_batch_shown("other").unwrap(), None);
     let batch = batch.expect("stored");
     assert!(batch.sent_at_ms.is_some());
     assert_eq!(batch.values.map(|v| v.len()), Some(COLUMNS));

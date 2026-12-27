@@ -57,7 +57,7 @@ pub use automation::ledger::{
     ResultWrite, RunOutcome, RunRecord, StoppedAutomation, AUTOMATION_DB, MAX_AUTOMATION_RUN_ROWS,
     RUN_INTERRUPTED, START_WINDOW_MS,
 };
-pub use automation::status::{AutomationStatus, StandingReason, StandingRequest};
+pub use automation::status::{AutomationBatch, AutomationStatus, StandingReason, StandingRequest};
 pub use automation::trial::{
     BatchComparison, BatchTrial, BatchTrialGroup, BatchTrialRead, BatchTrialValue,
 };

@@ -228,6 +228,10 @@ pub struct OpenExecution {
     /// How often the result was put off before it was sent.
     #[serde(default)]
     pub put_off: u32,
+    /// Of a batch record that stored what it was to send (§4.5): whether it was
+    /// marked as sent. `false`: certainly not sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_sent: Option<bool>,
 }
 
 /// What a batch record sent, or was about to (§4.5).
@@ -318,6 +322,10 @@ pub struct RunRecord {
     /// When its request was found still on after `requestOffTimeoutMs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_late_at_ms: Option<u64>,
+    /// Of a batch record that stored what it was to send (§4.5): whether it was
+    /// marked as sent. `false`: certainly not sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_sent: Option<bool>,
 }
 
 /// What a run starts with.
@@ -634,6 +642,7 @@ impl Ledger {
             request_lost_at_ms: None,
             code_accepted: false,
             put_off: 0,
+            batch_sent: None,
         })
     }
 
@@ -1062,6 +1071,21 @@ impl Ledger {
         rows.into_iter().collect()
     }
 
+    /// The run and what its batch record sent, or was about to, at one
+    /// moment; `None` when it made no record or is not kept any more.
+    pub(crate) fn batch_of_run(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<(RunRecord, BatchRow)>, ServerError> {
+        let run = self
+            .conn()?
+            .query_row(&format!("{RUN_COLUMNS} WHERE id = ?1"), [run_id], run_of)
+            .optional()
+            .map_err(|e| record_failed(&e))?
+            .transpose()?;
+        Ok(run.zip(self.batch(run_id)?))
+    }
+
     /// The last run of the automation whose writes are not known, unless a
     /// later one succeeded.
     pub(crate) fn unresolved_run(
@@ -1260,7 +1284,8 @@ impl Ledger {
 
 const EXECUTION_COLUMNS: &str = "SELECT request_tag, run_id, automation_id, automation_name, \
     revision, hub_id, done_tag, ng_tag, error_code_tag, state, result_write, started_at_ms, \
-    updated_at_ms, reason, request_late_at_ms, request_fell_at_ms, code_accepted, put_off, request_lost_at_ms \
+    updated_at_ms, reason, request_late_at_ms, request_fell_at_ms, code_accepted, put_off, request_lost_at_ms, \
+    (SELECT sent_at_ms IS NOT NULL FROM batches WHERE batches.run_id = executions.run_id) \
     FROM executions";
 
 fn execution_of(row: &Row<'_>) -> rusqlite::Result<Result<OpenExecution, ServerError>> {
@@ -1294,6 +1319,7 @@ fn execution_of(row: &Row<'_>) -> rusqlite::Result<Result<OpenExecution, ServerE
         code_accepted: row.get(16)?,
         put_off: row.get(17)?,
         request_lost_at_ms: row.get::<_, Option<i64>>(18)?.map(unsigned),
+        batch_sent: row.get(19)?,
     }))
 }
 
@@ -1301,7 +1327,8 @@ fn execution_of(row: &Row<'_>) -> rusqlite::Result<Result<OpenExecution, ServerE
 const RUN_COLUMNS: &str =
     "SELECT seq, id, automation_id, automation_name, revision, trigger_value, \
      triggered_at_ms, outcome, writes, correlation_id, reason, finished_at_ms, \
-     close_note, request_late_at_ms FROM runs";
+     close_note, request_late_at_ms, \
+     (SELECT sent_at_ms IS NOT NULL FROM batches WHERE batches.run_id = runs.id) FROM runs";
 
 /// The runs that say whether an unknown write is still unresolved; the
 /// condition of the index `runs_results` too.
@@ -1331,6 +1358,7 @@ fn run_of(row: &Row<'_>) -> rusqlite::Result<Result<RunRecord, ServerError>> {
         finished_at_ms: row.get::<_, Option<i64>>(11)?.map(unsigned),
         close_note,
         request_late_at_ms: row.get::<_, Option<i64>>(13)?.map(unsigned),
+        batch_sent: row.get(14)?,
     }))
 }
 

@@ -742,6 +742,7 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             tagout::server_tagout_restore,
             automation::server_automations,
             automation::server_automation_runs,
+            automation::server_automation_batch,
             automation::server_automation_stop,
             automation::server_automation_resume,
             automation::server_automation_cleanup_retry,

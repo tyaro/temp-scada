@@ -556,6 +556,20 @@ impl ServerCore {
         self.shared.automation.lock().batch(run_id)
     }
 
+    /// [`Self::automation_batch`] with its run and the name of this server
+    /// for the Hub, as the screens show it (S10b B4-3).
+    pub fn automation_batch_shown(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<crate::AutomationBatch>, ServerError> {
+        let kept = self.shared.automation.lock().batch_of_run(run_id)?;
+        Ok(kept.map(|(run, batch)| crate::AutomationBatch {
+            source_id: self.service_id().to_string(),
+            run,
+            batch,
+        }))
+    }
+
     /// The stopped automations (§4.10).
     pub fn stopped_automations(&self) -> Result<Vec<StoppedAutomation>, ServerError> {
         self.shared.automation.lock().stopped()

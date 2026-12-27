@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from "svelte";
   import { Modal } from "@banto/ui";
+  import AutomationBatchDetail from "./AutomationBatchDetail.svelte";
   import {
     AUTOMATION_RUNS_SHOWN,
     automationErrorText,
@@ -76,6 +77,19 @@
   });
   onDestroy(() => runsReader.cancel());
 
+  /** 開いているバッチ記録の控えと、開いた釦。 */
+  let batch = $state.raw<{
+    runId: string;
+    name: string;
+    from: HTMLElement;
+  } | null>(null);
+  async function closeBatch() {
+    const from = batch?.from;
+    batch = null;
+    await tick();
+    if (from?.isConnected) from.focus();
+  }
+
   /** 確かめている操作。押した釦の場所（`at`）にだけ出す。 */
   let asking = $state.raw<{ change: AutomationChange; at: string } | null>(
     null,
@@ -91,6 +105,7 @@
       shown += 1;
       asking = null;
       message = null;
+      batch = null;
     });
   });
 
@@ -148,6 +163,15 @@
       >{changeText(change).open}</button
     >
   {/if}
+{/snippet}
+
+{#snippet batchButton(runId: string, name: string, label: string)}
+  <button
+    type="button"
+    onclick={(event) => (batch = { runId, name, from: event.currentTarget })}
+    aria-label={`${name}: ${label}`}
+    data-automation-batch-open={runId}>{label}</button
+  >
 {/snippet}
 
 {#snippet confirm(change: AutomationChange)}
@@ -213,6 +237,13 @@
                       >{/if}
                   </div>
                   {#if action}{@render changeButton(action, issue.key)}{/if}
+                  {#if issue.batch}
+                    {@render batchButton(
+                      issue.batch.runId,
+                      issue.name,
+                      issue.batch.sent ? "調べ方" : "バッチの内容",
+                    )}
+                  {/if}
                 </div>
                 {#if asking?.at === issue.key}
                   {@render confirm(asking.change)}
@@ -224,6 +255,18 @@
           <p data-automation-no-issue>ありません。</p>
         {/if}
       </section>
+
+      {#if batch}
+        {#key batch.runId}
+          <AutomationBatchDetail
+            {host}
+            runId={batch.runId}
+            name={batch.name}
+            {snapshot}
+            onclose={() => void closeBatch()}
+          />
+        {/key}
+      {/if}
 
       <section>
         <h3>適用中の処理</h3>
@@ -292,6 +335,9 @@
                   <th scope="col">結果</th>
                   <th scope="col">書いた件数</th>
                   <th scope="col">終えた時刻</th>
+                  <th scope="col"
+                    ><span class="visually-hidden">バッチの記録</span></th
+                  >
                 </tr>
               </thead>
               <tbody>
@@ -311,9 +357,16 @@
                         ? ""
                         : timeText(run.finishedAtMs)}</td
                     >
+                    <td
+                      >{#if run.batchSent !== undefined}{@render batchButton(
+                          run.id,
+                          run.automationName,
+                          "バッチの内容",
+                        )}{/if}</td
+                    >
                   </tr>
                 {:else}
-                  <tr><td colspan="6">まだありません。</td></tr>
+                  <tr><td colspan="7">まだありません。</td></tr>
                 {/each}
               </tbody>
             </table>

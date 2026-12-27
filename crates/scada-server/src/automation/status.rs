@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::apply::connected_hub;
 use super::definition::Definition;
 use super::engine::on_hub;
-use super::ledger::{AppliedDefinition, OpenExecution, RunRecord, StoppedAutomation};
+use super::ledger::{AppliedDefinition, BatchRow, OpenExecution, RunRecord, StoppedAutomation};
 use crate::core::Shared;
 use crate::error::ServerError;
 use crate::values;
@@ -35,6 +35,17 @@ pub struct AutomationStatus {
     /// Of each applied automation, the last run whose writes are not known,
     /// until a later run of it succeeds (§4.1).
     pub uncertain_runs: Vec<RunRecord>,
+}
+
+/// A run's batch record, to look into in the Hub and its database (§4.5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationBatch {
+    /// This server as the Hub's investigations name it (`sourceId`); the
+    /// run's id is the `correlationId`.
+    pub source_id: String,
+    pub run: RunRecord,
+    pub batch: BatchRow,
 }
 
 /// A handshake's request that is on and not taken.
