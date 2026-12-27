@@ -949,6 +949,44 @@ async fn a_refusal_from_before_stops_nothing() {
     }
 }
 
+/// The mark that a batch is sent must stay over a power failure: none is sent,
+/// also of those kept before, while the ledger cannot promise that.
+#[tokio::test(start_paused = true)]
+async fn a_batch_kept_before_waits_for_a_ledger_that_keeps_its_mark() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    plant.fails("busy");
+    plant.ask(1).await;
+    core.stop();
+    plant.entries();
+    plant.answers(DbExecuteOutcome::Success);
+    // Someone else holds it in another journal mode.
+    let db = rusqlite::Connection::open(profile.path().join(AUTOMATION_DB)).unwrap();
+    let mode = |mode: &str| {
+        db.query_row(&format!("PRAGMA journal_mode = {mode}"), [], |row| {
+            row.get::<_, String>(0)
+        })
+    };
+    assert_eq!(mode("WAL").unwrap(), "wal");
+    db.query_row("SELECT COUNT(*) FROM runs", [], |row| row.get::<_, i64>(0))
+        .unwrap();
+
+    let core = plant.start(&profile);
+    resubscribed().await;
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert!(plant.entries().is_empty());
+    let waits = batch(&core, 0);
+    assert_eq!((waits.state, waits.sent_at_ms), (BatchState::Waiting, None));
+    assert_eq!(plant.ask(2).await, ["ERR=1", "NG=1"]);
+    core.stop();
+
+    drop(db);
+    let core = plant.start(&profile);
+    resubscribed().await;
+    assert_eq!(plant.entries().len(), 1);
+    assert_eq!(batch(&core, 1).state, BatchState::Recorded);
+}
+
 struct Lease(Arc<AtomicBool>);
 
 impl ExecutionLease for Lease {

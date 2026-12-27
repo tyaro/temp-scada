@@ -265,6 +265,18 @@ fn batch_of(row: &Row<'_>) -> rusqlite::Result<Result<BatchRow, ServerError>> {
 }
 
 impl Ledger {
+    /// Refuses when a power failure may take a change back: `done` may then be
+    /// told for a batch that is gone, or one sent twice whose mark is.
+    fn keeps_changes(&self) -> Result<(), ServerError> {
+        if self.durable {
+            return Ok(());
+        }
+        Err(ServerError::new(
+            ErrorCode::RecordFailed,
+            "the automation ledger does not keep its changes over a power failure",
+        ))
+    }
+
     /// Keeps a batch and ends its run with `done` still to be told, in one
     /// change; at most `limit` are kept that are not done with. One of the same
     /// identity and values as before is not kept again. When it is refused
@@ -276,12 +288,7 @@ impl Ledger {
         entry: &BatchEntry,
         limit: i64,
     ) -> Result<Kept, ServerError> {
-        if !self.durable {
-            return Err(ServerError::new(
-                ErrorCode::RecordFailed,
-                "the automation ledger does not keep its changes over a power failure",
-            ));
-        }
+        self.keeps_changes()?;
         let hub_id = hub_key(hub_id);
         let id = id_key(&entry.batch_id);
         let hash = values_hash(&entry.values)?;
@@ -383,6 +390,7 @@ impl Ledger {
         run_id: &str,
         correlation_id: &str,
     ) -> Result<(), ServerError> {
+        self.keeps_changes()?;
         self.change_waiting(
             run_id,
             "sent_at_ms = ?2, tries = tries + 1, correlation_id = ?3",

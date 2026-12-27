@@ -75,6 +75,9 @@ describe("バッチ記録の控え", () => {
     expect(text("recorded", undefined, 2)).toContain("DB に記録しました");
     expect(text("waiting")).toContain("まだ記録していません");
     expect(text("waiting", "db_busy")).toContain("まだ記録していません");
+    // 送った後は、答えを台帳に書くまで、DB に行があることもある。
+    expect(text("waiting", "db_busy", 2)).toContain("まだ確定していません");
+    expect(text("waiting", "db_busy", 2)).not.toContain("記録していません");
     expect(text("held", "batch_duplicate")).toContain("DB にある値とは違う");
     expect(text("held", "db_invalid_request")).toContain("保留");
     expect(text("held", "batch_answer_lost", 2)).toContain("分かりません");

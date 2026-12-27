@@ -369,7 +369,8 @@ pub struct StoppedAutomation {
 pub(crate) struct Ledger {
     conn: Option<Connection>,
     /// A change stored stays over a power failure: without it no batch is
-    /// kept, as the PLC would be told that one is.
+    /// kept, as the PLC would be told that one is, nor sent, as its mark may
+    /// be lost.
     durable: bool,
     /// Why the ledger cannot be used, when it cannot.
     unavailable: Option<String>,

@@ -61,6 +61,9 @@ export function uncertainBatchText(
 export function batchResultText({ batch }: AutomationBatch): string {
   switch (batch.state) {
     case "waiting":
+      // 印は送る直前に付き、答えを台帳に書けたら消えるか状態が変わる。
+      if (batch.sentAtMs !== undefined)
+        return "DB へ送っています。記録されたかはまだ確定していません。";
       return "server が控えました。DB にはまだ記録していません。順番に送ります。";
     case "recorded":
       return "DB に記録しました。値は DB にあるため、server の控えは消しています。";
