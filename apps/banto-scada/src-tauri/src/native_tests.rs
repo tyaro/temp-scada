@@ -203,6 +203,11 @@ async fn take_write(stream: &mut TcpStream, writes: &HubWrites) {
     reply(stream, &json!({"audit_id": 42})).await;
 }
 
+/// The key of the DB Commands [`MockHub`] takes.
+pub(crate) fn db_key() -> String {
+    format!("bdb_{}", "5e".repeat(32))
+}
+
 pub(crate) struct MockHub {
     pub(crate) url: String,
     sockets: mpsc::UnboundedReceiver<WebSocketStream<TcpStream>>,
@@ -248,7 +253,16 @@ impl MockHub {
                             break String::from_utf8_lossy(&peek[..end]).into_owned();
                         }
                     };
-                    if first_line.starts_with("POST /api/v1/values/") {
+                    if first_line.starts_with("GET /api/v1/db-commands ") {
+                        let head = request_head(&mut stream).await.to_lowercase();
+                        if head.contains(&format!("authorization: bearer {}\r\n", db_key())) {
+                            let one = json!({"name": "batch_log", "contractVersion": "v-1"});
+                            reply(&mut stream, &json!([one])).await;
+                        } else {
+                            let body = json!({"code": "unauthorized"});
+                            reply_status(&mut stream, "401 Unauthorized", &body).await;
+                        }
+                    } else if first_line.starts_with("POST /api/v1/values/") {
                         take_write(&mut stream, &taken).await;
                     } else if first_line.starts_with("GET /api/v1/status ") {
                         // The server's Hub watch (PR-R3): the write contract

@@ -122,6 +122,12 @@ impl AutomationSide {
         recorder.clone()
     }
 
+    /// Whether `recorder` is still the one to record with.
+    pub(crate) fn records_with(&self, recorder: &Arc<dyn BatchRecorder>) -> bool {
+        self.recorder()
+            .is_some_and(|now| Arc::ptr_eq(&now, recorder))
+    }
+
     pub(crate) fn set_recorder(&self, recorder: Option<Arc<dyn BatchRecorder>>) {
         *self.recorder.lock().unwrap_or_else(|e| e.into_inner()) = recorder;
     }

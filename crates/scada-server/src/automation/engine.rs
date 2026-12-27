@@ -42,7 +42,9 @@ use tokio::time::Instant;
 
 use self::handshake::{Open, StepEnd, Watching};
 use super::batch::{self, BatchPlan};
-use super::batch_db::{self, BATCH_CONTRACT_CHANGED, BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT};
+use super::batch_db::{
+    self, BATCH_CONTRACT_CHANGED, BATCH_NO_KEY, BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT,
+};
 use super::definition::{Action, Automation, BatchColumn, Constant, Definition, Source, Trigger};
 use super::ledger::{
     now_ms, NewRun, OpenExecution, RunOutcome, StoppedAutomation, RUN_INTERRUPTED,
@@ -863,7 +865,7 @@ impl Run {
     ) -> Result<Ending, String> {
         let internal = || ErrorCode::Internal.as_str().to_owned();
         let side = &self.shared.automation;
-        let recorder = side.recorder().ok_or(UNSUPPORTED_ACTION)?;
+        let recorder = side.recorder().ok_or(BATCH_NO_KEY)?;
         let target = self.definition.batch_targets.get(&self.automation);
         let target = target.ok_or(UNSUPPORTED_ACTION)?;
         if !same_hub_id(recorder.hub_id(), &self.definition.hub_id) {
@@ -931,6 +933,9 @@ impl Run {
             }
             if !side.may_execute() {
                 return Err(NOT_EXECUTING.to_owned());
+            }
+            if !side.records_with(&recorder) {
+                return Err(BATCH_NO_KEY.to_owned());
             }
             Ok(())
         };

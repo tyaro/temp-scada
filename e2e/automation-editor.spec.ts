@@ -29,7 +29,10 @@ async function entry(page: Page, automations: unknown[]) {
     });
     const injected = `
       const { automationApplyPort } = await import("/src/native/automation/automation-apply.ts");
+      const { dbKeyPort } = await import("/src/native/automation/db-key.ts");
       const state = {
+        key: { registered: null, hubId: "hub-1", usable: false },
+        keys: [],
         saved: ${project},
         digest: 1,
         status: { hubId: "hub-1", openExecutions: [], stopped: [], standingRequests: [], uncertainRuns: [] },
@@ -69,6 +72,17 @@ async function entry(page: Page, automations: unknown[]) {
           return { kind: "applied", applied: {
             revision, hubId: "hub-1", warnings: [], openExecutions: state.status.openExecutions } };
         }
+        if (command === "server_db_key") return structuredClone(state.key);
+        if (command === "server_db_key_register") {
+          state.keys.push(args.secret);
+          if (args.secret !== "bdb_good") throw "db_key_refused";
+          state.key = { registered: { endpoint: "http://127.0.0.1:8722", hubId: "hub-1" }, hubId: "hub-1", usable: true };
+          return { status: structuredClone(state.key), commands: ["batch_log"] };
+        }
+        if (command === "server_db_key_delete") {
+          state.key = { registered: null, hubId: "hub-1", usable: false };
+          return structuredClone(state.key);
+        }
         throw new Error("unexpected " + command);
       };
       const projectFileService = {
@@ -81,6 +95,7 @@ async function entry(page: Page, automations: unknown[]) {
           return { fileId: 7, fileName: "process.json" };
         },
         automations: automationApplyPort(invoke),
+        dbKey: dbKeyPort(invoke),
       };
       window.__automations = state;
       mount(App, {target: document.getElementById("app"), props: { projectFileService }});`;
@@ -227,6 +242,74 @@ for (const theme of ["light", "dark"] as const)
     await save(page);
     await applyButton(page).click();
     await expect(confirm(page)).toContainText("有効な処理はありません");
+  });
+
+for (const theme of ["light", "dark"] as const)
+  test(`the key of the DB Commands is registered and deleted, and a batch record is applied again (${theme})`, async ({
+    page,
+  }) => {
+    await open(page, [
+      {
+        ...REQUEST,
+        action: {
+          kind: "batchRecord",
+          command: "batch_log",
+          batchId: "PLC.LOT",
+          values: [{ column: "a", tag: "PLC.A" }],
+        },
+      },
+    ]);
+    await chooseTheme(page, theme);
+    const keys = screen(page).getByRole("region", {
+      name: "DB 操作専用キー",
+      exact: true,
+    });
+    const status = keys.locator("[data-db-key-status]");
+    const answer = keys.locator("[data-db-key-message]");
+    const input = keys.getByLabel("DB 操作専用キー", { exact: true });
+    const press = (name: string) =>
+      keys.getByRole("button", { name, exact: true }).click();
+    await expect(status).toContainText("未登録");
+    await input.fill("bdb_good");
+    await press("登録");
+    await expect(answer).toContainText("batch_log");
+    await expect(status).toContainText("今の Hub で使えます");
+    await expect(input).toHaveValue("");
+
+    // 断られた鍵は、欄に残らず、前の鍵を置き換えない。
+    await input.fill("bdb_other");
+    await press("登録し直す");
+    await expect(answer).toContainText("前に登録した鍵は、そのまま残ります");
+    await expect(input).toHaveValue("");
+    await expect(status).toContainText("今の Hub で使えます");
+    expect(await state(page, "keys")).toEqual(["bdb_good", "bdb_other"]);
+
+    // 同じ処理でも、DB Command の版を取り直すために適用し直せる。
+    const again = confirm(page).locator("[data-automation-confirm-again]");
+    for (const revision of [1, 2]) {
+      await applyButton(page).click();
+      await expect(again).toHaveCount(revision - 1);
+      if (revision === 2)
+        await page.screenshot({
+          path: test.info().outputPath(`batch-again-${theme}.png`),
+        });
+      await confirm(page)
+        .getByRole("button", { name: "適用", exact: true })
+        .click();
+      await expect(message(page)).toHaveText(`版 ${revision} を適用しました。`);
+      await expect(comparison(page)).toHaveText("同じ");
+    }
+
+    await press("削除");
+    await keys.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: test.info().outputPath(`db-key-${theme}.png`),
+    });
+    await press("キャンセル");
+    await expect(status).toContainText("今の Hub で使えます");
+    await press("削除");
+    await press("削除する");
+    await expect(status).toContainText("未登録");
   });
 
 test("refusals are told apart from a lost answer, and nothing is sent again by itself", async ({

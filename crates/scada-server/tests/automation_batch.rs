@@ -17,9 +17,8 @@ use scada_server::{
     AutomationApplyError, BatchFuture, BatchRecorder, BatchRow, ExecutionLease, ExecutionState,
     HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter, MaySend, ReadTogetherError,
     RunOutcome, RunRecord, ServerCore, WriteValue, AUTOMATION_DB, BATCH_ANSWER_LOST,
-    BATCH_CONTRACT_CHANGED, BATCH_DUPLICATE, BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT,
+    BATCH_CONTRACT_CHANGED, BATCH_DUPLICATE, BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT, BATCH_NO_KEY,
     BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT, HUB_SETTINGS_CHANGED, RUN_INTERRUPTED,
-    UNSUPPORTED_ACTION,
 };
 use serde_json::{json, Value};
 use support::reader::{catalog_json, status_json, MockReader};
@@ -799,6 +798,74 @@ async fn without_a_recorder_nothing_is_applied_nor_read() {
     // The one applied before.
     plant.set("REQ", 1.0).await;
     assert_eq!(plant.reads(), 0);
-    assert_eq!(last(&core).0.reason.as_deref(), Some(UNSUPPORTED_ACTION));
-    assert_eq!(plant.writes(), ["ERR=3", "NG=1"]);
+    assert_eq!(last(&core).0.reason.as_deref(), Some(BATCH_NO_KEY));
+    assert_eq!(plant.writes(), ["ERR=5", "NG=1"]);
+}
+
+/// The key deleted (or registered anew) while the batch waits to be sent.
+#[tokio::test(start_paused = true)]
+async fn a_key_taken_off_sends_nothing_more() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    *plant.connect.lock().unwrap() = Some(|_| {});
+    plant.put("REQ", 1.0);
+    while plant.connect.lock().unwrap().is_some() {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    core.set_batch_recorder(None);
+    settle().await;
+    assert!(plant.entries().is_empty());
+    assert_eq!(last(&core).0.reason.as_deref(), Some(BATCH_NO_KEY));
+    assert_eq!(plant.writes(), ["ERR=5", "NG=1"]);
+}
+
+/// After an answer that was lost, with the server started again: the PLC's
+/// next request goes on, the same batch is told as recorded before, and
+/// what is not known stays so.
+#[tokio::test(start_paused = true)]
+async fn the_next_requests_go_on_after_a_result_that_is_not_known() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    *plant.answer.lock().unwrap() = DbExecuteOutcome::Unknown {
+        reason: DbUnknownReason::ConnectionLost,
+        code: None,
+    };
+    plant.set("REQ", 1.0).await;
+    let sent = plant.entries().pop().expect("sent");
+    let unknown = sent.correlation_id.clone();
+    core.stop();
+
+    // The request still on is not taken again.
+    let core = plant.start(&profile);
+    resubscribed().await;
+    assert_eq!(state(&core), Some(ExecutionState::Uncertain));
+    assert!(plant.entries().is_empty());
+    plant.set("REQ", 0.0).await;
+    assert_eq!(state(&core), None);
+    assert!(plant.writes().is_empty());
+
+    // The same batch: it had been recorded. Then the Hub takes none until
+    // its administrator looked, and then the next one.
+    let code = "registration_stopped".to_owned();
+    for (answer, writes) in [
+        (DbExecuteOutcome::Duplicate, ["ERR=6", "NG=1"].as_slice()),
+        (DbExecuteOutcome::Failed { code }, &["ERR=3", "NG=1"]),
+        (DbExecuteOutcome::Success, &["DONE=1"]),
+    ] {
+        *plant.answer.lock().unwrap() = answer;
+        plant.set("REQ", 1.0).await;
+        let next = plant.entries();
+        assert_eq!(next.len(), 1);
+        assert!(next[0].batch_id == sent.batch_id);
+        assert_ne!(next[0].correlation_id, unknown);
+        assert_eq!(plant.writes(), writes);
+        plant.set("REQ", 0.0).await;
+        plant.writes();
+        assert_eq!(state(&core), None);
+    }
+    let runs = core.automation_runs(100).unwrap();
+    let run = runs.iter().find(|run| run.id == unknown).unwrap();
+    assert_eq!(run.outcome, RunOutcome::Uncertain);
+    let batch = core.automation_batch(&unknown).unwrap().unwrap();
+    assert_eq!(batch.values.map(|v| v.len()), Some(COLUMNS));
 }

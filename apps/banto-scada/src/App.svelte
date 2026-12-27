@@ -123,6 +123,7 @@
   import AlarmServerApplySection from "./lib/designer/AlarmServerApplySection.svelte";
   import AutomationSettings from "./lib/designer/AutomationSettings.svelte";
   import AutomationApplySection from "./native/automation/AutomationApplySection.svelte";
+  import DbKeySection from "./native/automation/DbKeySection.svelte";
   import { initialImageFrame } from "./lib/image-frame";
   import { AssetStore } from "./lib/image-assets";
   import { createProjectFilesController } from "./lib/designer/controllers/project-files.svelte";
@@ -3966,6 +3967,9 @@
                     saves={projectFiles.fileSaves}
                     unsaved={projectChanged || drafts.dirty}
                   />
+                {/if}
+                {#if projectFileService?.dbKey}
+                  <DbKeySection port={projectFileService.dbKey} />
                 {/if}
               </div>
             {:else if kind === "project-settings"}

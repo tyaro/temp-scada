@@ -23,6 +23,9 @@ use super::ledger::RunOutcome;
 use crate::error::ErrorCode;
 use crate::relay::{same_hub_id, WriteValue};
 
+/// The reason of a batch without a key to record it with: none is registered
+/// for the server's Hub, or it was taken off before the batch was sent.
+pub const BATCH_NO_KEY: &str = "batch_no_key";
 /// The reason of a batch with a value its column cannot hold.
 pub const BATCH_VALUE_NOT_FIT: &str = "batch_value_not_fit";
 /// The reason of a batch with a tag whose type in the Hub is not the one it

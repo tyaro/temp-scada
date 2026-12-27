@@ -190,7 +190,7 @@ pub(crate) async fn prepare(
         .map_err(|error| AutomationApplyError::Ledger { error })?;
     let project = scada_model::Project::from_json(project_json).map_err(invalid)?;
     let value = project.as_value();
-    // Without a recorder (the product has none yet) nothing here
+    // Without a recorder (no key of the Hub's DB Commands) nothing here
     // can store a batch: such a definition is refused whole, even when that
     // automation is off, so that no server answers a request without
     // recording it.
@@ -198,7 +198,7 @@ pub(crate) async fn prepare(
     let recorder = shared.automation.recorder();
     if let Some(name) = batch.filter(|_| recorder.is_none()) {
         return Err(invalid(format!(
-            "バッチ記録の処理は、この版の server ではまだ適用できません: {name}"
+            "バッチ記録の処理「{name}」を適用するには、先に DB 操作専用キーを登録してください"
         )));
     }
     let automations = value

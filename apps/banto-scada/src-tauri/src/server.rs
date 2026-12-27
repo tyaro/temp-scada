@@ -142,7 +142,7 @@ pub struct ServerHost {
 pub(crate) struct HeldHost<'a>(tokio::sync::RwLockReadGuard<'a, Option<EmbeddedHost>>);
 
 impl HeldHost<'_> {
-    fn core(&self) -> Option<&scada_server::ServerCore> {
+    pub(crate) fn core(&self) -> Option<&scada_server::ServerCore> {
         self.0.as_ref().and_then(EmbeddedHost::core)
     }
 
@@ -150,6 +150,17 @@ impl HeldHost<'_> {
     pub(crate) fn set_hub_writer(&self, writer: Option<Arc<dyn HubWriter>>) {
         if let Some(core) = self.core() {
             core.set_hub_writer(writer);
+        }
+    }
+
+    /// Gives the embedded core what records batches (S10b B3-2; `None` clears
+    /// it).
+    pub(crate) fn set_batch_recorder(
+        &self,
+        recorder: Option<Arc<dyn scada_server::BatchRecorder>>,
+    ) {
+        if let Some(core) = self.core() {
+            core.set_batch_recorder(recorder);
         }
     }
 
