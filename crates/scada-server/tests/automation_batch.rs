@@ -14,13 +14,13 @@ use banto_tagclient::{
     DbUnknownReason, DbValue, ErrorKind, ReadValue, TagClientConnectionState,
 };
 use scada_server::{
-    AutomationApplyError, BatchFuture, BatchRecorder, BatchRow, BatchState, ExecutionLease,
-    ExecutionState, HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter, MaySend,
-    ReadTogetherError, RunOutcome, RunRecord, ServerCore, WriteValue, AUTOMATION_DB,
-    BATCH_ANSWER_LOST, BATCH_CONTRACT_CHANGED, BATCH_DUPLICATE, BATCH_ID_CHANGED,
-    BATCH_ID_NOT_EXACT, BATCH_KEPT_BEFORE, BATCH_NO_KEY, BATCH_OTHER_VALUES, BATCH_QUEUE_FULL,
-    BATCH_RESULT_UNKNOWN, BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT, HUB_SETTINGS_CHANGED,
-    RUN_INTERRUPTED,
+    AutomationApplyError, BatchFuture, BatchRecorder, BatchRow, BatchState, BatchesMoved,
+    ExecutionLease, ExecutionState, HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter,
+    MaySend, ReadTogetherError, ResendConfirmed, RunOutcome, RunRecord, SameDestination,
+    ServerCore, WriteValue, AUTOMATION_DB, BATCH_ANSWER_LOST, BATCH_CONTRACT_CHANGED,
+    BATCH_DUPLICATE, BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT, BATCH_KEPT_BEFORE, BATCH_NO_KEY,
+    BATCH_OTHER_VALUES, BATCH_QUEUE_FULL, BATCH_RESULT_UNKNOWN, BATCH_TAG_TYPE_CHANGED,
+    BATCH_VALUE_NOT_FIT, HUB_SETTINGS_CHANGED, RUN_INTERRUPTED,
 };
 use serde_json::{json, Value};
 use support::reader::{catalog_json, status_json, MockReader};
@@ -985,6 +985,96 @@ async fn a_batch_kept_before_waits_for_a_ledger_that_keeps_its_mark() {
     resubscribed().await;
     assert_eq!(plant.entries().len(), 1);
     assert_eq!(batch(&core, 1).state, BatchState::Recorded);
+}
+
+/// What a user decides is done at once, not at the end of the wait.
+#[tokio::test(start_paused = true)]
+async fn a_user_holds_sends_again_and_gives_up() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    let id = |back: usize| core.automation_runs(100).unwrap()[back].id.clone();
+    plant.fails("busy");
+    plant.ask(1).await;
+    plant.ask(2).await;
+    let first = id(1);
+    // Tried until the wait is the longest.
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    plant.entries();
+    plant.answers(DbExecuteOutcome::Success);
+    let shown = batch(&core, 1).changes;
+    core.hold_automation_batch(&first, shown, "管理者").unwrap();
+    settle().await;
+    let sent = plant.entries();
+    assert!(sent.len() == 1 && is_lot(&sent[0], 2));
+
+    let again = ResendConfirmed {
+        changes: batch(&core, 1).changes,
+        contract_version: "v-1".into(),
+    };
+    assert!(core.resend_automation_batch(&first, &again, " ").is_err());
+    core.resend_automation_batch(&first, &again, "管理者")
+        .unwrap();
+    settle().await;
+    let sent = plant.entries();
+    assert!(sent.len() == 1 && is_lot(&sent[0], 1));
+    assert_eq!(states(&core), [BatchState::Recorded; 2]);
+
+    // Held and sent again before the queue looks: the wait ends too.
+    plant.fails("busy");
+    plant.ask(4).await;
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    plant.entries();
+    plant.answers(DbExecuteOutcome::Success);
+    let (run, shown) = (id(0), batch(&core, 0).changes);
+    core.hold_automation_batch(&run, shown, "管理者").unwrap();
+    let changes = batch(&core, 0).changes;
+    let again = ResendConfirmed { changes, ..again };
+    core.resend_automation_batch(&run, &again, "管理者")
+        .unwrap();
+    settle().await;
+    assert_eq!(plant.entries().len(), 1);
+
+    plant.answers(DbExecuteOutcome::Duplicate);
+    plant.ask(3).await;
+    let shown = batch(&core, 0).changes;
+    core.drop_automation_batch(&id(0), shown, "管理者").unwrap();
+    assert_eq!(batch(&core, 0).state, BatchState::Dropped);
+}
+
+/// What was kept for the version before is sent to the new one once a user
+/// has confirmed it, the oldest first.
+#[tokio::test(start_paused = true)]
+async fn a_user_sends_the_batches_of_the_version_before_to_the_new_one() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    plant.fails("busy");
+    for lot in 1..=3 {
+        plant.ask(lot).await;
+    }
+    plant.fails("contract_changed");
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    plant.entries();
+    plant.answers(DbExecuteOutcome::Success);
+    plant.schema.lock().unwrap().contract_version = "v-2".into();
+    apply(&core).await.unwrap();
+    settle().await;
+    assert!(plant.entries().is_empty());
+    let same = SameDestination {
+        hub_id: HUB_A.into(),
+        revision: 2,
+        command: "batch_log".into(),
+        from: "v-1".into(),
+        to: "v-2".into(),
+    };
+    let done = core.move_automation_batches(&same, "管理者").unwrap();
+    assert_eq!(done, BatchesMoved { moved: 3, held: 0 });
+    settle().await;
+    let sent = plant.entries();
+    assert_eq!(sent.len(), 3);
+    for (lot, sent) in (1..).zip(&sent) {
+        assert!(is_lot(sent, lot) && sent.contract_version == "v-2");
+    }
+    assert_eq!(states(&core), [BatchState::Recorded; 3]);
 }
 
 struct Lease(Arc<AtomicBool>);

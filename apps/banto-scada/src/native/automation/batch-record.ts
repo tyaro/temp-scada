@@ -17,17 +17,31 @@ export interface BatchRow {
   storedAtMs: number;
   /** 送る直前の印。無ければ、この server の送信では確かに記録していない。 */
   sentAtMs?: number;
+  /** 送っていて、答えを待っているか、まだ台帳に書けていない。 */
+  sending: boolean;
   /**
    * `held` は人が決めるまで送らないもの。`not_recorded` は、控える前に `done` を
-   * 返さなかった前の作りで、記録できなかったもの。
+   * 返さなかった前の作りで、記録できなかったもの。`dropped` は、管理者が送るのを
+   * やめたもの。
    */
-  state: "waiting" | "held" | "recorded" | "not_recorded";
+  state: "waiting" | "held" | "recorded" | "not_recorded" | "dropped";
+  /** この行が変わった回数。操作は、画面で見たときのままの行にだけ効く。 */
+  changes: number;
   /** 送ろうとした回数。 */
   tries: number;
-  /** 最後に送ったときの相関 ID。送るたびに変わる。 */
+  /**
+   * 最後に送ったときの相関 ID。送るたびに変わる。前の送信が結果不明のままなら、
+   * その相関 ID（調べるのはそちら）。
+   */
   correlationId?: string;
   /** 前に記録できなかった理由、または保留の理由。 */
   reason?: string;
+  /** 管理者が最後に決めたこと。`moved` は、登録先が同じと確かめて版を替えたもの。 */
+  decision?: {
+    kind: "resent" | "moved" | "held" | "dropped";
+    user: string;
+    atMs: number;
+  };
 }
 export interface AutomationBatch {
   /** Hub の調査で、この server を表す送信元 ID。 */
@@ -61,15 +75,24 @@ export function uncertainBatchText(
 export function batchResultText({ batch }: AutomationBatch): string {
   switch (batch.state) {
     case "waiting":
-      // 印は送る直前に付き、答えを台帳に書けたら消えるか状態が変わる。
-      if (batch.sentAtMs !== undefined)
+      if (batch.sending)
         return "DB へ送っています。記録されたかはまだ確定していません。";
+      if (batch.sentAtMs !== undefined)
+        return "前に送った分が記録されたか分からないまま、もう一度送ります。";
       return "server が控えました。DB にはまだ記録していません。順番に送ります。";
     case "recorded":
       return "DB に記録しました。値は DB にあるため、server の控えは消しています。";
+    case "dropped":
+      return batch.sentAtMs === undefined
+        ? "管理者が送るのをやめました。server は DB に記録していません。"
+        : "管理者が送るのをやめました。前に送った分が記録されたかは分かりません。";
     case "held":
       if (batch.sentAtMs !== undefined)
         return `${uncertainBatchText(true, batch.reason)}自動では送り直しません。`;
+      if (batch.reason === "batch_held_by_user")
+        return "管理者が保留にしました。自動では送りません。";
+      if (batch.reason === "batch_columns_changed")
+        return "DB Command の列が控えたときと違うため、保留にしています。今の版へは送れません。";
       return batch.reason === "batch_duplicate"
         ? "同じ番号のバッチが既に DB にあるため、保留にしています。下は送った値で、DB にある値とは違うことがあります。"
         : "DB に記録できなかったため、保留にしています。自動では送り直しません。";

@@ -23,6 +23,7 @@
 //! A database that cannot be opened, or whose schema is not this version,
 //! is left untouched and refuses everything with `record_failed`.
 
+pub(crate) mod batch_decisions;
 pub(crate) mod batches;
 
 use std::collections::BTreeSet;
@@ -40,7 +41,7 @@ use crate::error::{ErrorCode, ServerError};
 
 /// The ledger in the profile directory.
 pub const AUTOMATION_DB: &str = "automation.db";
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 /// How long one statement waits for a lock of the ledger.
 pub const AUTOMATION_DB_BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 /// The reason of a run the server stopped in the middle of.
@@ -1525,6 +1526,10 @@ fn open_file(dir: &Path) -> Result<Connection, ServerError> {
         upgrade_from_2(&conn).map_err(upgrade_failed)?;
         return Ok(conn);
     }
+    if version == 3 {
+        upgrade_from_3(&conn).map_err(upgrade_failed)?;
+        return Ok(conn);
+    }
     if version != SCHEMA_VERSION {
         return Err(ServerError::new(
             ErrorCode::ProfileCorrupt,
@@ -1587,12 +1592,21 @@ fn upgrade_from_2(conn: &Connection) -> rusqlite::Result<()> {
     add_column(&tx, "definitions", "batch_targets", targets)?;
     tx.execute_batch("ALTER TABLE batches RENAME TO batches_2;")?;
     tx.execute_batch(batches::TABLES)?;
+    tx.execute_batch(batches::COUNT_CHANGES)?;
     batches::take_over(&tx)?;
     tx.execute_batch(&format!(
         "DROP TABLE batches_2;
          DROP TABLE IF EXISTS batch_halts;
          PRAGMA user_version = {SCHEMA_VERSION};"
     ))?;
+    tx.commit()
+}
+
+/// Form 3 (B4-4a) kept no decisions of a user about the batches.
+fn upgrade_from_3(conn: &Connection) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    batches::add_decisions(&tx)?;
+    tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
     tx.commit()
 }
 
@@ -1663,9 +1677,11 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
          );
          CREATE TABLE zero_first (request_tag TEXT PRIMARY KEY);
          {batches}
+         {count_changes}
          PRAGMA user_version = {SCHEMA_VERSION};
          COMMIT;",
-        batches = batches::TABLES
+        batches = batches::TABLES,
+        count_changes = batches::COUNT_CHANGES
     ))
     .map_err(|e| ServerError::storage("cannot create the automation ledger", e))
 }

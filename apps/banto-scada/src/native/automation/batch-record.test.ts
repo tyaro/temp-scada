@@ -11,6 +11,7 @@ const kept = (
   state: AutomationBatch["batch"]["state"],
   reason?: string,
   sentAtMs?: number,
+  sending = false,
 ): AutomationBatch => ({
   sourceId: "server",
   hubId: "hub-a",
@@ -33,7 +34,9 @@ const kept = (
     batchId: 1,
     storedAtMs: 1,
     sentAtMs,
+    sending,
     state,
+    changes: 0,
     tries: 1,
     reason,
   },
@@ -76,8 +79,19 @@ describe("バッチ記録の控え", () => {
     expect(text("waiting")).toContain("まだ記録していません");
     expect(text("waiting", "db_busy")).toContain("まだ記録していません");
     // 送った後は、答えを台帳に書くまで、DB に行があることもある。
-    expect(text("waiting", "db_busy", 2)).toContain("まだ確定していません");
-    expect(text("waiting", "db_busy", 2)).not.toContain("記録していません");
+    expect(text("waiting", "db_busy", 2, true)).toContain("確定していません");
+    expect(text("waiting", "db_busy", 2, true)).not.toContain(
+      "記録していません",
+    );
+    // 結果不明のまま、もう一度送ると管理者が決めたもの。
+    expect(text("waiting", "batch_answer_lost", 2)).toContain(
+      "もう一度送ります",
+    );
+    expect(text("held", "batch_held_by_user")).toContain("管理者が保留");
+    expect(text("held", "batch_held_by_user", 2)).toContain("分かりません");
+    expect(text("held", "batch_columns_changed")).toContain("列が控えたとき");
+    expect(text("dropped", "batch_duplicate")).toContain("記録していません");
+    expect(text("dropped", "batch_answer_lost", 2)).toContain("分かりません");
     expect(text("held", "batch_duplicate")).toContain("DB にある値とは違う");
     expect(text("held", "db_invalid_request")).toContain("保留");
     expect(text("held", "batch_answer_lost", 2)).toContain("分かりません");

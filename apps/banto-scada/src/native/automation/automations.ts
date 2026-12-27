@@ -284,6 +284,8 @@ const reasonTexts: Record<string, string> = {
   batch_kept_before: "同じバッチを前に受けている",
   batch_queue_full: "DB へ送る前の控えが満杯",
   batch_duplicate: "同じ番号のバッチが既に DB にある",
+  batch_held_by_user: "管理者が保留にした",
+  batch_columns_changed: "DB Command の列が控えたときと違う",
   batch_result_unknown: "記録できたか分からないと Hub が答えた",
   batch_answer_lost: "Hub の答えを受け取れなかった",
   hub_settings_changed: "読んでいる間に Hub の設定が変わった",

@@ -5416,6 +5416,8 @@ test.describe("the server's automations (S10b A3-2)", () => {
               ],
               storedAtMs: run.triggeredAtMs,
               sentAtMs: run.triggeredAtMs + 100,
+              sending: false,
+              changes: 2,
               state: "held",
               tries: 1,
               correlationId: "0199f900-0000-7000-8000-0000000000cc",

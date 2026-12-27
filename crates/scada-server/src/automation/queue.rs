@@ -35,8 +35,9 @@ enum Next {
 }
 
 /// When the batches that failed are tried again, by run. Not by the wall
-/// clock, which may be set; a server that starts tries at once.
-type Waits = HashMap<String, Instant>;
+/// clock, which may be set; a server that starts tries at once. With when a
+/// user had decided last about the batch: a decision since ends the wait.
+type Waits = HashMap<String, (Instant, Option<u64>)>;
 
 /// Runs until the core stops.
 pub(crate) async fn run(shared: Arc<Shared>) {
@@ -60,11 +61,17 @@ async fn step(shared: &Shared, waits: &mut Waits) -> Next {
         return Next::Told;
     };
     let runs = side.lock().batches_to_send(recorder.hub_id());
-    let due = |run: &&String| waits.get(*run).is_none_or(|at| *at <= Instant::now());
+    if let Ok(runs) = &runs {
+        waits.retain(|run, (_, decided)| runs.iter().any(|(r, d)| r == run && d == decided));
+    }
+    let due = |(run, _): &&(String, _)| {
+        let wait = waits.get(run);
+        wait.is_none_or(|(at, _)| *at <= Instant::now())
+    };
     let next = match runs {
         Ok(runs) if runs.is_empty() => return Next::Told,
         Ok(runs) => match runs.iter().find(due) {
-            Some(run) => side.lock().to_send(run),
+            Some((run, _)) => side.lock().to_send(run),
             None => return Next::After(LOOK_AGAIN),
         },
         Err(error) => Err(error),
@@ -105,11 +112,10 @@ async fn send(
     let side = &shared.automation;
     let run = &next.batch.run_id;
     let correlation = uuid::Uuid::now_v7().to_string();
-    let before = next.batch.sent_at_ms;
     let (revision, noted) = {
         let ledger = side.lock();
         let revision = ledger.revision().ok();
-        (revision, ledger.note_batch_sent(run, &correlation))
+        (revision, ledger.note_batch_sent(&next.batch, &correlation))
     };
     if let Err(error) = noted {
         eprintln!("scada-server: the batch of the run {run} was not sent: {error}");
@@ -147,7 +153,9 @@ async fn send(
     tell(next, &answered);
     match answered {
         Answered::Again(_) => {
-            waits.insert(run.clone(), Instant::now() + wait(next.batch.tries));
+            let decided = next.batch.decision.as_ref().map(|d| d.at_ms);
+            let until = Instant::now() + wait(next.batch.tries);
+            waits.insert(run.clone(), (until, decided));
         }
         _ => {
             waits.remove(run);
@@ -165,9 +173,9 @@ async fn send(
             match &answered {
                 Answered::Stopped(reason) if stale() => {
                     let again = Answered::Again(reason.clone());
-                    ledger.settle_batch(run, before, &again)
+                    ledger.settle_batch(&next.batch, &again)
                 }
-                answered => ledger.settle_batch(run, before, answered),
+                answered => ledger.settle_batch(&next.batch, answered),
             }
         };
         let Err(error) = settled else {

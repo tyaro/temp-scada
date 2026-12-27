@@ -366,6 +366,19 @@ pub(crate) fn retry_cleanup(
     Ok(())
 }
 
+/// Changes the kept batches as `user` decided, and has the queue look again.
+pub(crate) fn decide_batches<T>(
+    shared: &Shared,
+    user: &str,
+    change: impl FnOnce(&mut Ledger) -> Result<T, ServerError>,
+) -> Result<T, ServerError> {
+    apply::field("user", user).map_err(invalid)?;
+    let side = &shared.automation;
+    let changed = change(&mut side.lock())?;
+    side.batches.notify_one();
+    Ok(changed)
+}
+
 fn invalid(message: String) -> ServerError {
     ServerError::new(ErrorCode::InvalidRequest, message)
 }
