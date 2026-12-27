@@ -383,7 +383,8 @@ fn of_a_ledger_of_form_2_only_what_is_not_known_is_held() {
     drop(ledger);
     let conn = Connection::open(dir.0.join(AUTOMATION_DB)).unwrap();
     conn.execute_batch(
-        "DROP TABLE batches; DROP TABLE batch_ids; DROP TABLE batch_stops;
+        "DROP TABLE ledger_number; DROP TABLE sending_stops; 
+         DROP TABLE batches; DROP TABLE batch_ids; DROP TABLE batch_stops;
          CREATE TABLE batch_halts (automation_id TEXT PRIMARY KEY, revision INTEGER NOT NULL);
          CREATE TABLE batches (
              run_id TEXT PRIMARY KEY, command TEXT NOT NULL, batch_id TEXT NOT NULL,
@@ -433,7 +434,8 @@ fn a_ledger_of_form_3_is_brought_up() {
     drop(ledger);
     let conn = Connection::open(dir.0.join(AUTOMATION_DB)).unwrap();
     conn.execute_batch(
-        "DROP TRIGGER batches_changed; ALTER TABLE batches DROP COLUMN sending; ALTER TABLE batches DROP COLUMN decision;
+        "DROP TABLE ledger_number; DROP TABLE sending_stops; 
+         DROP TRIGGER batches_changed; ALTER TABLE batches DROP COLUMN sending; ALTER TABLE batches DROP COLUMN decision;
          ALTER TABLE batches DROP COLUMN decided_by;
          ALTER TABLE batches DROP COLUMN decided_at_ms;
          ALTER TABLE batches DROP COLUMN changes;

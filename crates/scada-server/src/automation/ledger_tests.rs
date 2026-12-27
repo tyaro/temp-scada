@@ -122,7 +122,8 @@ fn a_ledger_of_form_1_is_brought_up_and_its_requests_must_be_seen_off() {
     drop(ledger);
     let conn = Connection::open(dir.0.join(AUTOMATION_DB)).unwrap();
     conn.execute_batch(
-        "DROP TABLE zero_first;
+        "DROP TABLE ledger_number; DROP TABLE sending_stops; 
+         DROP TABLE zero_first;
          ALTER TABLE executions DROP COLUMN request_late_at_ms;
          ALTER TABLE executions DROP COLUMN request_fell_at_ms;
          ALTER TABLE executions DROP COLUMN request_lost_at_ms;

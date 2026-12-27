@@ -285,7 +285,14 @@ cd apps/banto-scada/src-tauri; cargo build --release --locked --features tauri/c
 
 2. アプリを終える（[§3](#3-終了)）。
 3. 今の `%LOCALAPPDATA%\temp-scada` を、別の名前に変えて残す。消さない。
-4. 控えのフォルダーを `%LOCALAPPDATA%\temp-scada` へ写す。中のファイルを、ほかの時点のものと混ぜない。
+4. 控えのフォルダーを `%LOCALAPPDATA%\temp-scada` へ写す。中のファイルを、ほかの時点のものと混ぜない。続けて、復元の印を置く。バッチ記録を使っていなくても置いてよい。
+
+   ```powershell
+   New-Item -ItemType File -Path (Join-Path $env:LOCALAPPDATA "temp-scada\server\automation.restore")
+   ```
+
+   印があると、server はバッチを控えるだけで、管理者が再開するまで DB へ送らない。控えには、その後に送ったバッチの記録が無いため。**今の版には再開の画面がまだ無い**（B4-5）。B4-4c より前の版は、この印を読まない。
+
 5. PC を LAN から切り離す。LAN ケーブルを抜き、Wi-Fi も切る。リモートデスクトップも切れるので、PC の前で行う。次の行が何も出さないことを確かめる。出るものがあれば、それが LAN につながっていないと分かるまで先へ進まない。C では、何も出ないことを確かめてから、1 で用意した Hub だけの経路をつなぎ、次の行にその 1 つだけが出ることを確かめる。
 
    ```powershell

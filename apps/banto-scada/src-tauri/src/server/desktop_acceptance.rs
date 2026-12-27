@@ -97,6 +97,7 @@ fn shared_runtime() {
                 Arc::new(MemoryAlarmKeys::default()),
                 0,
                 None,
+                None,
                 auth.auth_host(),
             )
         },
@@ -143,6 +144,7 @@ fn embedded_runtime() {
                 Arc::new(MemoryKeyStore::default()),
                 Arc::new(MemoryAlarmKeys::default()),
                 0,
+                None,
                 None,
                 Some(auth.clone()),
             );
@@ -287,6 +289,7 @@ fn editor() {
                 Arc::new(MemoryAlarmKeys::default()),
                 0,
                 None,
+                None,
                 auth.auth_host(),
             );
             tauri::async_runtime::block_on(async {
@@ -406,6 +409,7 @@ fn hub_publication() {
                 Arc::new(MemoryKeyStore::default()),
                 Arc::new(MemoryAlarmKeys::default()),
                 0,
+                None,
                 None,
                 auth.auth_host(),
             )

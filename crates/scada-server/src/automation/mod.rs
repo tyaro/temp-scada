@@ -11,6 +11,7 @@ mod definition;
 pub(crate) mod engine;
 pub(crate) mod ledger;
 pub(crate) mod queue;
+pub(crate) mod restore;
 mod schedule;
 mod signal;
 pub(crate) mod status;
@@ -27,10 +28,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
+use crate::ids::ServiceId;
 use batch_db::BatchRecorder;
 use definition::Definition;
 use engine::{ExecutionLease, SoleServer};
+use ledger::batch_restore::BatchSending;
 use ledger::{now_ms, ExecutionState, Ledger, StoppedAutomation};
+use restore::{Compared, LedgerNumberStore, BATCH_RESTORE_MARKER};
 
 /// The automations of one core: the ledger, the revision in effect and the
 /// engine.
@@ -55,6 +59,8 @@ pub(crate) struct AutomationSide {
     wake: Notify,
     // The queue of the kept batches has something to look at again.
     batches: Notify,
+    // Taken before the ledger's lock.
+    compared: Mutex<Compared>,
 }
 
 /// The moment of a resume. What came up to it came while stopped.
@@ -98,6 +104,7 @@ impl AutomationSide {
             zero_first: Mutex::new(zero_first.into_iter().map(|tag| (tag, 0)).collect()),
             wake: Notify::new(),
             batches: Notify::new(),
+            compared: Mutex::default(),
         }
     }
 
@@ -159,6 +166,47 @@ impl AutomationSide {
             }
             self.batches.notify_one();
         }
+    }
+
+    /// Where the ledger's number is kept outside: compared anew before the
+    /// next batch is sent.
+    pub(crate) fn set_ledger_numbers(&self, numbers: Arc<dyn LedgerNumberStore>) {
+        *self.compared.lock().unwrap_or_else(|e| e.into_inner()) = Compared {
+            numbers: Some(numbers),
+            ..Compared::default()
+        };
+        self.batches.notify_one();
+    }
+
+    /// Whether batches may be sent: the ledger was compared, and no stop is in
+    /// effect.
+    fn may_send(&self, dir: &Path, server: ServiceId) -> Result<bool, ServerError> {
+        let mut compared = self.compared.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ledger = self.lock();
+        if !compared.done {
+            let numbers = compared.numbers.as_deref();
+            let result = restore::compare(&mut ledger, dir, server, numbers);
+            compared.error = result.as_ref().err().map(|e| e.message.clone());
+            result?;
+            compared.done = true;
+            if let Some(stop) = ledger.sending_stop()? {
+                eprintln!(
+                    "scada-server: no batch is sent until a user resumes it: {:?}",
+                    stop.reason
+                );
+            }
+        }
+        Ok(ledger.sending_stop()?.is_none())
+    }
+
+    pub(crate) fn batch_sending(&self) -> Result<BatchSending, ServerError> {
+        let compared = self.compared.lock().unwrap_or_else(|e| e.into_inner());
+        if !compared.done {
+            let error = compared.error.clone();
+            return Ok(BatchSending::NotCompared { error });
+        }
+        let stop = self.lock().sending_stop()?;
+        Ok(stop.map_or(BatchSending::Allowed, |stop| BatchSending::Stopped { stop }))
     }
 
     /// When the automation was resumed last, by this process.
@@ -377,6 +425,35 @@ pub(crate) fn decide_batches<T>(
     let changed = change(&mut side.lock())?;
     side.batches.notify_one();
     Ok(changed)
+}
+
+/// Sends the kept batches again after a restore. The marker goes first: one
+/// that stayed would stop the sending at the next start again. Refused before
+/// the ledger was compared: a stop it has may be of the copy, not of this
+/// restore.
+pub(crate) fn resume_sending(shared: &Shared, stop: &str, user: &str) -> Result<(), ServerError> {
+    let marker = shared.profile.dir().join(BATCH_RESTORE_MARKER);
+    let compared = &shared.automation.compared;
+    let compared = compared.lock().unwrap_or_else(|e| e.into_inner());
+    if !compared.done {
+        return Err(invalid(
+            "it is not known yet whether the ledger was restored".into(),
+        ));
+    }
+    decide_batches(shared, user, |ledger| {
+        if ledger.sending_stop()?.is_none_or(|now| now.id != stop) {
+            return Err(invalid(
+                "the sending of batches is not stopped as it was shown any more".into(),
+            ));
+        }
+        match std::fs::remove_file(&marker) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(ServerError::storage(
+                "the marker of the restore could not be removed, so nothing was changed",
+                e,
+            )),
+            _ => ledger.resume_sending(stop, user),
+        }
+    })
 }
 
 fn invalid(message: String) -> ServerError {

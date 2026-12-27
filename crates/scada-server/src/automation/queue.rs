@@ -35,16 +35,17 @@ enum Next {
 }
 
 /// When the batches that failed are tried again, by run. Not by the wall
-/// clock, which may be set; a server that starts tries at once. With when a
-/// user had decided last about the batch: a decision since ends the wait.
-type Waits = HashMap<String, (Instant, Option<u64>)>;
+/// clock, which may be set; a server that starts tries at once. With the
+/// changes of the batch until then: a user's decision since ends the wait.
+type Waits = HashMap<String, (Instant, u32)>;
 
 /// Runs until the core stops.
 pub(crate) async fn run(shared: Arc<Shared>) {
     let told = &shared.automation.batches;
     let mut waits = Waits::new();
+    let mut last_error = String::new();
     loop {
-        match step(&shared, &mut waits).await {
+        match step(&shared, &mut waits, &mut last_error).await {
             Next::Now => {}
             Next::After(wait) => {
                 let _ = tokio::time::timeout(wait, told.notified()).await;
@@ -55,14 +56,27 @@ pub(crate) async fn run(shared: Arc<Shared>) {
 }
 
 /// Sends the next batch, if there is one to send now.
-async fn step(shared: &Shared, waits: &mut Waits) -> Next {
+async fn step(shared: &Shared, waits: &mut Waits, told: &mut String) -> Next {
     let side = &shared.automation;
     let Some(recorder) = side.recorder() else {
         return Next::Told;
     };
+    let profile = &shared.profile;
+    match side.may_send(profile.dir(), profile.service_id()) {
+        Ok(true) => told.clear(),
+        Ok(false) => return Next::Told,
+        Err(error) => {
+            // Told once: it is tried again until it succeeds.
+            if *told != error.message {
+                eprintln!("scada-server: no batch is sent yet: {error}");
+                told.clone_from(&error.message);
+            }
+            return Next::After(STORE_RETRY);
+        }
+    }
     let runs = side.lock().batches_to_send(recorder.hub_id());
     if let Ok(runs) = &runs {
-        waits.retain(|run, (_, decided)| runs.iter().any(|(r, d)| r == run && d == decided));
+        waits.retain(|run, (_, changes)| runs.iter().any(|(r, c)| r == run && c == changes));
     }
     let due = |(run, _): &&(String, _)| {
         let wait = waits.get(run);
@@ -151,16 +165,7 @@ async fn send(
         },
     };
     tell(next, &answered);
-    match answered {
-        Answered::Again(_) => {
-            let decided = next.batch.decision.as_ref().map(|d| d.at_ms);
-            let until = Instant::now() + wait(next.batch.tries);
-            waits.insert(run.clone(), (until, decided));
-        }
-        _ => {
-            waits.remove(run);
-        }
-    }
+    waits.remove(run);
     // The answer is not asked for again, so it is kept here until it is stored.
     loop {
         let settled = {
@@ -177,9 +182,17 @@ async fn send(
                 }
                 answered => ledger.settle_batch(&next.batch, answered),
             }
+            .map(|()| ledger.batch(run))
         };
-        let Err(error) = settled else {
-            return Next::Now;
+        let error = match settled {
+            Ok(batch) => {
+                if let (Answered::Again(_), Ok(Some(batch))) = (&answered, batch) {
+                    let until = Instant::now() + wait(next.batch.tries);
+                    waits.insert(run.clone(), (until, batch.changes));
+                }
+                return Next::Now;
+            }
+            Err(error) => error,
         };
         eprintln!("scada-server: the answer to the batch of the run {run} was not stored: {error}");
         tokio::time::sleep(STORE_RETRY).await;

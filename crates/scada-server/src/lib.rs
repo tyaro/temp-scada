@@ -56,11 +56,16 @@ pub use automation::engine::{
 pub use automation::ledger::batch_decisions::{
     BatchDecision, BatchDecisionKind, BatchesMoved, ResendConfirmed, SameDestination,
 };
+pub use automation::ledger::batch_restore::{BatchSending, SendingStop, SendingStopReason};
 pub use automation::ledger::batches::{BatchRow, BatchState};
 pub use automation::ledger::{
     AppliedDefinition, CloseNote, ExecutionState, HandshakeTags, OpenExecution, ResultWrite,
     RunOutcome, RunRecord, StoppedAutomation, AUTOMATION_DB, MAX_AUTOMATION_RUN_ROWS,
     RUN_INTERRUPTED, START_WINDOW_MS,
+};
+pub use automation::restore::{
+    LedgerNumber, LedgerNumberStore, MemoryLedgerNumbers, WindowsLedgerNumbers,
+    BATCH_RESTORE_MARKER, LEDGER_NUMBER_SERVICE,
 };
 pub use automation::status::{AutomationBatch, AutomationStatus, StandingReason, StandingRequest};
 pub use automation::trial::{

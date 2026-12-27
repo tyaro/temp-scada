@@ -14,13 +14,15 @@ use banto_tagclient::{
     DbUnknownReason, DbValue, ErrorKind, ReadValue, TagClientConnectionState,
 };
 use scada_server::{
-    AutomationApplyError, BatchFuture, BatchRecorder, BatchRow, BatchState, BatchesMoved,
-    ExecutionLease, ExecutionState, HubAnswer, HubIdFuture, HubWrite, HubWriteFuture, HubWriter,
-    MaySend, ReadTogetherError, ResendConfirmed, RunOutcome, RunRecord, SameDestination,
-    ServerCore, WriteValue, AUTOMATION_DB, BATCH_ANSWER_LOST, BATCH_CONTRACT_CHANGED,
-    BATCH_DUPLICATE, BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT, BATCH_KEPT_BEFORE, BATCH_NO_KEY,
-    BATCH_OTHER_VALUES, BATCH_QUEUE_FULL, BATCH_RESULT_UNKNOWN, BATCH_TAG_TYPE_CHANGED,
-    BATCH_VALUE_NOT_FIT, HUB_SETTINGS_CHANGED, RUN_INTERRUPTED,
+    AutomationApplyError, BatchFuture, BatchRecorder, BatchRow, BatchSending, BatchState,
+    BatchesMoved, ErrorCode, ExecutionLease, ExecutionState, HubAnswer, HubIdFuture, HubWrite,
+    HubWriteFuture, HubWriter, LedgerNumber, LedgerNumberStore, MaySend, MemoryLedgerNumbers,
+    ReadTogetherError, ResendConfirmed, RunOutcome, RunRecord, SameDestination, SendingStop,
+    SendingStopReason, ServerCore, ServerError, ServiceId, WriteValue, AUTOMATION_DB,
+    BATCH_ANSWER_LOST, BATCH_CONTRACT_CHANGED, BATCH_DUPLICATE, BATCH_ID_CHANGED,
+    BATCH_ID_NOT_EXACT, BATCH_KEPT_BEFORE, BATCH_NO_KEY, BATCH_OTHER_VALUES, BATCH_QUEUE_FULL,
+    BATCH_RESTORE_MARKER, BATCH_RESULT_UNKNOWN, BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT,
+    HUB_SETTINGS_CHANGED, RUN_INTERRUPTED,
 };
 use serde_json::{json, Value};
 use support::reader::{catalog_json, status_json, MockReader};
@@ -1075,6 +1077,137 @@ async fn a_user_sends_the_batches_of_the_version_before_to_the_new_one() {
         assert!(is_lot(sent, lot) && sent.contract_version == "v-2");
     }
     assert_eq!(states(&core), [BatchState::Recorded; 3]);
+}
+
+/// Restored from a copy: batches are kept and answered, and nothing is sent
+/// until a user resumes it.
+#[tokio::test(start_paused = true)]
+async fn a_restored_ledger_sends_nothing_until_a_user_resumes_it() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let numbers = Arc::new(MemoryLedgerNumbers::default());
+    let start = || {
+        let core = ServerCore::start(profile.config()).unwrap();
+        core.use_ledger_numbers(numbers.clone());
+        core.set_batch_recorder(Some(Arc::new(plant.clone())));
+        core.set_hub_reader(Some(plant.reader.reader()));
+        core.set_hub_writer(Some(Arc::new(plant.clone())));
+        core
+    };
+    let core = start();
+    apply(&core).await.unwrap();
+    resubscribed().await;
+    plant.fails("busy");
+    plant.ask(1).await;
+    core.stop();
+    let db = profile.path().join(AUTOMATION_DB);
+    let copy = std::fs::read(&db).unwrap();
+
+    // Sent since the copy.
+    plant.answers(DbExecuteOutcome::Success);
+    let core = start();
+    resubscribed().await;
+    assert_eq!(batch(&core, 0).state, BatchState::Recorded);
+    assert_eq!(core.batch_sending().unwrap(), BatchSending::Allowed);
+    core.stop();
+    plant.entries();
+
+    let marker = profile.path().join(BATCH_RESTORE_MARKER);
+    for reason in [
+        SendingStopReason::NumberDiffers,
+        SendingStopReason::Restored,
+    ] {
+        std::fs::write(&db, &copy).unwrap();
+        if reason == SendingStopReason::Restored {
+            std::fs::write(&marker, "").unwrap();
+        }
+        let mut core = start();
+        resubscribed().await;
+        assert_eq!(plant.ask(2).await, ["DONE=1"]);
+        core.stop();
+        core = start();
+        resubscribed().await;
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert!(plant.entries().is_empty());
+        let stop = stopped(&core);
+        assert_eq!(stop.reason, reason);
+        assert!(core.resume_batch_sending("other", "管理者").is_err());
+        assert!(core.resume_batch_sending(&stop.id, " ").is_err());
+        core.resume_batch_sending(&stop.id, "管理者").unwrap();
+        assert!(!marker.exists());
+        settle().await;
+        assert_eq!(plant.entries().len(), 2);
+        assert_eq!(states(&core), [BatchState::Recorded; 2]);
+        core.stop();
+    }
+}
+
+fn stopped(core: &ServerCore) -> SendingStop {
+    match core.batch_sending().unwrap() {
+        BatchSending::Stopped { stop } => stop,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A store that does not answer until it is told to.
+#[derive(Debug, Default)]
+struct Locked(MemoryLedgerNumbers, AtomicBool);
+
+impl LedgerNumberStore for Locked {
+    fn get(&self, server: ServiceId) -> Result<Option<LedgerNumber>, ServerError> {
+        if self.1.load(Ordering::SeqCst) {
+            return Err(ServerError::new(ErrorCode::StorageFailed, "locked"));
+        }
+        self.0.get(server)
+    }
+
+    fn set(&self, server: ServiceId, number: LedgerNumber) -> Result<(), ServerError> {
+        self.0.set(server, number)
+    }
+}
+
+/// The copy has a stop of its own: its id does not resume what was restored
+/// since, before the ledger was compared or after.
+#[tokio::test(start_paused = true)]
+async fn a_stop_that_came_with_the_copy_resumes_nothing() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let numbers = Arc::new(Locked::default());
+    let marker = profile.path().join(BATCH_RESTORE_MARKER);
+    let start = || {
+        std::fs::create_dir_all(profile.path()).unwrap();
+        std::fs::write(&marker, "").unwrap();
+        let core = ServerCore::start(profile.config()).unwrap();
+        core.use_ledger_numbers(numbers.clone());
+        core.set_batch_recorder(Some(Arc::new(plant.clone())));
+        core
+    };
+    let core = start();
+    settle().await;
+    let old = stopped(&core);
+    core.stop();
+    let db = profile.path().join(AUTOMATION_DB);
+    let copy = std::fs::read(&db).unwrap();
+
+    std::fs::write(&db, &copy).unwrap();
+    numbers.1.store(true, Ordering::SeqCst);
+    let core = start();
+    let resume = |id: &str| core.resume_batch_sending(id, "管理者");
+    assert!(resume(&old.id).is_err());
+    settle().await;
+    let error = Some("locked".into());
+    let sending = core.batch_sending().unwrap();
+    assert_eq!(sending, BatchSending::NotCompared { error });
+    assert!(resume(&old.id).is_err());
+    assert!(marker.exists());
+
+    numbers.1.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let now = stopped(&core);
+    assert_ne!(now.id, old.id);
+    assert!(resume(&old.id).is_err());
+    assert!(marker.exists());
+    resume(&now.id).unwrap();
+    assert!(!marker.exists());
+    assert_eq!(core.batch_sending().unwrap(), BatchSending::Allowed);
 }
 
 struct Lease(Arc<AtomicBool>);
