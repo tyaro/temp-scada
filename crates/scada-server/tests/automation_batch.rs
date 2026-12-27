@@ -236,6 +236,12 @@ async fn resubscribed() {
 }
 
 async fn apply(core: &ServerCore) -> Result<(), AutomationApplyError> {
+    core.apply_automations(&project(), "sha256:1", "管理者")
+        .await
+        .map(|_| ())
+}
+
+fn project() -> String {
     let mut project: Value = serde_json::from_str(include_str!(
         "../../../examples/read-presentation.project.json"
     ))
@@ -253,9 +259,7 @@ async fn apply(core: &ServerCore) -> Result<(), AutomationApplyError> {
             "kind": "batchRecord", "command": "batch_log", "batchId": "LOT", "values": values,
         },
     }]);
-    core.apply_automations(&project.to_string(), "sha256:1", "管理者")
-        .await
-        .map(|_| ())
+    project.to_string()
 }
 
 fn last(core: &ServerCore) -> (RunRecord, Option<BatchRow>) {
@@ -868,4 +872,29 @@ async fn the_next_requests_go_on_after_a_result_that_is_not_known() {
     assert_eq!(run.outcome, RunOutcome::Uncertain);
     let batch = core.automation_batch(&unknown).unwrap().unwrap();
     assert_eq!(batch.values.map(|v| v.len()), Some(COLUMNS));
+}
+
+/// The key is deleted, or another one, between the check of the DB Commands
+/// and the ledger: what was applied stays.
+#[tokio::test(start_paused = true)]
+async fn an_apply_checked_with_another_key_is_refused() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    let prepare = || core.prepare_automations(project(), "sha256:2".into());
+    let revision = || core.applied_automations().unwrap().unwrap().revision;
+    let before = revision();
+    for key in [None, Some(plant.clone())] {
+        core.set_batch_recorder(Some(Arc::new(plant.clone())));
+        let prepared = prepare().await.unwrap();
+        core.set_batch_recorder(key.map(|key| Arc::new(key) as Arc<dyn BatchRecorder>));
+        let refused = core.store_automations(prepared, "管理者").unwrap_err();
+        assert!(
+            matches!(&refused, AutomationApplyError::Invalid { message } if message.contains("キーが変わりました")),
+            "{refused}"
+        );
+        assert_eq!(revision(), before);
+    }
+    let prepared = prepare().await.unwrap();
+    core.store_automations(prepared, "管理者").unwrap();
+    assert_eq!(revision(), before + 1);
 }

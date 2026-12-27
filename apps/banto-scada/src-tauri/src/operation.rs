@@ -41,6 +41,7 @@
 //! - `operation_history` (O4b) reads the operation history window's rows
 //!   (§9 照会) of the applied Project: read-only, allowed as the view is.
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -91,6 +92,9 @@ pub struct OperationState {
     /// The keyring of the key of the Hub's DB Commands (`crate::db_key`),
     /// which needs no record. [`Self::key_lock`] is held for it too.
     db_keys: DbKeyStore,
+    /// Counts the changes of that key, under [`Self::key_lock`]: a
+    /// registration that waited for the Hub does not undo a later one.
+    db_key_changes: AtomicU64,
     /// Held by a registration and a deletion of the write key, so two never
     /// interleave (the previous entry is read, then replaced). Waited for
     /// before the transition lock.
@@ -135,6 +139,7 @@ impl OperationState {
                     log: Mutex::new(Ok(log)),
                     keys,
                     db_keys: Err(NO_KEY_STORE),
+                    db_key_changes: AtomicU64::new(0),
                     key_lock: tokio::sync::Mutex::new(()),
                     retention_task: Mutex::new(Some(task)),
                     batch: BatchKeeper::new(),
@@ -152,6 +157,7 @@ impl OperationState {
             log: Mutex::new(Err(reason)),
             keys: Err(NO_KEY_STORE),
             db_keys: Err(NO_KEY_STORE),
+            db_key_changes: AtomicU64::new(0),
             key_lock: tokio::sync::Mutex::new(()),
             retention_task: Mutex::new(None),
             batch: BatchKeeper::new(),
@@ -167,6 +173,15 @@ impl OperationState {
 
     pub(crate) fn db_keys(&self) -> &DbKeyStore {
         &self.db_keys
+    }
+
+    pub(crate) fn db_key_changes(&self) -> u64 {
+        self.db_key_changes.load(Ordering::SeqCst)
+    }
+
+    /// Called with the key lock held, before the key is changed.
+    pub(crate) fn db_key_changing(&self) {
+        self.db_key_changes.fetch_add(1, Ordering::SeqCst);
     }
 
     pub(crate) async fn key_lock(&self) -> tokio::sync::MutexGuard<'_, ()> {

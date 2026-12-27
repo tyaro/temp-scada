@@ -46,6 +46,9 @@ describe("DB 操作専用キー", () => {
     expect(
       dbKeyErrorText({ code: "db_key_refused" }, "前の鍵は残ります。"),
     ).toMatch(/受け付けません.*前の鍵は残ります。$/);
+    expect(
+      dbKeyErrorText("db_key_changed", "前の鍵は残ります。"),
+    ).not.toContain("残ります");
     expect(dbKeyErrorText("something")).toContain("something");
   });
 });

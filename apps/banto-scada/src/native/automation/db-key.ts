@@ -63,6 +63,8 @@ const ERRORS: Record<string, string> = {
     "DB 操作専用キーの形ではありません。Hub の管理画面で発行した、bdb_ で始まる鍵をそのまま入れてください。",
   db_hub_not_local:
     "Hub が別の PC にあるため、使えません。今の版でバッチ記録ができるのは、Hub と同じ PC で server を動かすときだけです。",
+  db_key_changed:
+    "Hub に確かめている間に、別の操作で鍵が登録し直されたか削除されたため、登録していません。「読み直す」で今の状態を確かめてください。",
   db_key_refused:
     "Hub がこの鍵を受け付けません。失効していないか、別の Hub の鍵でないかを確かめてください。",
   db_unsupported: "この Hub は DB Command に対応していません。",
@@ -80,5 +82,7 @@ export function dbKeyErrorText(error: unknown, kept = ""): string {
     typeof error === "object" && error !== null && "code" in error
       ? String((error as { code: unknown }).code)
       : String(error);
-  return `${ERRORS[code] ?? `操作できませんでした（${code}）。`}${kept}`;
+  // 別の操作で変わったときは、何が残っているかを言えない。
+  const rest = code === "db_key_changed" ? "" : kept;
+  return `${ERRORS[code] ?? `操作できませんでした（${code}）。`}${rest}`;
 }

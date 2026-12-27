@@ -6,7 +6,9 @@
 //!
 //! A key is asked of the Hub before it is kept, with no lock held, so one the
 //! Hub does not take never replaces another. It is tied to the Hub the
-//! server is connected to, by the `hub_id`.
+//! server is connected to, by the `hub_id`. A key registered or deleted while
+//! the Hub was asked is the later one: the registration is refused
+//! ([`KEY_CHANGED`]).
 
 use std::sync::Arc;
 
@@ -50,6 +52,9 @@ pub struct DbKeyRegistered {
     /// The DB Commands the key may read; the Hub's administrator gives them.
     pub commands: Vec<String>,
 }
+
+/// The key was changed by another registration or a deletion meanwhile.
+const KEY_CHANGED: &str = "db_key_changed";
 
 type Refusal = Guarded<String>;
 
@@ -173,6 +178,7 @@ pub async fn server_db_key_register(
 ) -> Result<DbKeyRegistered, Refusal> {
     mode.require_editor().map_err(Guarded::Mode)?;
     let admin = admin(&auth).await?;
+    let changes = operations.db_key_changes();
     let (endpoint, hub_id) = hub_now(&server).await?;
     let key = DbKey::new(&endpoint, &hub_id, &secret);
     let commands = key.check().await.map_err(refused)?;
@@ -190,6 +196,10 @@ pub async fn server_db_key_register(
                 if !same() {
                     return Err(DbKeyError::NoHub.as_str().to_owned());
                 }
+                if operations.db_key_changes() != changes {
+                    return Err(KEY_CHANGED.to_owned());
+                }
+                operations.db_key_changing();
                 store(&operations)
                     .and_then(|store| key.save(store))
                     .map_err(|error| error.as_str().to_owned())
@@ -219,6 +229,7 @@ pub async fn server_db_key_delete(
         held.core().ok_or_else(not_embedded)?;
         admin
             .run(|| async {
+                operations.db_key_changing();
                 store(&operations)
                     .and_then(db_key::delete)
                     .map_err(|error| error.as_str().to_owned())

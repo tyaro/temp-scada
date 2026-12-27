@@ -214,14 +214,19 @@ pub(crate) struct MockHub {
     task: JoinHandle<()>,
     writes: HubWrites,
     before_catalog: BeforeCatalog,
+    before_commands: BeforeCatalog,
 }
 
-/// Run once, before the next catalog is answered.
+/// Run once, before the next catalog (or list of DB Commands) is answered.
 type BeforeCatalog = Arc<std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 impl MockHub {
     pub(crate) fn before_next_catalog(&self, run: impl FnOnce() + Send + 'static) {
         *self.before_catalog.lock().unwrap() = Some(Box::new(run));
+    }
+
+    pub(crate) fn before_next_commands(&self, run: impl FnOnce() + Send + 'static) {
+        *self.before_commands.lock().unwrap() = Some(Box::new(run));
     }
 
     pub(crate) async fn start() -> Self {
@@ -238,6 +243,8 @@ impl MockHub {
         let taken = Arc::clone(&writes);
         let before_catalog = BeforeCatalog::default();
         let before = Arc::clone(&before_catalog);
+        let before_commands = BeforeCatalog::default();
+        let commands = Arc::clone(&before_commands);
         let task = tokio::spawn(async move {
             loop {
                 let (mut stream, _) = listener.accept().await.unwrap();
@@ -245,6 +252,7 @@ impl MockHub {
                 let hub_id = hub_id.clone();
                 let taken = Arc::clone(&taken);
                 let before = Arc::clone(&before);
+                let commands = Arc::clone(&commands);
                 tokio::spawn(async move {
                     let mut peek = [0_u8; 1024];
                     let first_line = loop {
@@ -255,6 +263,10 @@ impl MockHub {
                     };
                     if first_line.starts_with("GET /api/v1/db-commands ") {
                         let head = request_head(&mut stream).await.to_lowercase();
+                        let run = commands.lock().unwrap().take();
+                        if let Some(run) = run {
+                            run();
+                        }
                         if head.contains(&format!("authorization: bearer {}\r\n", db_key())) {
                             let one = json!({"name": "batch_log", "contractVersion": "v-1"});
                             reply(&mut stream, &json!([one])).await;
@@ -324,6 +336,7 @@ impl MockHub {
             task,
             writes,
             before_catalog,
+            before_commands,
         }
     }
 

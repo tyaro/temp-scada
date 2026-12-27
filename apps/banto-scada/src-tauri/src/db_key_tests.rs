@@ -9,6 +9,7 @@ use crate::project::ProjectFileState;
 use crate::server::ServerHost;
 use crate::settings_admin_tests::operate;
 use serde_json::{json, Value};
+use std::sync::mpsc;
 use std::time::Duration;
 use tauri::async_runtime::block_on;
 use tauri::test::MockRuntime;
@@ -37,6 +38,23 @@ fn batch_project() -> Value {
     project
 }
 
+/// Why the server does not apply a batch record.
+fn apply_batch(
+    app: &tauri::App<MockRuntime>,
+    webview: &WebviewWindow<MockRuntime>,
+    dir: &TempDir,
+) -> Value {
+    let path = dir.0.join("plant.json");
+    std::fs::write(&path, batch_project().to_string()).unwrap();
+    let files = app.state::<ProjectFileState>();
+    let file_id = files.0.read(&path).unwrap().file_id;
+    let file = json!({ "fileId": file_id });
+    let saved = invoke(webview, "server_automations_saved", file).unwrap();
+    let args = json!({"fileId": file_id, "revision": 0, "hubId": HUB_ID,
+        "projectDigest": saved["saved"]["projectDigest"]});
+    invoke(webview, "server_automations_apply", args).unwrap()["error"].clone()
+}
+
 #[test]
 fn a_key_the_hub_takes_is_registered_for_that_hub_and_deleted() {
     let hub = block_on(MockHub::start());
@@ -52,21 +70,7 @@ fn a_key_the_hub_takes_is_registered_for_that_hub_and_deleted() {
     hub_seen(&webview);
 
     // What the apply says without a key, and with one.
-    let path = dir.0.join("plant.json");
-    std::fs::write(&path, batch_project().to_string()).unwrap();
-    let file_id = app
-        .state::<ProjectFileState>()
-        .0
-        .read(&path)
-        .unwrap()
-        .file_id;
-    let apply = || {
-        let file = json!({ "fileId": file_id });
-        let saved = call("server_automations_saved", file).unwrap();
-        let args = json!({"fileId": file_id, "revision": 0, "hubId": HUB_ID,
-            "projectDigest": saved["saved"]["projectDigest"]});
-        call("server_automations_apply", args).unwrap()["error"].clone()
-    };
+    let apply = || apply_batch(&app, &webview, &dir);
     let refused = apply();
     assert!(refused["message"]
         .as_str()
@@ -142,4 +146,55 @@ fn in_operation_only_an_admin_changes_the_key() {
         assert_eq!(invoke(&webview, command, args), Err(json!("unauthorized")));
     }
     assert!(invoke(&webview, "server_db_key", json!({})).is_ok());
+}
+
+/// A registration that waits for the Hub does not bring back a key deleted
+/// meanwhile, nor replace one registered meanwhile.
+#[test]
+fn a_registration_overtaken_by_another_change_keeps_nothing() {
+    let hub = block_on(MockHub::start());
+    let dir = TempDir::new();
+    let (app, webview) = app(&dir, AppMode::Editor, "editor");
+    give_reader(&app, &hub);
+    hub_seen(&webview);
+    let webview = &webview;
+    let register = || {
+        let secret = json!({ "secret": db_key() });
+        invoke(webview, "server_db_key_register", secret)
+    };
+    let entry = || {
+        let state = app.state::<OperationState>();
+        state.db_keys().as_ref().unwrap().get("db").unwrap()
+    };
+    register().unwrap();
+    let overtaken_by = |change: &dyn Fn()| {
+        let (told, asked) = mpsc::channel();
+        let (go, wait) = mpsc::channel::<()>();
+        hub.before_next_commands(move || {
+            told.send(()).unwrap();
+            let _ = wait.recv();
+        });
+        std::thread::scope(|scope| {
+            let registering = scope.spawn(register);
+            asked.recv_timeout(Duration::from_secs(20)).unwrap();
+            change();
+            go.send(()).unwrap();
+            assert_eq!(registering.join().unwrap(), Err(json!("db_key_changed")));
+        });
+        invoke(webview, "server_db_key", json!({})).unwrap()["usable"].clone()
+    };
+    let deleted = overtaken_by(&|| {
+        invoke(webview, "server_db_key_delete", json!({})).unwrap();
+    });
+    assert_eq!((deleted, entry()), (json!(false), None));
+    // Nothing was given to the server either.
+    let refused = apply_batch(&app, webview, &dir);
+    assert!(refused["message"].as_str().unwrap().contains("登録して"));
+
+    let other = overtaken_by(&|| {
+        register().unwrap();
+    });
+    assert_eq!(other, json!(true));
+    assert!(entry().is_some());
+    assert_eq!(apply_batch(&app, webview, &dir)["kind"], json!("types"));
 }

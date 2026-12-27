@@ -227,7 +227,8 @@ B3-2 で決めたこと（`crates/scada-host/src/db_key.rs`・`src-tauri/src/db_
 - 登録の前に、その鍵で DB Command の一覧を Hub に聞く。Hub が受け付けない鍵・答えが無いときは登録せず、前の鍵を残す。使える DB Command の名前を画面に出す。
 - 使うのは、server に適用中の Hub の接続先と `hub_id` が、登録したときと同じときだけ。違う Hub へは適用も登録もしない。
 - 鍵が無ければ、`batchRecord` のある Project の適用を断る。適用した後に無くなったときは、読まず送らず `ng`（`batch_no_key`、`errorCode` 5）。送る直前にも、同じ鍵のままかを確かめる。
-- **使えるのは、Hub が server と同じ PC にあるときだけ。** 接続先は読み用の接続と同じ `http` で、Hub も `DbClient` も、別の PC からの平文の DB Command を受けない。別の PC の Hub には、`https` の接続先と証明書の登録が要る（未着手。必要になったら作る）。
+- 確かめている間に鍵が変わったら、後の変更を残す。適用は、DB Command を読んだ鍵が台帳へ書くときも今の鍵でなければ断り、前の定義を残す。登録は、Hub に聞いている間に別の登録か削除があれば断る（`db_key_changed`）。
+- **使えるのは、Hub が server と同じ PC にあるときだけ。** 接続先は読み用の接続と同じ `http` で、Hub も `DbClient` も、別の PC からの平文の DB Command を受けない。バッチ記録を使う現場は同じ PC の構成だけなので、別の PC の Hub への対応（`https` の接続先と証明書の登録）は作らない（2026-12-27 オーナー）。
 - 処理が適用中のものと同じでも、`batchRecord` があれば適用し直せる。版と型を Hub から取り直す（`contract_changed`・`batch_tag_type_changed` の後の直し方）。
 
 - 結果の扱い（HTTP の番号だけでは決めず、`outcome`・版・相関 ID を見る）:
