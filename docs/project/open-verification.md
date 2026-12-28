@@ -18,7 +18,7 @@
 | #610 ブラウザ端末への値の配信       | SSE とポーリングへの自動切替が完了（#630・#631）                                                                                                                                                                                                 | 別の PC と LAN・実 PLC での計測                                                                                                                                     |
 | #608 搬送区画の配列表示             | 部品は完了（#642）。LEAPS で在席 API の値で確認済み                                                                                                                                                                                              | 実 Hub の配列タグからの供給                                                                                                                                         |
 | #606 工程図の埋め込み               | 完了、Issue は閉じた（#641・#642）                                                                                                                                                                                                               | npm の公開と実環境への配備。LEAPS は固定の tarball を使っている                                                                                                     |
-| S10b 自動の処理（PLC の合図で動く） | A1〜A3 が完了（#619 まで）                                                                                                                                                                                                                       | 実機の確認。B・C は下の「残課題」                                                                                                                                   |
+| S10b 自動の処理（PLC の合図で動く） | A1〜A3 が完了（#619 まで）。B（バッチ記録）は B4 まで実装（#737 まで）                                                                                                                                                                           | 実機の確認。B・C は下の「残課題」                                                                                                                                   |
 | 日締め（industrial#1209）           | 締め・公開・自動実行・整理・復旧が完了（#632〜#640）。既定は無効                                                                                                                                                                                 | 実運用のデータ・負荷、電源断                                                                                                                                        |
 | ブラウザ運転端末                    | server が MSI-A13・端末が KT-J4125 の構成で供用できる（2026-12-17、[受入記録](browser-terminal-acceptance.md#7-記録)）。SSE を入れる前の版での合格                                                                                               | SSE の版での確認                                                                                                                                                    |
 
@@ -96,8 +96,10 @@
 
 - **S10b**（[設計](../design/runtime/server-automation.md)）:
   - 実機受入の前に決める: server が止まっている間に PLC が要求を落として次を立てると、起動後に前の未送信の結果を返し得る。PLC 側の運用条件で防ぐか、停止時の回復の仕様を変えるか。
-  - B（バッチ記録）・C（レシピ）: Hub の口は、2026-12-24 に公開された [alpha.10](https://github.com/tyaro/banto-industrial/releases/tag/v0.3.0-alpha.10) に両方入った（レシピの照会 banto-industrial#1581、バッチの登録 banto-industrial#1580）。上流の実装待ちではなくなった。残りは SCADA 側の実装と、alpha.10 との結合の受入: DB 操作専用キーの配備、起動時はバッチの登録の受付が止まっていること、結果が分からないときの受付の停止と照合・復旧。PLC・実 DB との結合は未実施。
-  - B の読み方: 1 回に読めるのは 64 タグまでで、256 タグは 1 回で読めない。分けて読むと決めた（2026-12-27、[設計](../design/runtime/server-automation.md) §4.5）。バッチの識別を使い回す現場は無い。登録と照会を呼ぶ口は [banto-industrial#1692](https://github.com/tyaro/banto-industrial/issues/1692) で依頼中。
+  - B（バッチ記録、[控えと送り直しの設計](../design/runtime/batch-record-queue.md)）: SCADA 側は B4（控え・送信・保留・操作の画面・テンプレート）まで実装した。残りは B5（一覧と CSV）と、B6（隔離した Hub と PostgreSQL での受入）。どちらも上流の次のリリースを待つ（下の「上流の返事待ち」）。**B6 が終わるまで現場では使わない。** PLC・実 DB との結合は未実施。
+  - B の今の制約: 公開版の Hub（[alpha.12](https://github.com/tyaro/banto-industrial/releases/tag/v0.3.0-alpha.12) まで）は、起動の後と結果不明の後に登録の受付が止まり、管理者の再開が要る。結果不明と重複は SCADA が保留にし、人が片付ける（[手順書](../guides/operations-runbook.md) §5.5）。人の操作をなくす作りは上流の次の版と SCADA 側の対応で入る。
+  - C（レシピ）: 未実装。Hub の照会（banto-industrial#1581）は [alpha.10](https://github.com/tyaro/banto-industrial/releases/tag/v0.3.0-alpha.10) に入っている。`banto-tagclient` から呼ぶ口は次のリリースで入る。
+  - B の読み方: 1 回に読めるのは 64 タグまでで、256 タグは 1 回で読めない。分けて読むと決めた（2026-12-27、[設計](../design/runtime/server-automation.md) §4.5）。バッチの識別を使い回す現場は無い。
   - アンサー回路を模擬 PLC 側に置く案は未決。
   - 制約: 適用の直前に別のアプリが Project ファイルを書き換えた場合は検出しない。
 - **日締め**（industrial#1209、[実装状況](implementation-status.md#確定履歴の日別転記industrial-1209)）: 既定は無効（feature `committed-day` と環境変数の両方が要る）。実運用のデータ・負荷と電源断は未検証。
@@ -111,8 +113,9 @@
 
 ## 上流の返事待ち
 
-2026-12-27 に確認。こちらから伝えることは残っていない。警報の名前と文言の日英（banto-industrial#1622）は「警報サーバーには訳を持たせない」で決着し、訳は SCADA の側だけが持つ。
+2026-12-29 に確認。こちらから伝えることは残っていない。警報の名前と文言の日英（banto-industrial#1622）は「警報サーバーには訳を持たせない」で決着し、訳は SCADA の側だけが持つ。
 
 - **banto-industrial#1209**（SCADA Host への組み込み）: 日締めの結合が終わったことを[伝えた](https://github.com/tyaro/banto-industrial/issues/1209#issuecomment-7983964403)。残る部品の時期と、別リポジトリのまま続けるかはオーナーの判断待ち。
-- **banto-industrial#1580**（バッチ記録の DB Command）: alpha.10 で公開された。返事待ちではなくなり、残りは上の「残課題」の S10b の結合の受入。
+- **banto-industrial#1692**（`banto-tagclient` の DB Command と Dataset の口）・**#1710**（無人の送り直しと受付の自動再開）: どちらも上流の main に入り、リリース待ち。公開されたら SDK を上げて、バッチ記録の B5・B6 を進める。
+- **banto-industrial#1580**（バッチ記録の DB Command）: alpha.10 で公開された。残りの 3 項目（SCADA とつないだ応答、24 時間の並行運転、256 点の鮮度）は、B6 で確かめて報告する。
 - Banto へ出した件はすべて閉じている。
