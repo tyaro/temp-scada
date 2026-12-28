@@ -8,6 +8,7 @@
     type AutomationHost,
     type AutomationSnapshot,
   } from "./automations";
+  import { decisionText } from "./batch-queue";
   import {
     batchResultText,
     investigationSteps,
@@ -46,12 +47,13 @@
         "error" in answer ? automationErrorText("read", answer.error) : null;
     },
   );
-  // 送り終えたか保留になるまで、内容が変わる。
+  // 片付くまで、内容が変わる（保留も、管理者の操作で動く）。
   $effect(() => {
     void snapshot;
     untrack(() => {
       const settled =
-        shown === null || (shown && shown.batch.state !== "waiting");
+        shown === null ||
+        (shown && !["waiting", "held"].includes(shown.batch.state));
       if ((!settled || issue) && !reader.waiting()) reader.ask();
     });
   });
@@ -127,6 +129,10 @@
       <dd>
         {batch.sentAtMs === undefined ? "ありません" : timeText(batch.sentAtMs)}
       </dd>
+      {#if decisionText(batch)}
+        <dt>最後の操作</dt>
+        <dd data-automation-batch-decision>{decisionText(batch)}</dd>
+      {/if}
       <dt>DB Command</dt>
       <dd>{batch.command}（版 {batch.contractVersion}）</dd>
     </dl>

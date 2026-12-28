@@ -2,6 +2,8 @@
   import { onDestroy, tick, untrack } from "svelte";
   import { Modal } from "@banto/ui";
   import AutomationBatchDetail from "./AutomationBatchDetail.svelte";
+  import AutomationBatchQueue from "./AutomationBatchQueue.svelte";
+  import type { QueuedBatches } from "./batch-queue";
   import {
     AUTOMATION_RUNS_SHOWN,
     automationErrorText,
@@ -77,6 +79,25 @@
   });
   onDestroy(() => runsReader.cancel());
 
+  /** 1 件ずつ決めるバッチ。読み直せなければ、前のものは出さない。 */
+  let batches = $state.raw<QueuedBatches | null>(null);
+  let batchesIssue = $state<string | null>(null);
+  const batchesReader = createReader<QueuedBatches>(
+    () => host.batches(),
+    (answer) => {
+      batches = "value" in answer ? answer.value : null;
+      batchesIssue =
+        "error" in answer ? automationErrorText("read", answer.error) : null;
+    },
+  );
+  const queued = $derived((status?.batches.lines.length ?? 0) > 0);
+  $effect(() => {
+    void snapshot;
+    if (!open || !queued) batchesReader.cancel();
+    else if (!batchesReader.waiting()) untrack(() => batchesReader.ask());
+  });
+  onDestroy(() => batchesReader.cancel());
+
   /** 開いているバッチ記録の控えと、開いた釦。 */
   let batch = $state.raw<{
     runId: string;
@@ -113,7 +134,7 @@
   // （server も送られた内容を照合する）。
   $effect(() => {
     if (!status || busy || !asking) return;
-    if (stillAsked(status, asking.at, asking.change)) return;
+    if (stillAsked(status, asking.at, asking.change, batches)) return;
     untrack(() =>
       say({
         text: "確かめている間に処理の状態が変わったため、確かめを閉じました。今の状態を見てから、もう一度操作してください。",
@@ -131,6 +152,9 @@
     messageBox?.focus();
   }
 
+  /** 「送るのをやめる」の隣に「やめる」を置くと、取り違える。 */
+  const asksToGiveUp = (change: AutomationChange) =>
+    change.kind === "batchDrop";
   function ask(change: AutomationChange, at: string) {
     asking = { change, at };
     message = null;
@@ -186,7 +210,7 @@
         data-automation-yes>{changeText(change).yes}</button
       >
       <button type="button" disabled={busy} onclick={() => (asking = null)}
-        >やめる</button
+        >{asksToGiveUp(change) ? "決めずに戻る" : "やめる"}</button
       >
     </div>
   </div>
@@ -201,7 +225,7 @@
     {/if}
     {#if !allowed}
       <p class="detail" data-automation-admin>
-        止める・再開・後始末のやり直しができるのは管理者だけです。操作するには、管理者でログインしてください。
+        止める・再開・後始末のやり直しと、バッチの操作ができるのは管理者だけです。操作するには、管理者でログインしてください。
       </p>
     {/if}
     {#if message}
@@ -266,6 +290,19 @@
             onclose={() => void closeBatch()}
           />
         {/key}
+      {/if}
+
+      {#if queued}
+        <AutomationBatchQueue
+          {status}
+          current={unknown === null}
+          {batches}
+          issue={batchesIssue}
+          {asking}
+          {changeButton}
+          {batchButton}
+          {confirm}
+        />
       {/if}
 
       <section>

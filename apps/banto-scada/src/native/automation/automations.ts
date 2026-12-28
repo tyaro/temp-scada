@@ -8,6 +8,15 @@ import type { DisplayLocale } from "../../lib/localization.svelte";
 import * as m from "../../lib/paraglide/messages.js";
 import { formatTagTime } from "../../lib/tagout";
 import { serverSettingsRefusedText } from "../server/settings-permission";
+import {
+  batchChangeAt,
+  batchChangeText,
+  batchIssues,
+  type BatchChange,
+  type BatchQueue,
+  type QueuedBatches,
+  type SameDestination,
+} from "./batch-queue";
 import { uncertainBatchText, type AutomationBatch } from "./batch-record";
 
 export type ExecutionState =
@@ -91,6 +100,8 @@ export interface AutomationStatus {
   stopped: StoppedAutomation[];
   standingRequests: StandingRequest[];
   uncertainRuns: RunRecord[];
+  /** DB へ送る前のバッチ記録。前の定義で控えたものも入る。 */
+  batches: BatchQueue;
 }
 
 type Invoke = <T>(
@@ -118,6 +129,17 @@ export interface AutomationHost {
   /** 止まっていなければ false。 */
   resume(automationId: string, confirmed: ResumeConfirmed): Promise<boolean>;
   retryCleanup(requestTag: string, runId: string): Promise<void>;
+  /** 1 件ずつ決めるバッチ。 */
+  batches(): Promise<QueuedBatches>;
+  resendBatch(
+    runId: string,
+    confirmed: { changes: number; contractVersion: string },
+  ): Promise<void>;
+  dropBatch(runId: string, changes: number): Promise<void>;
+  holdBatch(runId: string, changes: number): Promise<void>;
+  /** 新しい版で送ることにした件数と、列が違って保留にした件数。 */
+  moveBatches(same: SameDestination): Promise<{ moved: number; held: number }>;
+  resumeBatchSending(stopId: string): Promise<void>;
 }
 
 export function createAutomationHost(invoke: Invoke): AutomationHost {
@@ -133,6 +155,20 @@ export function createAutomationHost(invoke: Invoke): AutomationHost {
       invoke<boolean>("server_automation_resume", { automationId, confirmed }),
     retryCleanup: async (requestTag, runId) => {
       await invoke("server_automation_cleanup_retry", { requestTag, runId });
+    },
+    batches: () => invoke<QueuedBatches>("server_automation_batches"),
+    resendBatch: async (runId, confirmed) => {
+      await invoke("server_automation_batch_resend", { runId, confirmed });
+    },
+    dropBatch: async (runId, changes) => {
+      await invoke("server_automation_batch_drop", { runId, changes });
+    },
+    holdBatch: async (runId, changes) => {
+      await invoke("server_automation_batch_hold", { runId, changes });
+    },
+    moveBatches: (same) => invoke("server_automation_batches_move", { same }),
+    resumeBatchSending: async (stopId) => {
+      await invoke("server_automation_batch_sending_resume", { stopId });
     },
   };
 }
@@ -223,8 +259,9 @@ export function automationErrorText(
   switch (code) {
     case "record_failed":
     case "profile_corrupt":
-    case "storage_failed":
       return "server の処理の台帳（automation.db）を読み書きできません。";
+    case "storage_failed":
+      return "server の置き場のファイル（処理の台帳か、復元の印）を読み書きできません。";
     case "server_stopped":
       return "server は停止しました。";
     case "no_answer":
@@ -320,6 +357,9 @@ export function reasonText(reason: string): string {
 export type IssueKind =
   | "clearFailed"
   | "uncertain"
+  | "batchStopped"
+  | "batchHeld"
+  | "batchWaiting"
   | "otherHub"
   | "stopped"
   | "requestLate"
@@ -333,6 +373,17 @@ const ISSUE_KINDS: readonly {
 }[] = [
   { kind: "clearFailed", label: m.auto_issue_clear_failed, variant: "danger" },
   { kind: "uncertain", label: m.auto_issue_uncertain, variant: "danger" },
+  {
+    kind: "batchStopped",
+    label: m.auto_issue_batch_stopped,
+    variant: "danger",
+  },
+  { kind: "batchHeld", label: m.auto_issue_batch_held, variant: "danger" },
+  {
+    kind: "batchWaiting",
+    label: m.auto_issue_batch_waiting,
+    variant: "warning",
+  },
   { kind: "otherHub", label: m.auto_issue_other_hub, variant: "warning" },
   { kind: "stopped", label: m.auto_issue_stopped, variant: "warning" },
   { kind: "requestLate", label: m.auto_issue_request_late, variant: "warning" },
@@ -356,7 +407,8 @@ export type IssueAction =
       name: string;
       confirmed: ResumeConfirmed;
     }
-  | { kind: "cleanup"; requestTag: string; runId: string; name: string };
+  | { kind: "cleanup"; requestTag: string; runId: string; name: string }
+  | Extract<BatchChange, { kind: "batchSendingResume" }>;
 
 export interface AutomationIssue {
   key: string;
@@ -366,6 +418,8 @@ export interface AutomationIssue {
   text: string;
   atMs?: number;
   action?: IssueAction;
+  /** 上端に出す件数。無ければ 1。 */
+  count?: number;
   /** 控えた内容を開ける、バッチ記録の実行。 */
   batch?: { runId: string; sent: boolean };
 }
@@ -429,7 +483,10 @@ function uncertainText(sent: boolean | undefined, reason?: string): string {
 }
 
 /** 人が確かめることの一覧。重い順、その中は server の順。 */
-export function automationIssues(status: AutomationStatus): AutomationIssue[] {
+export function automationIssues(
+  status: AutomationStatus,
+  now = Date.now(),
+): AutomationIssue[] {
   const out: AutomationIssue[] = [];
   const uncertainOpen = new Set<string>();
   for (const open of status.openExecutions) {
@@ -486,6 +543,7 @@ export function automationIssues(status: AutomationStatus): AutomationIssue[] {
         atMs: run.finishedAtMs ?? run.triggeredAtMs,
         batch: keptBatch(run.id, run.batchSent),
       });
+  out.push(...batchIssues(status, now));
   if (status.applied && status.onAppliedHub === false)
     out.push({
       key: "hub",
@@ -548,7 +606,9 @@ export function automationBadge(
   if (issues.length) {
     const kinds = ISSUE_KINDS.map((entry) => ({
       ...entry,
-      count: issues.filter((issue) => issue.kind === entry.kind).length,
+      count: issues
+        .filter((issue) => issue.kind === entry.kind)
+        .reduce((total, issue) => total + (issue.count ?? 1), 0),
     })).filter((entry) => entry.count);
     const labels = kinds.map((entry) =>
       entry.kind === "otherHub"
@@ -722,12 +782,21 @@ export const timeText = formatTagTime;
 /** 確かめてから送る操作。 */
 export type AutomationChange =
   | { kind: "stop"; automationId: string; name: string; revision: number }
-  | IssueAction;
+  | IssueAction
+  | BatchChange;
 
 export function changeKey(change: AutomationChange): string {
-  return change.kind === "cleanup"
-    ? `cleanup:${change.runId}`
-    : `${change.kind}:${change.automationId}`;
+  switch (change.kind) {
+    case "stop":
+    case "resume":
+      return `${change.kind}:${change.automationId}`;
+    case "batchMove":
+      return `${change.kind}:${change.same.from}`;
+    case "batchSendingResume":
+      return change.kind;
+    default:
+      return `${change.kind}:${change.runId}`;
+  }
 }
 
 /**
@@ -738,8 +807,10 @@ export function stillAsked(
   status: AutomationStatus,
   at: string,
   change: AutomationChange,
+  batches: QueuedBatches | null = null,
 ): boolean {
   const now =
+    batchChangeAt(status, batches, at) ??
     automationIssues(status).find((issue) => issue.key === at)?.action ??
     automationRows(status).find((row) => rowPlace(row.id) === at)?.change;
   return JSON.stringify(now) === JSON.stringify(change);
@@ -776,6 +847,8 @@ export function changeText(change: AutomationChange): {
         yes: "0 を書く",
         done: `${name}の後始末を始めました。終わるとこの一覧から消えます。`,
       };
+    default:
+      return batchChangeText(change);
   }
 }
 
@@ -794,6 +867,22 @@ export async function runChange(
       break;
     case "cleanup":
       await host.retryCleanup(change.requestTag, change.runId);
+      break;
+    case "batchResend":
+      await host.resendBatch(change.runId, change.confirmed);
+      break;
+    case "batchDrop":
+      await host.dropBatch(change.runId, change.changes);
+      break;
+    case "batchHold":
+      await host.holdBatch(change.runId, change.changes);
+      break;
+    case "batchMove": {
+      const { moved, held } = await host.moveBatches(change.same);
+      return `${moved} 件を新しい版で送ることにしました。${held ? `${held} 件は列が違うため、保留にしました。` : ""}`;
+    }
+    case "batchSendingResume":
+      await host.resumeBatchSending(change.stopId);
   }
   return changeText(change).done;
 }

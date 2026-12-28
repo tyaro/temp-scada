@@ -181,6 +181,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         automationRuns: [] as Record<string, unknown>[],
         /** What `server_automation_batch` answers, by run. */
         automationBatches: {} as Record<string, unknown>,
+        /** What `server_automation_batches` answers. */
+        automationQueued: { held: [], first: [] } as Record<string, any[]>,
         /** The changes of the automations received. */
         automationChanges: [] as unknown[],
         seq: 1,
@@ -706,6 +708,11 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
               case "server_automations":
               case "server_automation_runs":
               case "server_automation_batch":
+              case "server_automation_batches":
+              case "server_automation_batch_resend":
+              case "server_automation_batch_drop":
+              case "server_automation_batches_move":
+              case "server_automation_batch_sending_resume":
               case "server_automation_stop":
               case "server_automation_resume":
               case "server_automation_cleanup_retry": {
@@ -723,7 +730,23 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                   return structuredClone(
                     host.automationBatches[args!.runId as string] ?? null,
                   );
+                if (command === "server_automation_batches")
+                  return structuredClone(host.automationQueued);
                 host.automationChanges.push([command, args]);
+                if (command === "server_automation_batches_move")
+                  return { moved: 2, held: 0 };
+                if (command.startsWith("server_automation_batch_")) {
+                  if (command.endsWith("sending_resume"))
+                    host.automations.batches.sending = { kind: "allowed" };
+                  else {
+                    host.automationQueued.held =
+                      host.automationQueued.held.filter(
+                        (row) => row.batch.runId !== args!.runId,
+                      );
+                    host.automations.batches.lines[0].held -= 1;
+                  }
+                  return null;
+                }
                 const id = args!.automationId;
                 const stopped = host.automations.stopped as any[];
                 if (command === "server_automation_stop") {
@@ -5219,6 +5242,12 @@ test.describe("the server's automations (S10b A3-2)", () => {
     stopped: [] as unknown[],
     standingRequests: [] as unknown[],
     uncertainRuns: [] as unknown[],
+    batches: {
+      keepsChanges: true,
+      sending: { kind: "allowed" },
+      limit: 10_000,
+      lines: [] as unknown[],
+    },
   });
   const troubled = () => ({
     ...quiet(),
@@ -5379,6 +5408,147 @@ test.describe("the server's automations (S10b A3-2)", () => {
   });
 
   for (const theme of ["light", "dark"] as const)
+    test(`lets an administrator decide about the kept batches (${theme})`, async ({
+      page,
+    }) => {
+      const now = Date.now();
+      const row = (n: number, over: object, resendTo?: string) => ({
+        automationName: "ロットの記録",
+        triggeredAtMs: now - 3_600_000 + n * 60_000,
+        hubId: "hub-1",
+        resendTo,
+        batch: {
+          runId: `run-${n}`,
+          command: "batch_log",
+          contractVersion: "v-1",
+          recordName: "line_a",
+          batchId: n,
+          storedAtMs: now - 3_600_000,
+          sending: false,
+          state: "held",
+          changes: n,
+          tries: 1,
+          ...over,
+        },
+      });
+      const line = {
+        hubId: "hub-1",
+        command: "batch_log",
+        contractVersion: "v-1",
+        waiting: 2,
+        neverSent: 2,
+        held: 203,
+        firstStoredAtMs: now - 3_600_000,
+        firstReason: "db_contract_changed",
+        stopped: { reason: "db_contract_changed", atMs: now - 60_000 },
+        appliedVersion: "v-2",
+      };
+      const status = quiet();
+      const stop = { id: "stop-1", reason: "restored", stoppedAtMs: now };
+      await start(page, {
+        ...status,
+        hubId: "HUB-1",
+        batches: {
+          ...status.batches,
+          sending: { kind: "stopped", stop },
+          lines: [line],
+        },
+      });
+      await page.evaluate(
+        ({ theme, queued }) => {
+          document.documentElement.dataset.theme = theme;
+          (window as any).__runtimeHost.automationQueued = queued;
+        },
+        {
+          theme,
+          queued: {
+            held: [
+              row(41, { reason: "batch_answer_lost", sentAtMs: 1 }, "v-2"),
+              row(42, { reason: "batch_duplicate" }, "v-2"),
+              row(43, { reason: "batch_columns_changed" }),
+            ],
+            first: [row(44, { state: "waiting" }, "v-2")],
+          },
+        },
+      );
+      const entry = page.locator(ENTRY);
+      await expect(entry).toHaveText("自動: バッチ送信停止 2・バッチ保留 203");
+      await entry.click();
+      const list = dialog(page);
+      const message = list.locator("[data-automation-message]");
+      const queue = list.locator("[data-automation-queue]");
+      const held = (n: number) =>
+        queue.locator(`[data-automation-held="run-${n}"]`);
+      // Three are listed of all there are.
+      await expect(queue.locator("[data-automation-held-more]")).toContainText(
+        "203 件",
+      );
+      await expect(held(43)).toContainText("列が違う");
+      await expect(
+        held(43).getByRole("button", { name: /もう一度送る/ }),
+      ).toHaveCount(0);
+      await held(41)
+        .getByRole("button", { name: /もう一度送る/ })
+        .click();
+      const confirm = list.locator("[data-automation-confirm]");
+      await expect(confirm).toContainText("登録先の DB と表");
+      await queue.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: test.info().outputPath(`batch-queue-${theme}.png`),
+      });
+      await list.locator("[data-automation-yes]").click();
+      await expect(message).toBeFocused();
+      await expect(held(41)).toHaveCount(0);
+      await held(42)
+        .getByRole("button", { name: /送るのをやめる/ })
+        .click();
+      await expect(confirm.getByRole("button")).toHaveText([
+        "送るのをやめる",
+        "決めずに戻る",
+      ]);
+      await list.locator("[data-automation-yes]").click();
+      await expect(held(42)).toHaveCount(0);
+      await queue.getByRole("button", { name: /新しい版で送る/ }).click();
+      await list.locator("[data-automation-yes]").click();
+      await expect(message).toContainText("2 件を新しい版で");
+      await list.getByRole("button", { name: /送信を再開/ }).click();
+      await expect(confirm).toContainText("前の PC");
+      await page.screenshot({
+        path: test.info().outputPath(`batch-restore-${theme}.png`),
+      });
+      await list.locator("[data-automation-yes]").click();
+      await expect(message).toContainText("再開しました");
+      const same = {
+        hubId: READ_HUB.hubId,
+        revision: 3,
+        command: "batch_log",
+        from: "v-1",
+        to: "v-2",
+      };
+      expect(await changes(page)).toEqual([
+        [
+          "server_automation_batch_resend",
+          {
+            runId: "run-41",
+            confirmed: { changes: 41, contractVersion: "v-2" },
+          },
+        ],
+        ["server_automation_batch_drop", { runId: "run-42", changes: 42 }],
+        ["server_automation_batches_move", { same }],
+        ["server_automation_batch_sending_resume", { stopId: "stop-1" }],
+      ]);
+
+      // What was read before is not shown as how it is now.
+      await page.evaluate(() => {
+        (window as any).__runtimeHost.automationError = { code: "gone" };
+      });
+      await expect(queue.locator("[data-automation-line-state]")).toHaveText(
+        "今の様子は確かめられません",
+      );
+      await expect(queue.getByRole("button")).toHaveCount(0);
+    });
+
+  for (const theme of ["light", "dark"] as const)
     test(`shows how to look into a batch of an unknown result (${theme})`, async ({
       page,
     }) => {
@@ -5439,7 +5609,7 @@ test.describe("the server's automations (S10b A3-2)", () => {
       await expect(detail.getByRole("heading").first()).toBeFocused();
       await expect(
         detail.locator("[data-automation-batch-steps] li"),
-      ).toHaveCount(5);
+      ).toHaveCount(6);
       await expect(detail.locator("[data-automation-batch-hub]")).toHaveText(
         "5e8a1c7d-2f4b-4a6c-8d9e-1f2a3b4c5d6e",
       );
