@@ -3,7 +3,7 @@
   import { Modal } from "@banto/ui";
   import AutomationBatchDetail from "./AutomationBatchDetail.svelte";
   import AutomationBatchQueue from "./AutomationBatchQueue.svelte";
-  import type { QueuedBatches } from "./batch-queue";
+  import { needsCurrentState, type QueuedBatches } from "./batch-queue";
   import {
     AUTOMATION_RUNS_SHOWN,
     automationErrorText,
@@ -134,6 +134,15 @@
   // （server も送られた内容を照合する）。
   $effect(() => {
     if (!status || busy || !asking) return;
+    if (!offered(asking.change)) {
+      untrack(() =>
+        say({
+          text: "処理の状態を確かめられなくなったため、確かめを閉じました。操作はしていません。",
+          failed: true,
+        }),
+      );
+      return;
+    }
     if (stillAsked(status, asking.at, asking.change, batches)) return;
     untrack(() =>
       say({
@@ -142,6 +151,10 @@
       }),
     );
   });
+
+  /** 状態を読めていない間は、バッチの操作をさせない。 */
+  const offered = (change: AutomationChange) =>
+    unknown === null || !needsCurrentState(change);
 
   /** 確かめを閉じて、結果の文を出す。 */
   async function say(next: { text: string; failed: boolean }) {
@@ -160,7 +173,7 @@
     message = null;
   }
   async function send(change: AutomationChange) {
-    if (busy) return;
+    if (busy || !offered(change)) return;
     busy = true;
     const mine = shown;
     let next: { text: string; failed: boolean };
@@ -177,7 +190,7 @@
 </script>
 
 {#snippet changeButton(change: AutomationChange, at: string)}
-  {#if asking?.at !== at}
+  {#if asking?.at !== at && offered(change)}
     <button
       type="button"
       disabled={!allowed || busy}

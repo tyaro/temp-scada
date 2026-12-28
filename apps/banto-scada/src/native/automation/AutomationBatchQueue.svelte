@@ -19,6 +19,7 @@
     movePlace,
     resendOf,
     resendPlace,
+    shortHub,
     waitingCount,
     type QueuedBatches,
   } from "./batch-queue";
@@ -64,7 +65,7 @@
     <table aria-label="DB Command ごとのバッチ">
       <thead>
         <tr>
-          <th scope="col">DB Command（版）</th>
+          <th scope="col">DB Command（版）・Hub</th>
           <th scope="col">待ち</th>
           <th scope="col">保留</th>
           <th scope="col">先頭を控えた時刻</th>
@@ -77,10 +78,15 @@
           {@const move = moveOf(status, line)}
           {@const hold = holdOf(line, batches)}
           <tr data-automation-line={line.contractVersion}>
-            <td>{line.command}（{line.contractVersion}）</td>
+            <td
+              >{line.command}（{line.contractVersion}）<br /><span
+                class="detail"
+                title={line.hubId}>Hub {shortHub(line.hubId)}</span
+              ></td
+            >
             <td>{line.waiting}</td>
             <td>{line.held}</td>
-            <td
+            <td class="time"
               >{line.firstStoredAtMs === undefined
                 ? ""
                 : timeText(line.firstStoredAtMs)}</td
@@ -125,7 +131,9 @@
             <tr>
               <th scope="col">合図の時刻</th>
               <th scope="col">名前</th>
+              <th scope="col">記録の名前</th>
               <th scope="col">バッチの識別</th>
+              <th scope="col">DB Command（版）・Hub</th>
               <th scope="col">理由</th>
               <th scope="col"><span class="visually-hidden">操作</span></th>
             </tr>
@@ -136,9 +144,16 @@
               {@const resend = resendOf(row)}
               {@const decided = decisionText(row.batch)}
               <tr data-automation-held={run}>
-                <td>{timeText(row.triggeredAtMs)}</td>
+                <td class="time">{timeText(row.triggeredAtMs)}</td>
                 <td>{row.automationName}</td>
+                <td>{row.batch.recordName}</td>
                 <td>{row.batch.batchId}</td>
+                <td
+                  >{row.batch.command}（{row.batch.contractVersion}）<br /><span
+                    class="detail"
+                    title={row.hubId}>Hub {shortHub(row.hubId)}</span
+                  ></td
+                >
                 <td
                   >{heldText(row)}{#if decided}<br /><span class="detail"
                       >最後の操作: {decided}</span
@@ -147,7 +162,7 @@
                 <td class="actions">
                   {@render batchButton(
                     run,
-                    row.automationName,
+                    dropOf(row).name,
                     row.batch.sentAtMs === undefined
                       ? "バッチの内容"
                       : "調べ方",
@@ -162,7 +177,7 @@
                 </td>
               </tr>
               {#if asking && [resendPlace(run), dropPlace(run)].includes(asking.at)}
-                <tr><td colspan="5">{@render confirm(asking.change)}</td></tr>
+                <tr><td colspan="7">{@render confirm(asking.change)}</td></tr>
               {/if}
             {/each}
           </tbody>
@@ -217,6 +232,10 @@
     position: sticky;
     top: 0;
     background: var(--banto-surface);
+  }
+  th,
+  .time {
+    white-space: nowrap;
   }
   .actions {
     text-align: right;

@@ -73,12 +73,16 @@ export interface SameDestination {
   to: string;
 }
 
-/** 管理者がバッチについて決めること。 */
+/**
+ * 管理者がバッチについて決めること。`name` は一覧の釦と結果の文に、`target` は
+ * 取り違えないよう確かめに出す。
+ */
 export type BatchChange =
   | {
       kind: "batchResend";
       runId: string;
       name: string;
+      target: string;
       command: string;
       /** 控えたときの版。`confirmed` の版と違えば、登録先を確かめさせる。 */
       from: string;
@@ -89,11 +93,31 @@ export type BatchChange =
       kind: "batchDrop" | "batchHold";
       runId: string;
       name: string;
+      target: string;
       sent: boolean;
       changes: number;
     }
-  | { kind: "batchMove"; name: string; count: number; same: SameDestination }
+  | {
+      kind: "batchMove";
+      name: string;
+      target: string;
+      count: number;
+      same: SameDestination;
+    }
   | { kind: "batchSendingResume"; name: string; stopId: string };
+
+/**
+ * 今の状態を読めているときだけしてよい操作か。バッチの操作は、取り消せないか、
+ * DB への送信を始めるので、前の状態のままではさせない。処理を止めるのは妨げない。
+ */
+export const needsCurrentState = (change: { kind: string }) =>
+  change.kind.startsWith("batch");
+
+/** 一覧に出す、短くした Hub ID。全文は添え書きと確かめに出す。 */
+export const shortHub = (hubId: string) =>
+  hubId.length > 12 ? `${hubId.slice(0, 8)}…` : hubId;
+const lineName = (line: BatchLine) =>
+  `${line.command}（版 ${line.contractVersion}、Hub ${shortHub(line.hubId)}）`;
 
 /** 待ちが長いとみなす時間（設計 §4）。 */
 export const WAITS_LONG_MS = 5 * 60_000;
@@ -187,7 +211,7 @@ export function batchIssues(
       stopped(
         `batch:stop:${lineKey(line)}`,
         `DB への送信が止まっています（${reasonText(line.stopped!.reason)}）。待っているバッチは ${line.waiting} 件です。${repairText(line)}`,
-        { name: line.command, atMs: line.stopped!.atMs },
+        { name: lineName(line), atMs: line.stopped!.atMs },
       );
     else if (
       line.firstStoredAtMs !== undefined &&
@@ -196,7 +220,7 @@ export function batchIssues(
       out.push({
         key: `batch:wait:${lineKey(line)}`,
         kind: "batchWaiting",
-        name: line.command,
+        name: lineName(line),
         count: line.waiting,
         text: `DB へまだ送れていないバッチが ${line.waiting} 件あります。${lineStateText(status, line)}。控えてあるので、送れるようになれば古い順に送ります。`,
         atMs: line.firstStoredAtMs,
@@ -237,8 +261,10 @@ export function lineStateText(
     : `間を空けて送り直します（${reasonText(line.firstReason)}）`;
 }
 
-const batchName = ({ automationName, batch }: QueuedBatch) =>
-  `${automationName} のバッチ ${batch.batchId}`;
+const batchName = ({ automationName, hubId, batch }: QueuedBatch) =>
+  `${automationName} のバッチ ${batch.batchId}（${batch.recordName}、Hub ${shortHub(hubId)}）`;
+const batchTarget = ({ hubId, batch }: QueuedBatch) =>
+  `対象: 記録の名前 ${batch.recordName}、バッチの識別 ${batch.batchId}、DB Command ${batch.command}（版 ${batch.contractVersion}）、Hub ${hubId}。`;
 const mayBeRecorded = (batch: BatchRow) => batch.sentAtMs !== undefined;
 
 export const resendPlace = (runId: string) => `batch-resend:${runId}`;
@@ -254,6 +280,7 @@ export function resendOf(queued: QueuedBatch): BatchChange | null {
     kind: "batchResend",
     runId: batch.runId,
     name: batchName(queued),
+    target: batchTarget(queued),
     command: batch.command,
     from: batch.contractVersion,
     sent: mayBeRecorded(batch),
@@ -264,6 +291,7 @@ export const dropOf = (queued: QueuedBatch): BatchChange => ({
   kind: "batchDrop",
   runId: queued.batch.runId,
   name: batchName(queued),
+  target: batchTarget(queued),
   sent: mayBeRecorded(queued.batch),
   changes: queued.batch.changes,
 });
@@ -278,6 +306,7 @@ export function holdOf(
     kind: "batchHold",
     runId: first.batch.runId,
     name: batchName(first),
+    target: batchTarget(first),
     sent: mayBeRecorded(first.batch),
     changes: first.batch.changes,
   };
@@ -297,7 +326,8 @@ export function moveOf(
     return null;
   return {
     kind: "batchMove",
-    name: line.command,
+    name: lineName(line),
+    target: `対象: DB Command ${line.command}（版 ${line.contractVersion}）、Hub ${line.hubId}。`,
     count: line.neverSent,
     same: {
       hubId: status.applied.hubId,
@@ -343,6 +373,7 @@ export function batchChangeText(change: BatchChange): {
       return {
         open: "もう一度送る…",
         confirm: [
+          change.target,
           `${name}を、控えた値のまま、もう一度 DB へ送ります。`,
           to === change.from
             ? ""
@@ -358,14 +389,14 @@ export function batchChangeText(change: BatchChange): {
     case "batchDrop":
       return {
         open: "送るのをやめる…",
-        confirm: `${name}を DB へ送るのをやめます。${change.sent ? UNKNOWN_BEFORE : "この server からは DB に記録されません。"}取り消せません。控えた値は実行記録と一緒に残りますが、古くなると消えます。PLC が同じ番号・同じ値で要求し直しても、送りません。`,
+        confirm: `${change.target}${name}を DB へ送るのをやめます。${change.sent ? UNKNOWN_BEFORE : "この server からは DB に記録されません。"}取り消せません。控えた値は実行記録と一緒に残りますが、古くなると消えます。PLC が同じ番号・同じ値で要求し直しても、送りません。`,
         yes: "送るのをやめる",
         done: `${name}を送るのをやめました。`,
       };
     case "batchHold":
       return {
         open: "先頭を保留にする…",
-        confirm: `${name}を保留にして、次のバッチから送ります。保留にしたものは、もう一度送ると決めるまで送りません。`,
+        confirm: `${change.target}${name}を保留にして、次のバッチから送ります。保留にしたものは、もう一度送ると決めるまで送りません。`,
         yes: "保留にする",
         done: `${name}を保留にしました。`,
       };
@@ -373,7 +404,7 @@ export function batchChangeText(change: BatchChange): {
       const { command, from, to } = change.same;
       return {
         open: "新しい版で送る…",
-        confirm: `${name}の版 ${from} で控え、まだ送ったことの無い ${change.count} 件を、適用中の版 ${to} で送ります。${sameTable(command, from, to)}列が違うものは保留になります。前に送った印のあるものは変えません。`,
+        confirm: `${change.target}版 ${from} で控え、まだ送ったことの無い ${change.count} 件を、適用中の版 ${to} で送ります。${sameTable(command, from, to)}列が違うものは保留になります。前に送った印のあるものは変えません。`,
         yes: "登録先は同じ。送る",
         done: `${name}を新しい版で送ることにしました。`,
       };

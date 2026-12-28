@@ -175,6 +175,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         automations: null as null | Record<string, any>,
         /** When set, the automations' commands reject with this. */
         automationError: null as unknown,
+        /** The same, of `server_automations` alone. */
+        automationStatusError: null as unknown,
         /** Holds the answers of `server_automations` until it is resolved. */
         automationHold: null as null | Promise<void>,
         /** The rows `server_automation_runs` answers, newest first. */
@@ -720,6 +722,8 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                   throw { code: "not_embedded", message: "" };
                 if (host.automationError) throw host.automationError;
                 if (command === "server_automations") {
+                  if (host.automationStatusError)
+                    throw host.automationStatusError;
                   const now = structuredClone(host.automations);
                   if (host.automationHold) await host.automationHold;
                   return now;
@@ -5411,6 +5415,8 @@ test.describe("the server's automations (S10b A3-2)", () => {
     test(`lets an administrator decide about the kept batches (${theme})`, async ({
       page,
     }) => {
+      // Waits for the state to be read again several times.
+      test.setTimeout(60_000);
       const now = Date.now();
       const row = (n: number, over: object, resendTo?: string) => ({
         automationName: "ロットの記録",
@@ -5537,6 +5543,59 @@ test.describe("the server's automations (S10b A3-2)", () => {
         ["server_automation_batches_move", { same }],
         ["server_automation_batch_sending_resume", { stopId: "stop-1" }],
       ]);
+
+      // Of two batches of the same number, the one chosen is given up; and not
+      // once the state cannot be read, also from a confirmation open before.
+      const other = "9b8a1c7d-2f4b-4a6c-8d9e-1f2a3b4c5d6e";
+      await page.evaluate(
+        ({ held, stop }) => {
+          const host = (window as any).__runtimeHost;
+          host.automationQueued.held = held;
+          host.automations.batches.lines[0].held = 3;
+          host.automations.batches.sending = { kind: "stopped", stop };
+        },
+        {
+          stop,
+          held: [
+            row(43, {}, "v-1"),
+            row(43, { runId: "run-b", recordName: "line_b" }, "v-1"),
+            { ...row(43, { runId: "run-c" }, "v-1"), hubId: other },
+          ],
+        },
+      );
+      const drop = (run: string) =>
+        queue
+          .locator(`[data-automation-held="${run}"]`)
+          .getByRole("button", { name: /送るのをやめる/ });
+      await expect(
+        queue.locator('[data-automation-held="run-b"]'),
+      ).toContainText("line_b");
+      await drop("run-c").click();
+      await expect(confirm).toContainText(other);
+      await list.locator("[data-automation-yes]").click();
+      await expect(drop("run-c")).toHaveCount(0);
+      expect((await changes(page)).at(-1)).toEqual([
+        "server_automation_batch_drop",
+        { runId: "run-c", changes: 43 },
+      ]);
+      const sent = (await changes(page)).length;
+      const readable = (error: unknown) =>
+        page.evaluate((error) => {
+          (window as any).__runtimeHost.automationStatusError = error;
+        }, error);
+      const resume = list.getByRole("button", { name: /送信を再開/ });
+      for (const opener of [drop("run-b"), resume]) {
+        await opener.click();
+        await expect(confirm).toBeVisible();
+        await readable({ code: "gone" });
+        await expect(confirm).toHaveCount(0);
+        await expect(message).toContainText("操作はしていません");
+        await expect(drop("run-b")).toHaveCount(0);
+        await expect(resume).toHaveCount(0);
+        await readable(null);
+        await expect(resume).toBeVisible();
+      }
+      expect(await changes(page)).toHaveLength(sent);
 
       // What was read before is not shown as how it is now.
       await page.evaluate(() => {

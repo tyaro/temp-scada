@@ -201,6 +201,27 @@ describe("管理者の操作", () => {
     ]);
   });
 
+  it("同じ名前・番号でも、Hub と記録の名前で見分けられる", () => {
+    const hubs = ["5e8a1c7d-2f4b-4a6c", "9b8a1c7d-2f4b-4a6c"];
+    const rows = [
+      { ...queued(), hubId: hubs[0] },
+      { ...queued(), hubId: hubs[1] },
+      { ...queued({ recordName: "line_b" }), hubId: hubs[0] },
+    ];
+    const changes = rows.map(dropOf);
+    expect(new Set(changes.map((change) => change.name)).size).toBe(3);
+    rows.forEach((row, index) => {
+      const { confirm } = changeText(changes[index]);
+      expect(confirm).toContain(row.hubId);
+      expect(confirm).toContain(`記録の名前 ${row.batch.recordName}、`);
+    });
+    const moves = hubs.map((hubId) =>
+      moveOf(status(), line({ hubId, appliedVersion: "v-2" })),
+    );
+    expect(changeText(moves[1]!).confirm).toContain(hubs[1]);
+    expect(moves[0]!.name).not.toBe(moves[1]!.name);
+  });
+
   it("別の版で送るときだけ、登録先を確かめさせる", () => {
     const text = (to: string) => changeText(resendOf(queued({}, to))!).confirm;
     expect(text("v-1")).not.toContain("登録先");

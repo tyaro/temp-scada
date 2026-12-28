@@ -791,7 +791,7 @@ export function changeKey(change: AutomationChange): string {
     case "resume":
       return `${change.kind}:${change.automationId}`;
     case "batchMove":
-      return `${change.kind}:${change.same.from}`;
+      return `${change.kind}:${change.name}`;
     case "batchSendingResume":
       return change.kind;
     default:
