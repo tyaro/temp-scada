@@ -83,6 +83,42 @@ export function newAutomation(
   };
 }
 const PLACEHOLDER_TRIGGER = "TAG.TRIGGER";
+/** 追加・複製・テンプレートが入れる仮の名前か。 */
+export const isPlaceholderTag = (tag: string) =>
+  /^TAG\.(?:TRIGGER|TARGET|REQUEST|DONE|NG|ERROR_CODE|BATCH_ID|VALUE_1)\d*$/.test(
+    tag,
+  );
+/**
+ * テンプレート「バッチ記録（ハンドシェイク）」（batch-record-queue 設計 §5.1）。
+ * タグと DB Command は仮の名前なので無効で作る。作った後は普通の処理で、
+ * テンプレートとのつながりは持たない。
+ */
+export function newBatchHandshake(
+  automations: readonly Automation[],
+  id: string,
+): Automation {
+  return {
+    id,
+    name: uniqueAlarmName(automations, "バッチ記録"),
+    enabled: false,
+    trigger: {
+      kind: "risingEdge",
+      tag: unusedTag(automations, "TAG.REQUEST"),
+    },
+    handshake: {
+      done: unusedTag(automations, "TAG.DONE"),
+      ng: unusedTag(automations, "TAG.NG"),
+      errorCode: unusedTag(automations, "TAG.ERROR_CODE"),
+      requestOffTimeoutMs: 10_000,
+    },
+    action: {
+      kind: "batchRecord",
+      command: "batch_log",
+      batchId: "TAG.BATCH_ID",
+      values: [{ column: "value_1", tag: "TAG.VALUE_1" }],
+    },
+  };
+}
 /** どの処理の合図・ハンドシェイク・書込先にも使われていない仮の名前。 */
 function unusedTag(automations: readonly Automation[], base: string): string {
   const used = new Set(

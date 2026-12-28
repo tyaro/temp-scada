@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { test, expect, type Page } from "@playwright/test";
 import sample from "../examples/process.project.json" with { type: "json" };
 import { chooseMenuItem, chooseTheme } from "./helpers/designer";
@@ -383,6 +384,80 @@ for (const theme of ["light", "dark"] as const)
     await submit.click();
     await save(page);
     expect(await state(page, "saved.automations[0].action.kind")).toBe("write");
+  });
+
+for (const theme of ["light", "dark"] as const)
+  test(`a batch record is made from the template, and its signals are saved for the PLC (${theme})`, async ({
+    page,
+  }) => {
+    await open(page, [REQUEST]);
+    await chooseTheme(page, theme);
+    const screenOf = screen(page);
+    const sheet = screenOf.getByRole("button", {
+      name: "PLC 向けの信号表を保存",
+      exact: true,
+    });
+    await table(page)
+      .getByRole("button", { name: "受付 を選ぶ", exact: true })
+      .click();
+    await expect(sheet).toHaveCount(0);
+    await screenOf
+      .getByRole("button", {
+        name: "バッチ記録（ハンドシェイク）を追加",
+        exact: true,
+      })
+      .click();
+    const field = (name: string) =>
+      details(page).getByLabel(name, { exact: true });
+    await expect(field("すること")).toHaveValue("batchRecord");
+    await expect(
+      table(page).getByRole("checkbox", { name: "バッチ記録 を有効にする" }),
+    ).not.toBeChecked();
+    for (const [name, tag] of [
+      ["合図のタグ", "L1.REQ"],
+      ["完了（done）のタグ", "L1.DONE"],
+      ["失敗（ng）のタグ", "L1.NG"],
+      ["失敗の番号（errorCode）のタグ", "L1.ERR"],
+      ["バッチの識別のタグ", "L1.LOT"],
+    ])
+      await field(name).fill(tag);
+    await field("記録する値").fill("speed\tL1.SPEED\ntemp\tL1.TEMP");
+    await page.screenshot({
+      path: test.info().outputPath(`batch-template-${theme}.png`),
+    });
+    await details(page)
+      .getByRole("button", { name: "処理の変更を適用", exact: true })
+      .click();
+    const downloading = page.waitForEvent("download");
+    await sheet.click();
+    const download = await downloading;
+    expect(download.suggestedFilename()).toBe("信号表-バッチ記録.md");
+    const text = await readFile((await download.path())!, "utf8");
+    await save(page);
+    // The sheet has the tags of the definition as it is saved.
+    const saved = await state<any>(page, "saved.automations[1]");
+    expect(saved.enabled).toBe(false);
+    for (const tag of [
+      saved.trigger.tag,
+      saved.handshake.done,
+      saved.handshake.ng,
+      saved.handshake.errorCode,
+      saved.action.batchId,
+      ...saved.action.values.map((value: { tag: string }) => value.tag),
+    ])
+      expect(text).toContain(`| \`${tag}\` |`);
+    expect(text).not.toContain("TAG.");
+    // The tags here are samples, not read from a Hub.
+    expect(text).toContain("タグ一覧を読めていませんでした");
+
+    // What is typed and not applied yet is settled first.
+    await field("失敗の番号（errorCode）のタグ").fill("L1.CODE");
+    const again = page.waitForEvent("download");
+    await sheet.click();
+    await page.getByRole("button", { name: "適用して続行" }).click();
+    expect(await readFile((await (await again).path())!, "utf8")).toContain(
+      "| `L1.CODE` |",
+    );
   });
 
 for (const theme of ["light", "dark"] as const)

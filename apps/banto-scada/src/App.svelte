@@ -122,6 +122,7 @@
   import AlarmSettings from "./lib/designer/AlarmSettings.svelte";
   import AlarmServerApplySection from "./lib/designer/AlarmServerApplySection.svelte";
   import AutomationSettings from "./lib/designer/AutomationSettings.svelte";
+  import { sampleSelection } from "./lib/catalog-session";
   import AutomationApplySection from "./native/automation/AutomationApplySection.svelte";
   import DbKeySection from "./native/automation/DbKeySection.svelte";
   import { initialImageFrame } from "./lib/image-frame";
@@ -3957,6 +3958,10 @@
                         (tag) => tag.externalName,
                       )
                     : []}
+                  hubTags={catalogSelection.available &&
+                  catalogSelection !== sampleSelection
+                    ? catalogSelection.catalog.tags
+                    : null}
                   oncommand={(command) => edit(command)}
                   onsubmit={submitForm}
                 />
