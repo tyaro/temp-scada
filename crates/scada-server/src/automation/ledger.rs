@@ -25,6 +25,7 @@
 
 pub(crate) mod batch_decisions;
 pub(crate) mod batch_restore;
+pub(crate) mod batch_view;
 pub(crate) mod batches;
 
 use std::collections::BTreeSet;
@@ -383,11 +384,16 @@ impl Ledger {
     /// that cannot be used refuses everything (`record_failed`).
     pub(crate) fn open(dir: &Path) -> Self {
         match open_conn(dir) {
-            Ok(conn) => Self {
-                durable: make_durable(&conn).unwrap_or(false),
-                conn: Some(conn),
-                unavailable: None,
-            },
+            Ok(conn) => {
+                let durable = make_durable(&conn).unwrap_or(false);
+                // Only faster with it.
+                let _ = conn.execute_batch(batch_view::INDEX);
+                Self {
+                    durable,
+                    conn: Some(conn),
+                    unavailable: None,
+                }
+            }
             Err(error) => Self {
                 conn: None,
                 durable: false,

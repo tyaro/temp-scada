@@ -103,6 +103,14 @@ async fn step(shared: &Shared, waits: &mut Waits, told: &mut String) -> Next {
     send(shared, &recorder, &next, waits).await
 }
 
+/// Why nothing is sent now, for the screens.
+pub(super) fn not_sent(shared: &Shared) -> Option<&'static str> {
+    let Some(recorder) = shared.automation.recorder() else {
+        return Some(BATCH_NO_KEY);
+    };
+    refusal(shared, &recorder)
+}
+
 /// Why nothing is to be sent now.
 fn refusal(shared: &Shared, recorder: &Arc<dyn BatchRecorder>) -> Option<&'static str> {
     let side = &shared.automation;

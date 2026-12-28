@@ -7,6 +7,12 @@
 //! - `server_automation_stop` / `server_automation_resume` /
 //!   `server_automation_cleanup_retry` (both windows): an Admin's in
 //!   operation, login-free before it (`settings_admin`).
+//! - `server_automation_batches` (both windows): the kept batch records to
+//!   decide about; reading needs no permission.
+//! - `server_automation_batch_resend` / `_drop` / `_hold`,
+//!   `server_automation_batches_move` and
+//!   `server_automation_batch_sending_resume` (both windows; S10b B4-5): what an
+//!   Admin, as above, decides about them. The name is kept with the batches.
 //! - `server_automations_saved` / `server_automations_apply` (Editor only):
 //!   the automations of the **saved** Project the webview names by `fileId`,
 //!   read here again for the apply; a file that is not the one the screen
@@ -30,7 +36,8 @@ use scada_host::project_file::FILE_LIMIT;
 use scada_model::Project;
 use scada_server::{
     AutomationApplyError, AutomationBatch, AutomationStatus, AutomationsApplied, BatchTrial,
-    ResumeConfirmed, RunRecord, ServerError, StoppedAutomation,
+    BatchesMoved, QueuedBatches, ResendConfirmed, ResumeConfirmed, RunRecord, SameDestination,
+    ServerError, StoppedAutomation,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -228,6 +235,92 @@ pub async fn server_automation_batch(
 ) -> Result<Option<AutomationBatch>, ServerError> {
     server
         .with_core(|core| core.automation_batch_shown(&run_id))
+        .await
+}
+
+#[tauri::command]
+pub async fn server_automation_batches(
+    server: State<'_, ServerHost>,
+) -> Result<QueuedBatches, ServerError> {
+    server
+        .with_core(scada_server::ServerCore::queued_automation_batches)
+        .await
+}
+
+#[tauri::command]
+pub async fn server_automation_batch_resend(
+    server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
+    run_id: String,
+    confirmed: ResendConfirmed,
+) -> Result<(), Guarded<ServerError>> {
+    let admin = SettingsAdmin::server(&auth).await?;
+    let user = admin.tag_user().name();
+    server
+        .change_core(&admin, |core| {
+            core.resend_automation_batch(&run_id, &confirmed, user)
+        })
+        .await
+}
+
+/// `changes` is the batch's as the screen showed it.
+#[tauri::command]
+pub async fn server_automation_batch_drop(
+    server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
+    run_id: String,
+    changes: u32,
+) -> Result<(), Guarded<ServerError>> {
+    let admin = SettingsAdmin::server(&auth).await?;
+    let user = admin.tag_user().name();
+    server
+        .change_core(&admin, |core| {
+            core.drop_automation_batch(&run_id, changes, user)
+        })
+        .await
+}
+
+/// `changes` as of [`server_automation_batch_drop`].
+#[tauri::command]
+pub async fn server_automation_batch_hold(
+    server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
+    run_id: String,
+    changes: u32,
+) -> Result<(), Guarded<ServerError>> {
+    let admin = SettingsAdmin::server(&auth).await?;
+    let user = admin.tag_user().name();
+    server
+        .change_core(&admin, |core| {
+            core.hold_automation_batch(&run_id, changes, user)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn server_automation_batches_move(
+    server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
+    same: SameDestination,
+) -> Result<BatchesMoved, Guarded<ServerError>> {
+    let admin = SettingsAdmin::server(&auth).await?;
+    let user = admin.tag_user().name();
+    server
+        .change_core(&admin, |core| core.move_automation_batches(&same, user))
+        .await
+}
+
+/// `stop_id` is the stop's the screen showed.
+#[tauri::command]
+pub async fn server_automation_batch_sending_resume(
+    server: State<'_, ServerHost>,
+    auth: State<'_, AuthState>,
+    stop_id: String,
+) -> Result<(), Guarded<ServerError>> {
+    let admin = SettingsAdmin::server(&auth).await?;
+    let user = admin.tag_user().name();
+    server
+        .change_core(&admin, |core| core.resume_batch_sending(&stop_id, user))
         .await
 }
 

@@ -1043,6 +1043,42 @@ async fn a_user_holds_sends_again_and_gives_up() {
     assert_eq!(batch(&core, 0).state, BatchState::Dropped);
 }
 
+/// Why nothing is sent is told whatever the batches wait for themselves.
+#[tokio::test(start_paused = true)]
+async fn the_status_tells_what_keeps_the_batches_back() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    let queue = || core.automation_status().unwrap().batches;
+    assert_eq!(queue().sending, BatchSending::Allowed);
+    assert!(queue().keeps_changes && queue().not_sent.is_none());
+    assert!(queue().lines.is_empty());
+
+    plant.fails("busy");
+    plant.ask(1).await;
+    let line = queue().lines.remove(0);
+    assert_eq!((line.waiting, line.held), (1, 0));
+    assert_eq!(line.first_reason.as_deref(), Some("db_busy"));
+    core.set_batch_recorder(None);
+    assert_eq!(queue().not_sent.as_deref(), Some("batch_no_key"));
+    core.set_batch_recorder(Some(Arc::new(plant.clone())));
+    assert_eq!(queue().not_sent, None);
+
+    let batches = core.queued_automation_batches().unwrap();
+    let first = &batches.first[0];
+    assert_eq!(first.resend_to.as_deref(), Some("v-1"));
+    core.hold_automation_batch(&first.batch.run_id, first.batch.changes, "管理者")
+        .unwrap();
+    let batches = core.queued_automation_batches().unwrap();
+    assert!(batches.first.is_empty() && batches.held.len() == 1);
+    core.stop();
+
+    // Not compared yet: no key to send with.
+    let core = ServerCore::start(profile.config()).unwrap();
+    let batches = core.automation_status().unwrap().batches;
+    assert_eq!(batches.sending, BatchSending::NotCompared { error: None });
+    assert_eq!(batches.lines[0].held, 1);
+}
+
 /// What was kept for the version before is sent to the new one once a user
 /// has confirmed it, the oldest first.
 #[tokio::test(start_paused = true)]

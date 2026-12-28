@@ -574,6 +574,11 @@ impl ServerCore {
         }))
     }
 
+    /// The kept batches a user can decide about one by one (S10b B4-5).
+    pub fn queued_automation_batches(&self) -> Result<crate::QueuedBatches, ServerError> {
+        self.shared.automation.lock().queued_batches()
+    }
+
     /// The stopped automations (§4.10).
     pub fn stopped_automations(&self) -> Result<Vec<StoppedAutomation>, ServerError> {
         self.shared.automation.lock().stopped()

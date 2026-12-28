@@ -279,11 +279,12 @@ fn prune_ids(conn: &Connection, kept: i64) -> rusqlite::Result<usize> {
     )
 }
 
-const BATCH_COLUMNS: &str = "b.run_id, b.command, b.contract_version, b.record_name, b.batch_id, \
+pub(super) const BATCH_COLUMNS: &str =
+    "b.run_id, b.command, b.contract_version, b.record_name, b.batch_id, \
     b.column_values, b.stored_at_ms, b.sent_at_ms, b.state, b.tries, b.correlation_id, b.reason, \
     b.sending, b.decision, b.decided_by, b.decided_at_ms, b.changes";
 
-fn batch_of(row: &Row<'_>) -> rusqlite::Result<Result<BatchRow, ServerError>> {
+pub(super) fn batch_of(row: &Row<'_>) -> rusqlite::Result<Result<BatchRow, ServerError>> {
     let batch_id: String = row.get(4)?;
     let values: Option<String> = row.get(5)?;
     let state: String = row.get(8)?;
@@ -405,8 +406,9 @@ impl Ledger {
         let conn = self.conn()?;
         let mut statement = conn
             .prepare(
+                // Said twice: the index is of both states.
                 "SELECT run_id, changes, MIN(seq) AS first FROM batches b \
-                 WHERE state = 'waiting' AND hub_id = ?1 \
+                 WHERE state IN ('waiting', 'held') AND state = 'waiting' AND hub_id = ?1 \
                  AND NOT EXISTS (SELECT 1 FROM batch_stops s WHERE s.hub_id = b.hub_id \
                    AND s.command = b.command AND s.contract_version = b.contract_version) \
                  GROUP BY command, contract_version ORDER BY first",
