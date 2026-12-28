@@ -3,7 +3,15 @@
     automationWarnings,
     MAX_AUTOMATIONS,
     newAutomation,
+    newBatchHandshake,
+    type Automation,
   } from "../automations";
+  import {
+    batchSignalSheet,
+    batchSignalSheetFileName,
+    isBatchRecord,
+  } from "../batch-signal-sheet";
+  import { downloadBlob } from "../download";
   import { newId } from "../editor/model-helpers";
   import type { EditCommand } from "../editor";
   import type { Project } from "../project";
@@ -19,6 +27,7 @@
     drafts,
     disabled,
     tagNames = [],
+    hubTags = null,
     oncommand,
     onsubmit,
   }: {
@@ -28,6 +37,8 @@
     disabled: boolean;
     /** 入力候補（タグ一覧の外部名）。 */
     tagNames?: readonly string[];
+    /** Hub から読んだタグ一覧。読めていない・サンプルの候補なら null。 */
+    hubTags?: readonly { externalName: string; type: string }[] | null;
     oncommand: (command: EditCommand) => boolean;
     onsubmit: (event: SubmitEvent) => void;
   } = $props();
@@ -60,11 +71,24 @@
   function guard(action: () => unknown) {
     if (drafts.allow(action)) action();
   }
-  function add() {
+  function add(make: (rows: readonly Automation[], id: string) => Automation) {
     guard(() => {
-      const automation = newAutomation(project.automations ?? [], newId());
+      const automation = make(project.automations ?? [], newId());
       if (oncommand({ type: "add-automation", automation }))
         selectedId = automation.id;
+    });
+  }
+  /** 入力中の変更を確定してから、確定した定義で作る。 */
+  function saveSignalSheet(id: string) {
+    guard(() => {
+      const row = project.automations?.find((other) => other.id === id);
+      if (!row || !isBatchRecord(row)) return;
+      downloadBlob(
+        new Blob([batchSignalSheet(row, hubTags)], {
+          type: "text/markdown;charset=utf-8",
+        }),
+        batchSignalSheetFileName(row.name),
+      );
     });
   }
   function duplicate(automationId: string) {
@@ -152,7 +176,12 @@
       に記録します。編集と保存だけでは動かず、「server へ適用」で動き始めます。
     </p>
     <div class="actions" role="group" aria-label="自動の処理の追加">
-      <button disabled={disabled || full} onclick={add}>処理を追加</button>
+      <button disabled={disabled || full} onclick={() => add(newAutomation)}
+        >処理を追加</button
+      >
+      <button disabled={disabled || full} onclick={() => add(newBatchHandshake)}
+        >バッチ記録（ハンドシェイク）を追加</button
+      >
     </div>
     {#if automations.length}
       <div class="scroll">
@@ -212,6 +241,11 @@
           >処理を複製</button
         >
         <button {disabled} onclick={() => remove(row.id)}>処理を削除</button>
+        {#if isBatchRecord(row)}
+          <button onclick={() => saveSignalSheet(row.id)}
+            >PLC 向けの信号表を保存</button
+          >
+        {/if}
       </div>
       {#key `${generation}:${row.id}`}
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions (フォーム内のIME確定をsubmitへ流さない) -->
@@ -386,8 +420,10 @@
             </p>
             <div class="when-batch">
               <p class="hint">
-                要求の合図を受けたら、server がタグを読み直し、Hub の DB Command
-                で 1 行保存してから完了を返します。合図は「bit
+                要求の合図を受けたら、server
+                がタグを読み直して控え、完了を返します。DB
+                へは、控えたものを後から Hub の DB Command で 1
+                行ずつ記録します。合図は「bit
                 の立ち上がり」、完了は「返す」にしてください。PLC
                 は、値とバッチの識別を置いてから要求を立て、応答まで変えないでください。
               </p>
