@@ -285,7 +285,10 @@ export function automationWarnings(
 
 const NUMERIC_TYPES = ["i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"];
 const F32_MAX = 3.4028234663852886e38;
-const INTEGER_RANGES: Readonly<Record<string, readonly [number, number]>> = {
+/** 整数のタグに、正確に読み書きできる範囲。 */
+export const INTEGER_RANGES: Readonly<
+  Record<string, readonly [number, number]>
+> = {
   i16: [-32768, 32767],
   u16: [0, 65535],
   i32: [-2147483648, 2147483647],

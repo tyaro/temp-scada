@@ -95,8 +95,60 @@ describe("PLC 向けの信号表", () => {
     );
     expect(sheet).toContain("15 秒以内");
     expect(sheet).toContain("1 分に 12 回まで");
+    expect(sheet).toContain("| DB Command | `batch_log` |");
     expect(sheet.match(/^\| [1-7] \| .* \| .* \|$/gm)).toHaveLength(9);
     expect(sheet).not.toContain("渡す前に直すこと");
+  });
+
+  it("ng と errorCode の有無ごとに、失敗した後の動きを書く", () => {
+    const { done, ng, errorCode, requestOffTimeoutMs } = LINE.handshake;
+    const sheetOf = (use: { ng?: string; errorCode?: string }) =>
+      batchSignalSheet(
+        { ...LINE, handshake: { done, requestOffTimeoutMs, ...use } },
+        TAGS,
+      );
+    const all = sheetOf({ ng, errorCode });
+    const flag = sheetOf({ ng });
+    const code = sheetOf({ errorCode });
+    const none = sheetOf({});
+    for (const sheet of [all, flag, code, none]) {
+      expect(sheet).toContain("次のバッチへ進むのは、`done` を見たときだけ");
+      expect(sheet).toContain("DB に行があることまでは約束しません");
+    }
+    for (const sheet of [all, flag]) {
+      expect(sheet).toContain("### 失敗が返ったとき");
+      expect(sheet).toContain("読出し位置も進めない");
+      expect(sheet).not.toContain("受け取れなかったときも、応答は返りません");
+    }
+    expect(all).toContain("2・6 は、調べずに送り直さない");
+    expect(all).toContain("`ng` も返らないので、待ち時間切れ");
+    expect(flag).toContain("理由を、SCADA の担当者に確かめる");
+    expect(flag).not.toContain("5 章のとおり");
+    for (const sheet of [code, none]) {
+      expect(sheet).not.toContain("失敗が返ったとき");
+      expect(sheet).toContain("受け取れなかったときも、応答は返りません");
+    }
+    expect(code).toContain("`errorCode` だけで失敗と決めないでください");
+    expect(code).toContain("今の要求の失敗とは限りません");
+    expect(none).not.toContain("だけで失敗と決めない");
+  });
+
+  it("番号の範囲は、番号のタグの型に合わせる", () => {
+    const sheetOf = (type: string | null) =>
+      batchSignalSheet(
+        LINE,
+        type === null
+          ? null
+          : TAGS.map((tag) =>
+              tag.externalName === "L1.LOT" ? { ...tag, type } : tag,
+            ),
+      );
+    expect(sheetOf("u16")).toContain("0〜65535 に");
+    expect(sheetOf("u32")).toContain("0〜4294967295 に");
+    expect(sheetOf("i16")).toContain("-32768〜32767 に");
+    expect(sheetOf("u64")).toContain("0〜9007199254740991 に");
+    expect(sheetOf("string")).toContain("番号は文字列なので");
+    expect(sheetOf(null)).toContain("タグの型の範囲と、9007199254740991");
   });
 
   it("使わない応答の信号は、手順にも出さない", () => {
@@ -108,7 +160,6 @@ describe("PLC 向けの信号表", () => {
       },
       TAGS,
     );
-    expect(only).not.toContain("`ng`");
     expect(only).not.toContain("受け取れないときは");
     expect(only).toContain("この処理では使いません");
     expect(only).toContain("1.5 秒以内");
