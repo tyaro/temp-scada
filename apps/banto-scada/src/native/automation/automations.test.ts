@@ -78,6 +78,12 @@ const status = (over: Partial<AutomationStatus> = {}): AutomationStatus => ({
   stopped: [],
   standingRequests: [],
   uncertainRuns: [],
+  batches: {
+    keepsChanges: true,
+    sending: { kind: "allowed" },
+    limit: 10_000,
+    lines: [],
+  },
   ...over,
 });
 const loaded = (value: AutomationStatus): AutomationSnapshot => ({
@@ -286,6 +292,12 @@ describe("a batch record", () => {
     stopped: [],
     standingRequests: [],
     uncertainRuns: [],
+    batches: {
+      keepsChanges: true,
+      sending: { kind: "allowed" },
+      limit: 10_000,
+      lines: [],
+    },
     ...over,
   });
   const issueOf = (over: Partial<AutomationStatus>) =>

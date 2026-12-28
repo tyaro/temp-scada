@@ -47,6 +47,12 @@ const view = (
     stopped: [],
     standingRequests: [],
     uncertainRuns: [],
+    batches: {
+      keepsChanges: true,
+      sending: { kind: "allowed" },
+      limit: 10_000,
+      lines: [],
+    },
     ...status,
   },
   saved: {

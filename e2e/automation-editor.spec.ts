@@ -37,7 +37,7 @@ async function entry(page: Page, automations: unknown[]) {
         trial: null,
         saved: ${project},
         digest: 1,
-        status: { hubId: "hub-1", openExecutions: [], stopped: [], standingRequests: [], uncertainRuns: [] },
+        status: { hubId: "hub-1", openExecutions: [], stopped: [], standingRequests: [], uncertainRuns: [], batches: { keepsChanges: true, sending: { kind: "allowed" }, limit: 10_000, lines: [] } },
         applies: [],
         next: null,
         fail: null,
