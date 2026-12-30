@@ -6,7 +6,7 @@
 
 ## 上流の alpha.13 と、バッチ記録の無人の送り直し（S10b、2026-12-30）
 
-Hub SDK を banto-industrial の `v0.3.0-alpha.13`（`4495208c`）へ上げた。DB Command が無人の送り直しを認めていれば、結果不明のバッチを同じ番号・同じ値で送り直し、重複は Hub が答えた中身の照合で、記録済みと保留に分ける。認めていない定義の扱いは変えていない（[設計](../design/runtime/batch-record-queue.md) §3.11）。模擬の Hub で試験した。実 Hub と PostgreSQL では未確認。
+Hub SDK を banto-industrial の `v0.3.0-alpha.13`（`4495208c`）へ上げた。DB Command が無人の送り直しを認めていれば、結果不明のバッチを同じ番号・同じ値で送り直す。認めていない定義では、これまでどおり保留にする。重複は、どちらの定義でも、Hub が答えた中身の照合で記録済みと保留に分ける（[設計](../design/runtime/batch-record-queue.md) §3.11）。模擬の Hub で試験した。実 Hub と PostgreSQL では未確認。
 
 ## バッチ記録のテンプレートと PLC 向けの信号表（S10b B4-6、2026-12-28）
 
