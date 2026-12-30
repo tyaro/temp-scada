@@ -527,7 +527,12 @@ for (const theme of ["light", "dark"] as const)
     });
 
     await answer(
-      { kind: "fits", contractVersion: "v-1", recordName: "line_a" },
+      {
+        kind: "fits",
+        contractVersion: "v-1",
+        resend: false,
+        recordName: "line_a",
+      },
       {
         kind: "read",
         groups: [{ tags }],
@@ -540,6 +545,7 @@ for (const theme of ["light", "dark"] as const)
     );
     await press();
     await expect(trial).toContainText("記録の名前 line_a・版 v-1");
+    await expect(trial).toContainText("無人の送り直し: 認めない");
     await expect(trial).toContainText("すべてのタグを読めました");
     await expect(trial).not.toContainText("このままでは適用できません");
     await expect(trial.locator("[data-batch-trial-misfits]")).toContainText(

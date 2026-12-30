@@ -11,8 +11,8 @@ use std::future::Future;
 use std::pin::Pin;
 
 use banto_tagclient::{
-    DbBatchId, DbClient, DbCommandField, DbCommandRequest, DbCommandSchema, DbExecuteOutcome,
-    DbNotSentReason, DbUnknownReason, DbValue, ErrorKind,
+    DbBatchId, DbClient, DbCommandField, DbCommandRequest, DbCommandSchema, DbDuplicateContent,
+    DbExecuteOutcome, DbNotSentReason, DbResendPolicy, DbUnknownReason, DbValue, ErrorKind,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -40,6 +40,12 @@ pub const BATCH_QUEUE_FULL: &str = "batch_queue_full";
 /// The reason of a held batch whose identity the database has: with which
 /// values is not known.
 pub const BATCH_DUPLICATE: &str = "batch_duplicate";
+/// The reason of a held batch whose identity the database has with another
+/// trigger time or other values.
+pub const BATCH_DUPLICATE_DIFFERS: &str = "batch_duplicate_differs";
+/// The reason of a batch whose identity the database has, when the Hub could
+/// not compare the two.
+pub const BATCH_DUPLICATE_UNVERIFIED: &str = "batch_duplicate_unverified";
 /// The reason of a batch whose DB Command is not the one applied any more:
 /// nothing is sent until the definition is applied again.
 pub const BATCH_CONTRACT_CHANGED: &str = "db_contract_changed";
@@ -153,6 +159,11 @@ pub enum BatchType {
 #[serde(rename_all = "camelCase")]
 pub struct BatchTarget {
     pub contract_version: String,
+    /// Whether the DB Command allows a batch to be sent again by itself after
+    /// a result that is not known (`resend: "automatic"`). Absent: applied by
+    /// a server that did not ask.
+    #[serde(default)]
+    pub resend: bool,
     pub record_name: String,
     pub batch_id: BatchFit,
     /// In the definition's order.
@@ -423,6 +434,7 @@ impl BatchTarget {
         };
         Ok(Self {
             contract_version: schema.contract_version.clone(),
+            resend: schema.resend == DbResendPolicy::Automatic,
             record_name: schema.record_name.clone(),
             batch_id: id,
             values,
@@ -472,6 +484,7 @@ impl BatchTarget {
             run_id: request.correlation_id.clone(),
             command: command.to_owned(),
             contract_version: request.contract_version.clone(),
+            resend: self.resend,
             record_name: request.record_name.clone(),
             batch_id: sent_id(batch_id, self.batch_id.column),
             values: values.collect(),
@@ -608,19 +621,27 @@ fn not_read(command: &str, kind: ErrorKind) -> String {
     }
 }
 
-/// What the Hub's answer makes of a kept batch (batch-record-queue §3.2, as
-/// banto-industrial#1711 has it for a Hub that does not allow a batch to be
-/// sent again: neither an unknown result nor a duplicate is settled by
-/// itself). A reason not known is tried again: a wrong setting must not hold
-/// every batch.
-pub(super) fn answered(outcome: DbExecuteOutcome) -> Answered {
+/// What the Hub's answer makes of a kept batch (batch-record-queue §3.2).
+/// `resend`: its DB Command allows it to be sent again after a result that is
+/// not known; otherwise that one is for a user. A reason not known is tried
+/// again: a wrong setting must not hold every batch.
+pub(super) fn answered(outcome: DbExecuteOutcome, resend: bool) -> Answered {
     let held = |reason: &str, unknown| Answered::Held {
         reason: reason.to_owned(),
         unknown,
     };
     match outcome {
         DbExecuteOutcome::Success => Answered::Recorded,
-        DbExecuteOutcome::Duplicate => held(BATCH_DUPLICATE, false),
+        DbExecuteOutcome::Duplicate { content } => match content {
+            DbDuplicateContent::Match => Answered::Recorded,
+            DbDuplicateContent::Mismatch => held(BATCH_DUPLICATE_DIFFERS, false),
+            // The sender gives up after some of these in a row.
+            DbDuplicateContent::Unverified if resend => {
+                Answered::Again(BATCH_DUPLICATE_UNVERIFIED.into())
+            }
+            DbDuplicateContent::Unverified => held(BATCH_DUPLICATE_UNVERIFIED, false),
+            DbDuplicateContent::NotReported => held(BATCH_DUPLICATE, false),
+        },
         DbExecuteOutcome::Failed { code } | DbExecuteOutcome::Rejected { code } => {
             let reason = hub_code(&code);
             match code.as_str() {
@@ -639,10 +660,17 @@ pub(super) fn answered(outcome: DbExecuteOutcome) -> Answered {
             }
             _ => Answered::Again(ErrorCode::HubUnreachable.as_str().into()),
         },
-        DbExecuteOutcome::Unknown { reason, .. } => match reason {
-            DbUnknownReason::ReportedByHub => held(BATCH_RESULT_UNKNOWN, true),
-            _ => held(BATCH_ANSWER_LOST, true),
-        },
+        DbExecuteOutcome::Unknown { reason, .. } => {
+            let reason = match reason {
+                DbUnknownReason::ReportedByHub => BATCH_RESULT_UNKNOWN,
+                _ => BATCH_ANSWER_LOST,
+            };
+            if resend {
+                Answered::Unsettled(reason.into())
+            } else {
+                held(reason, true)
+            }
+        }
     }
 }
 

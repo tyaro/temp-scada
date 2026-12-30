@@ -84,6 +84,9 @@ pub struct BatchRow {
     pub command: String,
     /// The version and the record's name it is sent with.
     pub contract_version: String,
+    /// Whether that version allows it to be sent again by itself after a result
+    /// that is not known.
+    pub resend: bool,
     pub record_name: String,
     /// As it is sent, in JSON, and so are the values.
     pub batch_id: Value,
@@ -141,6 +144,9 @@ pub(crate) enum Answered {
     Recorded,
     /// Certainly not recorded: tried again later.
     Again(String),
+    /// It may have been recorded, and is sent again as it is: its DB Command
+    /// allows that.
+    Unsettled(String),
     /// Not sent any more until a user decides. `unknown`: it may have been
     /// recorded.
     Held {
@@ -179,7 +185,8 @@ pub(super) const TABLES: &str = "
         decision TEXT,
         decided_by TEXT,
         decided_at_ms INTEGER,
-        changes INTEGER NOT NULL DEFAULT 0
+        changes INTEGER NOT NULL DEFAULT 0,
+        resend INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX batches_open ON batches (state, hub_id, command, contract_version, seq)
         WHERE state IN ('waiting', 'held');
@@ -239,13 +246,19 @@ pub(super) fn add_decisions(conn: &Connection) -> rusqlite::Result<()> {
     .map(|_| ())
 }
 
+/// Whether a batch may be sent again by itself; of the ones kept before, none.
+/// A change of the form: a server that does not know the column would send one
+/// that waits with its mark, at once and whatever its DB Command allows.
+pub(super) fn add_resend(conn: &Connection) -> rusqlite::Result<()> {
+    add_column(conn, "batches", "resend", "INTEGER NOT NULL DEFAULT 0")
+}
+
 /// A server that stopped while it sent did not see the answer: it may have been
-/// recorded. Not sent again by itself, as today's Hub does not allow that
-/// (banto-industrial#1711).
-pub(super) fn hold_unanswered(conn: &Connection) -> rusqlite::Result<()> {
+/// recorded. Only a batch whose DB Command allows that is sent again by itself.
+pub(super) fn settle_unanswered(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE batches SET state = 'held', sending = 0, reason = ?1 \
-         WHERE state = 'waiting' AND sending = 1",
+        "UPDATE batches SET state = CASE WHEN resend THEN 'waiting' ELSE 'held' END, \
+         sending = 0, reason = ?1 WHERE state = 'waiting' AND sending = 1",
         [BATCH_ANSWER_LOST],
     )
     .map(|_| ())
@@ -282,7 +295,7 @@ fn prune_ids(conn: &Connection, kept: i64) -> rusqlite::Result<usize> {
 pub(super) const BATCH_COLUMNS: &str =
     "b.run_id, b.command, b.contract_version, b.record_name, b.batch_id, \
     b.column_values, b.stored_at_ms, b.sent_at_ms, b.state, b.tries, b.correlation_id, b.reason, \
-    b.sending, b.decision, b.decided_by, b.decided_at_ms, b.changes";
+    b.sending, b.decision, b.decided_by, b.decided_at_ms, b.changes, b.resend";
 
 pub(super) fn batch_of(row: &Row<'_>) -> rusqlite::Result<Result<BatchRow, ServerError>> {
     let batch_id: String = row.get(4)?;
@@ -321,6 +334,7 @@ pub(super) fn batch_of(row: &Row<'_>) -> rusqlite::Result<Result<BatchRow, Serve
         reason: row.get(11)?,
         sending: row.get(12)?,
         changes: row.get(16)?,
+        resend: row.get(17)?,
         decision,
     }))
 }
@@ -434,8 +448,8 @@ impl Ledger {
                 ),
                 [run_id],
                 |row| {
-                    let target: Option<String> = row.get(18)?;
-                    let triggered_at_ms = unsigned(row.get(17)?);
+                    let target: Option<String> = row.get(19)?;
+                    let triggered_at_ms = unsigned(row.get(18)?);
                     Ok(batch_of(row)?.map(|batch| ToSend {
                         triggered_at_ms,
                         batch,
@@ -494,6 +508,9 @@ impl Ledger {
                 "sent_at_ms = ?2, correlation_id = COALESCE(?3, correlation_id), reason = ?4",
                 params![run_id, before.0, before.1, reason],
             ),
+            Answered::Unsettled(reason) => {
+                self.change_waiting(run_id, "reason = ?2", params![run_id, reason])
+            }
             Answered::Held {
                 reason,
                 unknown: true,
@@ -661,8 +678,8 @@ fn insert(
     let json = |value: serde_json::Result<String>| value.map_err(|_| bad_row());
     tx.execute(
         "INSERT INTO batches (run_id, hub_id, command, contract_version, record_name, \
-         batch_id, column_values, stored_at_ms, state) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'waiting')",
+         batch_id, column_values, stored_at_ms, state, resend) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'waiting', ?9)",
         params![
             entry.run_id,
             hub_id,
@@ -671,7 +688,8 @@ fn insert(
             entry.record_name,
             json(serde_json::to_string(&entry.batch_id))?,
             json(serde_json::to_string(&entry.values))?,
-            ms(now_ms())
+            ms(now_ms()),
+            entry.resend
         ],
     )
     .map_err(|e| record_failed(&e))?;

@@ -321,6 +321,9 @@ const reasonTexts: Record<string, string> = {
   batch_kept_before: "同じバッチを前に受けている",
   batch_queue_full: "DB へ送る前の控えが満杯",
   batch_duplicate: "同じ番号のバッチが既に DB にある",
+  batch_duplicate_differs: "同じ番号で、中身の違うバッチが DB にある",
+  batch_duplicate_unverified:
+    "同じ番号のバッチが DB にあり、Hub が中身を比べられない",
   batch_held_by_user: "管理者が保留にした",
   batch_columns_changed: "DB Command の列が控えたときと違う",
   batch_result_unknown: "記録できたか分からないと Hub が答えた",

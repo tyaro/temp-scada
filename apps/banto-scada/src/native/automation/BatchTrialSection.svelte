@@ -4,6 +4,7 @@
     groupProblemText,
     notTriedText,
     readFailedText,
+    resendText,
     trialValueText,
     tryErrorText,
     type BatchTrial,
@@ -92,6 +93,9 @@
             <p class="notice success" data-batch-trial-database="fits">
               DB Command と合っています（記録の名前 {trial.database
                 .recordName}・版 {trial.database.contractVersion}）。
+            </p>
+            <p class="hint" data-batch-trial-resend={trial.database.resend}>
+              {resendText(trial.database.resend)}
             </p>
           {:else}
             <div class="notice" data-batch-trial-database="differs">

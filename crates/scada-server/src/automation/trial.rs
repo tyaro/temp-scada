@@ -42,6 +42,8 @@ pub struct BatchTrial {
 pub enum BatchComparison {
     Fits {
         contract_version: String,
+        /// Whether a batch whose result is not known is sent again by itself.
+        resend: bool,
         record_name: String,
     },
     /// Told to the user as they are.
@@ -208,6 +210,7 @@ pub(crate) async fn try_batch(
         database: match target {
             Ok(target) => BatchComparison::Fits {
                 contract_version: target.contract_version,
+                resend: target.resend,
                 record_name: target.record_name,
             },
             Err(problems) => BatchComparison::Differs { problems },

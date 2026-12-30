@@ -10,8 +10,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use banto_tagclient::{
-    DbBatchId, DbCommandRequest, DbCommandSchema, DbExecuteOutcome, DbNotSentReason,
-    DbUnknownReason, DbValue, ErrorKind, ReadValue, TagClientConnectionState,
+    DbBatchId, DbCommandRequest, DbCommandSchema,
+    DbDuplicateContent::{self, Match, Mismatch, NotReported, Unverified},
+    DbExecuteOutcome, DbNotSentReason, DbResendPolicy, DbUnknownReason, DbValue, ErrorKind,
+    ReadValue, TagClientConnectionState,
 };
 use scada_server::{
     AutomationApplyError, BatchFuture, BatchRecorder, BatchRow, BatchSending, BatchState,
@@ -19,10 +21,10 @@ use scada_server::{
     HubWriteFuture, HubWriter, LedgerNumber, LedgerNumberStore, MaySend, MemoryLedgerNumbers,
     ReadTogetherError, ResendConfirmed, RunOutcome, RunRecord, SameDestination, SendingStop,
     SendingStopReason, ServerCore, ServerError, ServiceId, WriteValue, AUTOMATION_DB,
-    BATCH_ANSWER_LOST, BATCH_CONTRACT_CHANGED, BATCH_DUPLICATE, BATCH_ID_CHANGED,
-    BATCH_ID_NOT_EXACT, BATCH_KEPT_BEFORE, BATCH_NO_KEY, BATCH_OTHER_VALUES, BATCH_QUEUE_FULL,
-    BATCH_RESTORE_MARKER, BATCH_RESULT_UNKNOWN, BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT,
-    HUB_SETTINGS_CHANGED, RUN_INTERRUPTED,
+    BATCH_ANSWER_LOST, BATCH_CONTRACT_CHANGED, BATCH_DUPLICATE, BATCH_DUPLICATE_DIFFERS,
+    BATCH_DUPLICATE_UNVERIFIED, BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT, BATCH_KEPT_BEFORE,
+    BATCH_NO_KEY, BATCH_OTHER_VALUES, BATCH_QUEUE_FULL, BATCH_RESTORE_MARKER, BATCH_RESULT_UNKNOWN,
+    BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT, HUB_SETTINGS_CHANGED, RUN_INTERRUPTED,
 };
 use serde_json::{json, Value};
 use support::reader::{catalog_json, status_json, MockReader};
@@ -266,6 +268,10 @@ impl BatchRecorder for Plant {
     }
 }
 
+fn duplicate(content: DbDuplicateContent) -> DbExecuteOutcome {
+    DbExecuteOutcome::Duplicate { content }
+}
+
 async fn settle() {
     tokio::time::sleep(Duration::from_millis(100)).await;
 }
@@ -428,8 +434,8 @@ async fn batches_wait_for_the_database_and_go_in_in_order() {
     }
 }
 
-/// Today's Hub does not allow it to be sent again, nor tells whether a
-/// duplicate has the same values: that one is for a user, and the others go on.
+/// Of a DB Command that does not allow it to be sent again: that one is for a
+/// user, and the others go on.
 #[tokio::test(start_paused = true)]
 async fn what_may_be_recorded_or_is_a_duplicate_is_held_and_the_next_goes_on() {
     let (profile, plant) = (TempProfile::new(), Plant::new());
@@ -446,7 +452,8 @@ async fn what_may_be_recorded_or_is_a_duplicate_is_held_and_the_next_goes_on() {
             BATCH_RESULT_UNKNOWN,
             true,
         ),
-        (DbExecuteOutcome::Duplicate, BATCH_DUPLICATE, false),
+        (duplicate(NotReported), BATCH_DUPLICATE, false),
+        (duplicate(Mismatch), BATCH_DUPLICATE_DIFFERS, false),
     ];
     for (lot, (answer, reason, sent)) in (10..).step_by(2).zip(cases) {
         plant.answers(answer);
@@ -464,6 +471,69 @@ async fn what_may_be_recorded_or_is_a_duplicate_is_held_and_the_next_goes_on() {
         assert_eq!(held.sent_at_ms.is_some(), sent);
         assert_eq!(held.values.map(|v| v.len()), Some(COLUMNS));
     }
+}
+
+/// A Hub whose DB Command allows it: the same batch is sent again until the Hub
+/// tells what became of it, and the next one waits for that.
+#[tokio::test(start_paused = true)]
+async fn what_may_be_recorded_is_sent_again_when_the_command_allows_it() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    plant.schema.lock().unwrap().resend = DbResendPolicy::Automatic;
+    let core = plant.running(&profile).await;
+    let unknown = |reason| DbExecuteOutcome::Unknown { reason, code: None };
+    plant.answers(unknown(DbUnknownReason::ReportedByHub));
+    assert_eq!(plant.ask(1).await, ["DONE=1"]);
+    assert_eq!(plant.ask(2).await, ["DONE=1"]);
+    let first = batch(&core, 1);
+    assert_eq!((first.state, first.tries), (BatchState::Waiting, 1));
+    assert_eq!(first.reason.as_deref(), Some(BATCH_RESULT_UNKNOWN));
+    assert!(first.sent_at_ms.is_some() && first.values.is_some());
+
+    // Certainly not recorded by this one: the one before may have been.
+    plant.fails("busy");
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let second = batch(&core, 1);
+    assert_eq!(second.tries, 2);
+    assert_eq!(second.correlation_id, first.correlation_id);
+    assert_eq!(second.sent_at_ms, first.sent_at_ms);
+
+    plant.answers(duplicate(Match));
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(states(&core), [BatchState::Recorded; 2]);
+    let sent = plant.entries();
+    let [a, b, c, next] = &sent[..] else {
+        panic!("{}", sent.len());
+    };
+    assert!(is_lot(next, 2));
+    for again in [b, c] {
+        assert_ne!(again.correlation_id, a.correlation_id);
+        let same = DbCommandRequest {
+            correlation_id: a.correlation_id.clone(),
+            ..again.clone()
+        };
+        assert!(same == *a);
+    }
+}
+
+/// The Hub could not compare: tried again, but not for ever.
+#[tokio::test(start_paused = true)]
+async fn a_duplicate_not_compared_is_held_after_three_in_a_row() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    plant.schema.lock().unwrap().resend = DbResendPolicy::Automatic;
+    let core = plant.running(&profile).await;
+    plant.answers(duplicate(Unverified));
+    plant.ask(1).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(batch(&core, 0).tries, 2);
+    // Another answer between them: counted anew.
+    plant.fails("busy");
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    plant.answers(duplicate(Unverified));
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    let held = batch(&core, 0);
+    assert_eq!((held.state, held.tries), (BatchState::Held, 6));
+    assert_eq!(held.reason.as_deref(), Some(BATCH_DUPLICATE_UNVERIFIED));
+    assert_eq!(held.sent_at_ms, None);
 }
 
 /// The PLC may ask again when it missed `done`.
@@ -1036,7 +1106,7 @@ async fn a_user_holds_sends_again_and_gives_up() {
     settle().await;
     assert_eq!(plant.entries().len(), 1);
 
-    plant.answers(DbExecuteOutcome::Duplicate);
+    plant.answers(duplicate(NotReported));
     plant.ask(3).await;
     let shown = batch(&core, 0).changes;
     core.drop_automation_batch(&id(0), shown, "管理者").unwrap();
@@ -1311,6 +1381,31 @@ async fn a_server_stopped_while_recording_does_not_send_again() {
     assert_eq!(plant.entries().len(), 1);
 }
 
+/// Not at once: the Hub may still be at the one from before.
+#[tokio::test(start_paused = true)]
+async fn a_server_stopped_while_recording_sends_again_after_a_while_when_allowed() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    plant.schema.lock().unwrap().resend = DbResendPolicy::Automatic;
+    let core = plant.running(&profile).await;
+    *plant.hold.lock().unwrap() = Some(Arc::new(Semaphore::new(0)));
+    plant.set("REQ", 1.0).await;
+    let first = plant.entries();
+    assert_eq!(first.len(), 1);
+    core.stop();
+
+    *plant.hold.lock().unwrap() = None;
+    plant.answers(duplicate(Match));
+    let core = plant.start(&profile);
+    tokio::time::sleep(Duration::from_millis(4900)).await;
+    assert!(plant.entries().is_empty());
+    assert_eq!(batch(&core, 0).state, BatchState::Waiting);
+    resubscribed().await;
+    let again = plant.entries();
+    assert_eq!(again.len(), 1);
+    assert!(again[0].values == first[0].values);
+    assert_eq!(batch(&core, 0).state, BatchState::Recorded);
+}
+
 /// The answer lost on one Hub is looked into there, not on the one the
 /// definition was applied to since.
 #[tokio::test(start_paused = true)]
@@ -1445,7 +1540,7 @@ async fn a_batch_is_tried_without_a_request_or_a_trace() {
     assert_eq!(trial["hubId"], HUB_A);
     assert_eq!(
         trial["database"],
-        json!({ "kind": "fits", "contractVersion": "v-1", "recordName": "line_a" })
+        json!({ "kind": "fits", "contractVersion": "v-1", "resend": false, "recordName": "line_a" })
     );
     let read = &trial["read"];
     assert_eq!(read["kind"], "read");

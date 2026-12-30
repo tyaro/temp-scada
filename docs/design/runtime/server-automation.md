@@ -207,7 +207,7 @@ B2 で決めたこと（`automation/batch.rs`・`hub_read.rs` の `read_groups`�
 - 保存は Hub の DB Command（`/api/v1/db-commands/{name}/execute`）を呼ぶ。送るのは記録の名前・バッチの識別・合図の時刻・計測値（最大 256 個。ほかの 3 つは別枠）と、相関 ID にする実行の id、定義の版 `contractVersion`。`banto-tagclient` に口が無いので、上流に依頼した（[banto-industrial#1692](https://github.com/tyaro/banto-industrial/issues/1692)、2026-12-27 オーナー決定）。SCADA には複製を作らない。
 - 重複は**記録の名前とバッチの識別の組**で防ぐ。バッチの番号を使い回す現場は無い（2026-12-27 オーナー）。DB の表にこの 2 列の一意制約が要る。保存の後・状態の更新の前に落ちて PLC が要求し直すと別の実行の id になるので、実行の id では防げない。1 件は 1 行で、計測値 1 つが 1 列になる。DB の表は DB の側で用意し、SCADA は schema で得る引数の型だけを知る。
 - **版は適用のときに固定する。** 適用のときに DB Command の名前・版・引数との対応を schema と照らし、適用済みの定義に持つ。送るのはその版だけ。Hub の側の版が変わると `contract_changed` で断られるので `ng` にし、利用者が対応を確かめて適用し直すまで送らない。新しい版に自動で差し替えて送り直さない。
-- 口は `banto-tagclient` の `DbClient`（#1692 は PR 1702 で main に入った。固定コミット `b6853f8c`、alpha.12 より後で未リリース）。Hub の版は alpha.12 のままで足りる。
+- 口は `banto-tagclient` の `DbClient`（banto-industrial#1692。固定コミットは `v0.3.0-alpha.13` の `4495208c`）。Hub は alpha.12 でも動くが、結果不明の送り直しと重複の中身の照合には alpha.13 が要る（[batch-record-queue.md](batch-record-queue.md) §3.11）。
 
 B3-1 で決めたこと（`automation/batch_db.rs`）:
 
@@ -262,7 +262,7 @@ B4-3 で決めたこと（`AutomationBatchDetail.svelte`・`batch-record.ts`・�
 | 送った要求への早期の拒否（`outcome` が `failed` で `started` が `false`） | `ng`。認証の前などの拒否で、相関 ID と版が無くてよいのはこの形だけ                     |
 | `unknown`・応答なし・上のほかで相関 ID か版が合わない                     | 結果不明。`done` も `ng` も立てず、要求が落ちるのを待つ（§4.1）                        |
 
-- 結果不明のときは自動で送り直さない。照合に使うため、**送る前に**実行の id・DB Command の名前と版・記録の名前・バッチの識別・合図の時刻・全部の計測値を実行記録に確定する。確定できなければ送らず `ng`。PLC から読み直した値は照合に使わない。
+- 結果不明のときは自動で送り直さない（DB Command が無人の送り直しを認めていれば送り直す。[batch-record-queue.md](batch-record-queue.md) §3.11）。照合に使うため、**送る前に**実行の id・DB Command の名前と版・記録の名前・バッチの識別・合図の時刻・全部の計測値を実行記録に確定する。確定できなければ送らず `ng`。PLC から読み直した値は照合に使わない。
 - Hub の「DB 登録受付」は、Hub の起動時と、Hub が結果不明を見つけたときに止まる。再開は Hub の管理者の手動だけ。止まっている間の要求は `failed` で返るので `ng` になる。
 - **SCADA だけが応答を失ったときは、Hub の受付は止まらない**（Hub からは分からない）。次の順で調べる。
   1. SCADA はその要求を送り直さない。実行記録と上端の表示で知らせる。

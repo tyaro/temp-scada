@@ -24,7 +24,13 @@ export interface BatchTrialValue {
 export interface BatchTrial {
   hubId: string;
   database:
-    | { kind: "fits"; contractVersion: string; recordName: string }
+    | {
+        kind: "fits";
+        contractVersion: string;
+        /** 結果が分からないとき、自動で送り直してよい定義か。 */
+        resend: boolean;
+        recordName: string;
+      }
     | { kind: "differs"; problems: string[] };
   read:
     | {
@@ -47,6 +53,12 @@ export type BatchTry = (
   projectDigest: string,
   automationId: string,
 ) => Promise<BatchTryAnswer>;
+
+export function resendText(resend: boolean): string {
+  return resend
+    ? "無人の送り直し: 認める。記録できたか分からないときは、同じ番号・同じ値で自動で送り直します。"
+    : "無人の送り直し: 認めない。記録できたか分からないバッチは保留にし、Hub の DB 登録受付も止まることがあります。無人で続けるには、Hub の DB Command の定義で認めてから、適用し直してください。";
+}
 
 type Invoke = (
   command: string,

@@ -23,6 +23,7 @@
     waitingCount,
     type QueuedBatches,
   } from "./batch-queue";
+  import { mayBeRecorded } from "./batch-record";
 
   /**
    * DB へ送る前のバッチ（S10b B4-5）: DB Command の版ごとの件数と今の様子、保留の
@@ -163,9 +164,7 @@
                   {@render batchButton(
                     run,
                     dropOf(row).name,
-                    row.batch.sentAtMs === undefined
-                      ? "バッチの内容"
-                      : "調べ方",
+                    mayBeRecorded(row.batch) ? "調べ方" : "バッチの内容",
                   )}
                   {#if current}
                     {#if resend}{@render changeButton(

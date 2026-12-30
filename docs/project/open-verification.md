@@ -96,9 +96,9 @@
 
 - **S10b**（[設計](../design/runtime/server-automation.md)）:
   - 実機受入の前に決める: server が止まっている間に PLC が要求を落として次を立てると、起動後に前の未送信の結果を返し得る。PLC 側の運用条件で防ぐか、停止時の回復の仕様を変えるか。
-  - B（バッチ記録、[控えと送り直しの設計](../design/runtime/batch-record-queue.md)）: SCADA 側は B4（控え・送信・保留・操作の画面・テンプレート）まで実装した。残りは B5（一覧と CSV）と、B6（隔離した Hub と PostgreSQL での受入）。どちらも上流の次のリリースを待つ（下の「上流の返事待ち」）。**B6 が終わるまで現場では使わない。** PLC・実 DB との結合は未実施。
-  - B の今の制約: 公開版の Hub（[alpha.12](https://github.com/tyaro/banto-industrial/releases/tag/v0.3.0-alpha.12) まで）は、起動の後と結果不明の後に登録の受付が止まり、管理者の再開が要る。結果不明と重複は SCADA が保留にし、人が片付ける（[手順書](../guides/operations-runbook.md) §5.5）。人の操作をなくす作りは上流の次の版と SCADA 側の対応で入る。ただし、版を上げるだけでは変わらない。DB Command の定義の「無人の送り直し」（`resend: "automatic"`）と、受付を再開するときの「自動で戻す」を、管理者が選ぶ（どちらも既定は無効）。選んだ後も、管理者が手で止めた受付は自動では戻らず、監査を書けない間は止まる。B6 では、この設定と、戻らない場合も確かめる。
-  - C（レシピ）: 未実装。Hub の照会（banto-industrial#1581）は [alpha.10](https://github.com/tyaro/banto-industrial/releases/tag/v0.3.0-alpha.10) に入っている。`banto-tagclient` から呼ぶ口は次のリリースで入る。
+  - B（バッチ記録、[控えと送り直しの設計](../design/runtime/batch-record-queue.md)）: SCADA 側は B4（控え・送信・保留・操作の画面・テンプレート）まで実装した。残りは B5（一覧と CSV）と、B6（隔離した Hub と PostgreSQL での受入）。待っていた上流の口は [alpha.13](https://github.com/tyaro/banto-industrial/releases/tag/v0.3.0-alpha.13)（2026-12-30）に入り、SDK も上げた。**B6 が終わるまで現場では使わない。** PLC・実 DB との結合は未実施。
+  - B の無人運転: Hub の alpha.13 と、管理者の 2 つの設定が要る（どちらも既定は無効）。DB Command の定義の「無人の送り直し」（`resend: "automatic"`）と、受付を再開するときの「自動で戻す」。選ばなければ、起動の後と結果不明の後に登録の受付が止まり、管理者の再開が要る。結果不明と重複は SCADA が保留にし、人が片付ける（[手順書](../guides/operations-runbook.md) §5.5）。選んだ後も、管理者が手で止めた受付は自動では戻らず、監査を書けない間は止まる。SCADA の側の対応は模擬の Hub でだけ確かめた。B6 では、この設定と、戻らない場合も確かめる。
+  - C（レシピ）: 未実装。Hub の照会（banto-industrial#1581）は [alpha.10](https://github.com/tyaro/banto-industrial/releases/tag/v0.3.0-alpha.10) に入っている。`banto-tagclient` から呼ぶ口は alpha.13 に入った。
   - B の読み方: 1 回に読めるのは 64 タグまでで、256 タグは 1 回で読めない。分けて読むと決めた（2026-12-27、[設計](../design/runtime/server-automation.md) §4.5）。バッチの識別を使い回す現場は無い。
   - アンサー回路を模擬 PLC 側に置く案は未決。
   - 制約: 適用の直前に別のアプリが Project ファイルを書き換えた場合は検出しない。
@@ -113,9 +113,9 @@
 
 ## 上流の返事待ち
 
-2026-12-29 に確認。こちらから伝えることは残っていない。警報の名前と文言の日英（banto-industrial#1622）は「警報サーバーには訳を持たせない」で決着し、訳は SCADA の側だけが持つ。
+2026-12-30 に確認。こちらから伝えることは残っていない。警報の名前と文言の日英（banto-industrial#1622）は「警報サーバーには訳を持たせない」で決着し、訳は SCADA の側だけが持つ。
 
 - **banto-industrial#1209**（SCADA Host への組み込み）: 日締めの結合が終わったことを[伝えた](https://github.com/tyaro/banto-industrial/issues/1209#issuecomment-7983964403)。残る部品の時期と、別リポジトリのまま続けるかはオーナーの判断待ち。
-- **banto-industrial#1692**（`banto-tagclient` の DB Command と Dataset の口）・**#1710**（無人の送り直しと受付の自動再開）: どちらも上流の main に入り、リリース待ち。公開されたら SDK を上げて、バッチ記録の B5・B6 を進める。
+- **banto-industrial#1692**（`banto-tagclient` の DB Command と Dataset の口）・**#1710**（無人の送り直しと受付の自動再開）: alpha.13（2026-12-30）で公開された。待っているものは無い。結合して気づいたことがあれば伝える。
 - **banto-industrial#1580**（バッチ記録の DB Command）: alpha.10 で公開された。残りの 3 項目（SCADA とつないだ応答、24 時間の並行運転、256 点の鮮度）は、B6 で確かめて報告する。
 - Banto へ出した件はすべて閉じている。
