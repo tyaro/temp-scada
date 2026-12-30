@@ -96,7 +96,7 @@
 
 - **S10b**（[設計](../design/runtime/server-automation.md)）:
   - 実機受入の前に決める: server が止まっている間に PLC が要求を落として次を立てると、起動後に前の未送信の結果を返し得る。PLC 側の運用条件で防ぐか、停止時の回復の仕様を変えるか。
-  - B（バッチ記録、[控えと送り直しの設計](../design/runtime/batch-record-queue.md)）: SCADA 側は B4（控え・送信・保留・操作の画面・テンプレート）まで実装した。残りは B5（一覧と CSV）と、B6（隔離した Hub と PostgreSQL での受入）。待っていた上流の口は [alpha.13](https://github.com/tyaro/banto-industrial/releases/tag/v0.3.0-alpha.13)（2026-12-30）に入り、SDK も上げた。**B6 が終わるまで現場では使わない。** PLC・実 DB との結合は未実施。
+  - B（バッチ記録、[控えと送り直しの設計](../design/runtime/batch-record-queue.md)）: SCADA 側は B4（控え・送信・保留・操作の画面・テンプレート）まで実装した。B5（一覧と CSV、[設計](../design/runtime/batch-record-list.md)）は、server の側（B5a）を作り、画面（B5b）が残る。その後に、B6（隔離した Hub と PostgreSQL での受入）。待っていた上流の口は [alpha.13](https://github.com/tyaro/banto-industrial/releases/tag/v0.3.0-alpha.13)（2026-12-30）に入り、SDK も上げた。**B6 が終わるまで現場では使わない。** PLC・実 DB との結合は未実施。
   - B の無人運転: Hub の alpha.13 と、管理者の 2 つの設定が要る（どちらも既定は無効）。DB Command の定義の「無人の送り直し」（`resend: "automatic"`）と、受付を再開するときの「自動で戻す」。選ばなければ、起動の後と結果不明の後に登録の受付が止まり、管理者の再開が要る。結果不明と重複は SCADA が保留にし、人が片付ける（[手順書](../guides/operations-runbook.md) §5.5）。選んだ後も、管理者が手で止めた受付は自動では戻らず、監査を書けない間は止まる。SCADA の側の対応は模擬の Hub でだけ確かめた。B6 では、この設定と、戻らない場合も確かめる。
   - C（レシピ）: 未実装。Hub の照会（banto-industrial#1581）は [alpha.10](https://github.com/tyaro/banto-industrial/releases/tag/v0.3.0-alpha.10) に入っている。`banto-tagclient` から呼ぶ口は alpha.13 に入った。
   - B の読み方: 1 回に読めるのは 64 タグまでで、256 タグは 1 回で読めない。分けて読むと決めた（2026-12-27、[設計](../design/runtime/server-automation.md) §4.5）。バッチの識別を使い回す現場は無い。

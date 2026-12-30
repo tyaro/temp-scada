@@ -7,6 +7,7 @@
 pub(crate) mod apply;
 pub(crate) mod batch;
 pub(crate) mod batch_db;
+pub(crate) mod dataset;
 mod definition;
 pub(crate) mod engine;
 pub(crate) mod ledger;
