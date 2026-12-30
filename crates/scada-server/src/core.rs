@@ -537,10 +537,13 @@ impl ServerCore {
     pub fn datasets(
         &self,
     ) -> impl std::future::Future<Output = Result<Datasets, DatasetError>> + Send + 'static {
-        let recorder = self.shared.automation.recorder();
+        let shared = Arc::clone(&self.shared);
         async move {
-            let (reader, hub_id) = dataset::reader(recorder.as_deref())?;
-            dataset::names(reader, hub_id).await
+            let side = &shared.automation;
+            let recorder = side.recorder();
+            let registered = || recorder.as_ref().is_some_and(|r| side.records_with(r));
+            let source = dataset::Source::of(recorder.as_deref(), &registered)?;
+            dataset::names(&source).await
         }
     }
 
@@ -549,10 +552,13 @@ impl ServerCore {
         &self,
         name: String,
     ) -> impl std::future::Future<Output = Result<DatasetList, DatasetError>> + Send + 'static {
-        let recorder = self.shared.automation.recorder();
+        let shared = Arc::clone(&self.shared);
         async move {
-            let (reader, hub_id) = dataset::reader(recorder.as_deref())?;
-            dataset::list(reader, hub_id, &name).await
+            let side = &shared.automation;
+            let recorder = side.recorder();
+            let registered = || recorder.as_ref().is_some_and(|r| side.records_with(r));
+            let source = dataset::Source::of(recorder.as_deref(), &registered)?;
+            dataset::list(&source, &name).await
         }
     }
 
@@ -562,10 +568,13 @@ impl ServerCore {
         query: DatasetQuery,
         cursor: Option<DatasetCursor>,
     ) -> impl std::future::Future<Output = Result<DatasetPage, DatasetError>> + Send + 'static {
-        let recorder = self.shared.automation.recorder();
+        let shared = Arc::clone(&self.shared);
         async move {
-            let (reader, hub_id) = dataset::reader(recorder.as_deref())?;
-            dataset::page(reader, hub_id, &query, cursor).await
+            let side = &shared.automation;
+            let recorder = side.recorder();
+            let registered = || recorder.as_ref().is_some_and(|r| side.records_with(r));
+            let source = dataset::Source::of(recorder.as_deref(), &registered)?;
+            dataset::page(&source, &query, cursor).await
         }
     }
 
@@ -578,10 +587,13 @@ impl ServerCore {
         progress: Arc<DatasetExport>,
     ) -> impl std::future::Future<Output = Result<DatasetExported, DatasetError>> + Send + 'static
     {
-        let recorder = self.shared.automation.recorder();
+        let shared = Arc::clone(&self.shared);
         async move {
-            let (reader, hub_id) = dataset::reader(recorder.as_deref())?;
-            dataset::export(reader, hub_id, &query, &path, &progress).await
+            let side = &shared.automation;
+            let recorder = side.recorder();
+            let registered = || recorder.as_ref().is_some_and(|r| side.records_with(r));
+            let source = dataset::Source::of(recorder.as_deref(), &registered)?;
+            dataset::export(&source, &query, &path, &progress).await
         }
     }
 

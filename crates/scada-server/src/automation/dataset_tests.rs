@@ -121,6 +121,14 @@ fn query() -> DatasetQuery {
     .unwrap()
 }
 
+fn of(hub: &Hub) -> Source<'_> {
+    Source {
+        reader: hub,
+        hub_id: HUB,
+        registered: &|| true,
+    }
+}
+
 struct Dir(PathBuf);
 
 impl Dir {
@@ -148,7 +156,7 @@ impl Drop for Dir {
 
 async fn write(hub: &Hub, dir: &Dir) -> Result<u64, DatasetError> {
     let progress = DatasetExport::default();
-    let done = export(hub, HUB, &query(), &dir.file(), &progress).await;
+    let done = export(&of(hub), &query(), &dir.file(), &progress).await;
     done.map(|done| done.rows)
 }
 
@@ -163,25 +171,25 @@ fn csv(count: usize) -> String {
 #[tokio::test]
 async fn the_screen_reads_page_after_page_of_the_list_it_showed() {
     let hub = hub(6);
-    let known = names(&hub, HUB).await.unwrap();
+    let known = names(&of(&hub)).await.unwrap();
     assert_eq!(known.names, ["batches", "recipe"]);
-    let shown = list(&hub, HUB, "batches").await.unwrap();
+    let shown = list(&of(&hub), "batches").await.unwrap();
     assert_eq!(shown.contract_version, "v-1");
 
-    let first = page(&hub, HUB, &query(), None).await.unwrap();
+    let first = page(&of(&hub), &query(), None).await.unwrap();
     assert_eq!(first.rows.len(), 4);
     assert_eq!(first.rows[0], [Some("0".into()), None]);
-    let last = page(&hub, HUB, &query(), first.next).await.unwrap();
+    let last = page(&of(&hub), &query(), first.next).await.unwrap();
     assert_eq!(last.rows[1], [Some("5".into()), Some("n5".into())]);
     assert!(last.next.is_none());
 
     let mut other = query();
     other.hub_id = "hub-2".into();
-    let refused = page(&hub, HUB, &other, None).await.err();
+    let refused = page(&of(&hub), &other, None).await.err();
     assert_eq!(refused, Some(DatasetError::OtherHub));
     other = query();
     other.contract_version = "v-0".into();
-    let refused = page(&hub, HUB, &other, None).await.err();
+    let refused = page(&of(&hub), &other, None).await.err();
     assert_eq!(refused, Some(DatasetError::Changed));
 }
 
@@ -189,11 +197,11 @@ async fn the_screen_reads_page_after_page_of_the_list_it_showed() {
 async fn a_page_too_large_is_asked_for_with_fewer_rows_and_goes_on_so() {
     let mut hub = hub(4);
     hub.fits = 1;
-    let first = page(&hub, HUB, &query(), None).await.unwrap();
+    let first = page(&of(&hub), &query(), None).await.unwrap();
     assert_eq!(first.rows.len(), 1);
     let next = first.next.unwrap();
     assert_eq!(next.page_size, 1);
-    page(&hub, HUB, &query(), Some(next)).await.unwrap();
+    page(&of(&hub), &query(), Some(next)).await.unwrap();
     let sizes: Vec<_> = {
         let asked = hub.asked.lock().unwrap();
         asked.iter().map(|request| request.page_size).collect()
@@ -201,11 +209,66 @@ async fn a_page_too_large_is_asked_for_with_fewer_rows_and_goes_on_so() {
     assert_eq!(sizes, [Some(4), Some(2), Some(1), Some(1)]);
 }
 
+/// Later rows may be larger than those of the pages before.
+#[tokio::test]
+async fn a_later_page_too_large_is_reached_from_the_first_with_fewer_rows() {
+    let hub = hub(9).failing(&[rejected("result_too_large")]);
+    let source = of(&hub);
+    let first = page(&source, &query(), None).await.unwrap();
+    let refused = page(&source, &query(), first.next).await.err();
+    let page_size = Some(2);
+    assert_eq!(refused, Some(DatasetError::TooLarge { page_size }));
+    let again = DatasetCursor {
+        token: None,
+        page_size: 2,
+    };
+    let first = page(&source, &query(), Some(again)).await.unwrap();
+    assert_eq!((first.rows.len(), hub.begins().last()), (2, Some(&None)));
+    let second = page(&source, &query(), first.next).await.unwrap();
+    assert_eq!(second.rows[0][0].as_deref(), Some("2"));
+
+    let mut never = self::hub(9);
+    never.fits = 0;
+    let refused = page(&of(&never), &query(), None).await.err();
+    assert_eq!(refused, Some(DatasetError::TooLarge { page_size: None }));
+}
+
+/// The key is taken off while the page number `at` is asked for.
+#[tokio::test(start_paused = true)]
+async fn nothing_is_read_or_finished_with_a_key_taken_off() {
+    let dir = Dir::new();
+    std::fs::write(dir.file(), "old").unwrap();
+    // The first, a later and the last page, and one that would be asked again.
+    for (at, errors) in [
+        (1, vec![]),
+        (2, vec![]),
+        (3, vec![]),
+        (2, vec![rejected("busy")]),
+    ] {
+        let hub = hub(9).failing(&errors);
+        let registered = || hub.asked.lock().unwrap().len() < at;
+        let source = Source {
+            registered: &registered,
+            ..of(&hub)
+        };
+        let progress = DatasetExport::default();
+        let stopped = export(&source, &query(), &dir.file(), &progress).await;
+        assert_eq!(stopped, Err(DatasetError::KeyChanged));
+        assert_eq!(hub.begins().len(), at);
+        assert_eq!(std::fs::read_to_string(dir.file()).unwrap(), "old");
+        assert_eq!(dir.names(), ["list.csv"]);
+        // Nor is an answer that came late shown.
+        let late = page(&source, &query(), None).await.err();
+        assert_eq!(late, Some(DatasetError::KeyChanged));
+        assert_eq!(hub.begins().len(), at);
+    }
+}
+
 #[tokio::test]
 async fn only_a_list_can_be_shown() {
     let mut hub = hub(1);
     hub.schema["mode"] = json!("zeroOrOne");
-    let refused = list(&hub, HUB, "batches").await.err();
+    let refused = list(&of(&hub), "batches").await.err();
     assert_eq!(refused, Some(DatasetError::NotAList));
 }
 
@@ -222,10 +285,10 @@ async fn a_condition_goes_as_its_columns_type_or_not_at_all() {
         query
     };
     let big = i64::MAX.to_string();
-    page(&hub, HUB, &ask("gte", Some(&big)), None)
+    page(&of(&hub), &ask("gte", Some(&big)), None)
         .await
         .unwrap();
-    page(&hub, HUB, &ask("isNull", None), None).await.unwrap();
+    page(&of(&hub), &ask("isNull", None), None).await.unwrap();
     let sent: Vec<_> = {
         let asked = hub.asked.lock().unwrap();
         asked.iter().map(|r| r.filters[0].op.clone()).collect()
@@ -239,7 +302,7 @@ async fn a_condition_goes_as_its_columns_type_or_not_at_all() {
         ("isNull", Some("1")),
         ("like", Some("1")),
     ] {
-        let refused = page(&hub, HUB, &ask(op, value), None).await.err();
+        let refused = page(&of(&hub), &ask(op, value), None).await.err();
         assert_eq!(refused.as_ref(), Some(&wrong), "{op}");
     }
     assert_eq!(hub.begins().len(), 2);
@@ -281,13 +344,13 @@ async fn a_file_that_is_not_whole_is_never_there() {
     let progress = Arc::new(DatasetExport::default());
     let mut hub = hub(9);
     hub.stop = Some((2, Arc::clone(&progress)));
-    let stopped = export(&hub, HUB, &query(), &dir.file(), &progress).await;
+    let stopped = export(&of(&hub), &query(), &dir.file(), &progress).await;
     assert_eq!(stopped, Err(DatasetError::Cancelled));
     assert_eq!(dir.names(), ["list.csv"]);
 
     let missing = dir.0.join("missing").join("list.csv");
     let progress = DatasetExport::default();
-    let failed = export(&hub, HUB, &query(), &missing, &progress).await;
+    let failed = export(&of(&hub), &query(), &missing, &progress).await;
     assert!(matches!(failed, Err(DatasetError::File { .. })));
 }
 
@@ -322,6 +385,7 @@ fn a_value_is_written_so_that_it_reads_back() {
         (DbValue::Null, None, ""),
         (text(""), Some(""), "\"\""),
         (text("=1+1"), Some("=1+1"), "'=1+1"),
+        (text("\t=1"), Some("\t=1"), "'\t=1"),
         (text("a,\"b\"\n"), Some("a,\"b\"\n"), "\"a,\"\"b\"\"\n\""),
         (DbValue::Bool(true), Some("true"), "true"),
         (DbValue::Int64(i64::MIN), None, "-9223372036854775808"),

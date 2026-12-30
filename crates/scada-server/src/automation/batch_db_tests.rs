@@ -604,18 +604,18 @@ async fn the_list_is_read_with_the_same_key() {
     let key = DbApiKey::new(format!("bdb_{}", "0".repeat(64))).unwrap();
     let client = DbClient::new(Endpoint::new(&url).unwrap(), key).unwrap();
     let recorder = HubBatchRecorder::new("hub-1".into(), client);
-    let (reader, hub_id) = dataset::reader(Some(&recorder)).unwrap();
-    let known = dataset::names(reader, hub_id).await.unwrap();
+    let source = dataset::Source::of(Some(&recorder), &|| true).unwrap();
+    let known = dataset::names(&source).await.unwrap();
     assert_eq!(known.names, ["batches"]);
     let query: dataset::DatasetQuery = serde_json::from_value(json!({
         "hubId": "HUB-1", "name": "batches", "contractVersion": "v-1",
         "args": [], "filters": [], "sort": 0,
     }))
     .unwrap();
-    let first = dataset::page(reader, hub_id, &query, None).await.unwrap();
+    let first = dataset::page(&source, &query, None).await.unwrap();
     let text = |text: &str| Some(text.to_owned());
     assert_eq!(first.rows, [[text("7"), text("1.50")]]);
-    let last = dataset::page(reader, hub_id, &query, first.next).await;
+    let last = dataset::page(&source, &query, first.next).await;
     let last = last.unwrap();
     assert_eq!(last.rows, [[text("8"), text("1.50")]]);
     assert!(last.next.is_none());

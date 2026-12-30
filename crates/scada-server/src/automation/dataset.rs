@@ -7,6 +7,7 @@
 //! has no next one.
 
 use std::fs::File;
+use std::future::Future;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -68,6 +69,8 @@ pub enum DatasetError {
     NoKey,
     /// The key is of another Hub than the one shown.
     OtherHub,
+    /// The key was deleted or replaced since: nothing more is read with it.
+    KeyChanged,
     /// The Hub does not take the key, or does not let it read this one.
     Refused,
     /// The Hub knows no Datasets.
@@ -83,6 +86,11 @@ pub enum DatasetError {
     /// The Hub does not remember where the reading was: from the first page.
     Expired,
     Unreachable,
+    /// The rows are too large for one answer: from the first page with
+    /// `page_size` rows, `None` when even one row is.
+    TooLarge {
+        page_size: Option<u32>,
+    },
     /// The Hub answered with another code of its own.
     Hub {
         code: String,
@@ -161,11 +169,12 @@ impl std::fmt::Debug for DatasetFilter {
     }
 }
 
-/// Where the page before ended. The Hub takes it with the same page size only.
+/// Where a page begins: after the one before, or without a `token` at the
+/// first row. The Hub takes a token with the same page size only.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DatasetCursor {
-    pub token: String,
+    pub token: Option<String>,
     pub page_size: u32,
 }
 
@@ -210,10 +219,7 @@ impl DatasetExport {
     }
 
     /// `work`, given up when the user stops the file.
-    async fn unless_cancelled<T>(
-        &self,
-        work: impl std::future::Future<Output = T>,
-    ) -> Result<T, DatasetError> {
+    async fn unless_cancelled<T>(&self, work: impl Future<Output = T>) -> Result<T, DatasetError> {
         self.check()?;
         tokio::select! {
             biased;
@@ -276,35 +282,60 @@ fn too_large(error: &DbRowsError) -> bool {
     matches!(error, DbRowsError::Rejected { code } if code == "result_too_large")
 }
 
-/// The way to read with the key registered now, and its Hub.
-pub(crate) fn reader(
-    recorder: Option<&dyn BatchRecorder>,
-) -> Result<(&dyn DatasetReader, &str), DatasetError> {
-    let recorder = recorder.ok_or(DatasetError::NoKey)?;
-    let reader = recorder.datasets().ok_or(DatasetError::NoKey)?;
-    Ok((reader, recorder.hub_id()))
+/// The Datasets as one registered key reads them. Nothing is asked with it,
+/// taken from its answer or given to the user once it is not the registered
+/// one any more: it was deleted here, or replaced, also by one of the same Hub.
+pub(crate) struct Source<'a> {
+    reader: &'a dyn DatasetReader,
+    hub_id: &'a str,
+    registered: &'a (dyn Fn() -> bool + Sync),
 }
 
-pub(crate) async fn names(
-    reader: &dyn DatasetReader,
-    hub_id: &str,
-) -> Result<Datasets, DatasetError> {
-    let mut names = reader.names().await.map_err(not_read)?;
+impl<'a> Source<'a> {
+    pub(crate) fn of(
+        recorder: Option<&'a dyn BatchRecorder>,
+        registered: &'a (dyn Fn() -> bool + Sync),
+    ) -> Result<Self, DatasetError> {
+        let recorder = recorder.ok_or(DatasetError::NoKey)?;
+        Ok(Self {
+            reader: recorder.datasets().ok_or(DatasetError::NoKey)?,
+            hub_id: recorder.hub_id(),
+            registered,
+        })
+    }
+
+    fn check(&self) -> Result<(), DatasetError> {
+        match (self.registered)() {
+            true => Ok(()),
+            false => Err(DatasetError::KeyChanged),
+        }
+    }
+
+    /// The answer to `asked`, which is sent only when it is waited for.
+    async fn ask<T>(&self, asked: impl Future<Output = T>) -> Result<T, DatasetError> {
+        self.check()?;
+        let answer = asked.await;
+        self.check()?;
+        Ok(answer)
+    }
+}
+
+pub(crate) async fn names(source: &Source<'_>) -> Result<Datasets, DatasetError> {
+    let mut names = source.ask(source.reader.names()).await?.map_err(not_read)?;
     names.sort();
     Ok(Datasets {
-        hub_id: hub_id.into(),
+        hub_id: source.hub_id.into(),
         names,
     })
 }
 
-pub(crate) async fn list(
-    reader: &dyn DatasetReader,
-    hub_id: &str,
-    name: &str,
-) -> Result<DatasetList, DatasetError> {
-    let schema = reader.dataset(name).await.map_err(not_read)?;
+pub(crate) async fn list(source: &Source<'_>, name: &str) -> Result<DatasetList, DatasetError> {
+    let schema = source
+        .ask(source.reader.dataset(name))
+        .await?
+        .map_err(not_read)?;
     Ok(DatasetList {
-        hub_id: hub_id.into(),
+        hub_id: source.hub_id.into(),
         page: definition(&schema)?.clone(),
         name: schema.name,
         contract_version: schema.contract_version,
@@ -323,14 +354,16 @@ fn definition(schema: &DbDatasetSchema) -> Result<&DbPageDefinition, DatasetErro
 /// The definition as it is now, and the request for the first page. What the
 /// user chose was chosen from the definition they saw.
 async fn prepare(
-    reader: &dyn DatasetReader,
-    hub_id: &str,
+    source: &Source<'_>,
     query: &DatasetQuery,
 ) -> Result<(DbDatasetSchema, DbPageRequest), DatasetError> {
-    if !same_hub_id(hub_id, &query.hub_id) {
+    if !same_hub_id(source.hub_id, &query.hub_id) {
         return Err(DatasetError::OtherHub);
     }
-    let schema = reader.dataset(&query.name).await.map_err(not_read)?;
+    let schema = source
+        .ask(source.reader.dataset(&query.name))
+        .await?
+        .map_err(not_read)?;
     if schema.contract_version != query.contract_version {
         return Err(DatasetError::Changed);
     }
@@ -387,25 +420,28 @@ async fn prepare(
 
 /// The page after `cursor`, or the first one.
 pub(crate) async fn page(
-    reader: &dyn DatasetReader,
-    hub_id: &str,
+    source: &Source<'_>,
     query: &DatasetQuery,
     cursor: Option<DatasetCursor>,
 ) -> Result<DatasetPage, DatasetError> {
-    let (schema, mut request) = prepare(reader, hub_id, query).await?;
-    let first = cursor.is_none();
-    let mut size = match cursor {
-        Some(cursor) => {
-            request.cursor = Some(cursor.token);
-            cursor.page_size
-        }
-        None => definition(&schema)?.max_page_size.min(SHOWN_PAGE),
-    };
+    let (schema, mut request) = prepare(source, query).await?;
+    let max = definition(&schema)?.max_page_size;
+    let mut size = max.min(SHOWN_PAGE);
+    if let Some(cursor) = cursor {
+        size = cursor.page_size.clamp(1, max);
+        request.cursor = cursor.token;
+    }
     let rows = loop {
         request.page_size = Some(size);
         request.correlation_id = correlation_id();
-        match reader.page(&schema, &request).await {
-            Err(error) if first && size > 1 && too_large(&error) => size /= 2,
+        match source.ask(source.reader.page(&schema, &request)).await? {
+            Err(error) if too_large(&error) => {
+                let smaller = (size > 1).then_some(size / 2);
+                match smaller.filter(|_| request.cursor.is_none()) {
+                    Some(smaller) => size = smaller,
+                    None => return Err(DatasetError::TooLarge { page_size: smaller }),
+                }
+            }
             answer => break answer.map_err(no_page)?,
         }
     };
@@ -416,7 +452,7 @@ pub(crate) async fn page(
             .map(|row| row.iter().map(cell).collect())
             .collect(),
         next: rows.next_cursor.map(|token| DatasetCursor {
-            token,
+            token: Some(token),
             page_size: size,
         }),
     })
@@ -468,7 +504,7 @@ fn cell(value: &DbValue) -> Option<String> {
 fn csv_field(value: &DbValue) -> String {
     match value {
         DbValue::String(text) if text.is_empty() => "\"\"".into(),
-        DbValue::String(text) if text.starts_with(['=', '+', '-', '@']) => {
+        DbValue::String(text) if text.starts_with(['=', '+', '-', '@', '\t', '\r', '\n']) => {
             quoted(&format!("'{text}"))
         }
         DbValue::Timestamp(text) => local_time(text).unwrap_or_else(|| text.clone()),
@@ -533,13 +569,12 @@ impl From<DatasetError> for Stopped {
 /// Every page of the list as the CSV file `path`, which is replaced only by a
 /// whole one. The rows are written beside it until then.
 pub(crate) async fn export(
-    reader: &dyn DatasetReader,
-    hub_id: &str,
+    source: &Source<'_>,
     query: &DatasetQuery,
     path: &Path,
     progress: &DatasetExport,
 ) -> Result<DatasetExported, DatasetError> {
-    let prepared = progress.unless_cancelled(prepare(reader, hub_id, query));
+    let prepared = progress.unless_cancelled(prepare(source, query));
     let (schema, mut request) = prepared.await??;
     let mut size = definition(&schema)?.max_page_size;
     let mut tries = 1;
@@ -547,18 +582,14 @@ pub(crate) async fn export(
         request.page_size = Some(size);
         request.cursor = None;
         progress.rows.store(0, Ordering::Relaxed);
-        match write_all(reader, &schema, &mut request, path, progress).await {
+        match write_all(source, &schema, &mut request, path, progress).await {
             Ok(()) => {
                 return Ok(DatasetExported {
                     rows: progress.rows(),
                 })
             }
             Err(Stopped::TooLarge) if size > 1 => size /= 2,
-            Err(Stopped::TooLarge) => {
-                return Err(DatasetError::Hub {
-                    code: "result_too_large".into(),
-                })
-            }
+            Err(Stopped::TooLarge) => return Err(DatasetError::TooLarge { page_size: None }),
             Err(Stopped::Failed(DatasetError::Expired)) if tries < FILE_TRIES => tries += 1,
             Err(Stopped::Failed(error)) => return Err(error),
         }
@@ -566,7 +597,7 @@ pub(crate) async fn export(
 }
 
 async fn write_all(
-    reader: &dyn DatasetReader,
+    source: &Source<'_>,
     schema: &DbDatasetSchema,
     request: &mut DbPageRequest,
     path: &Path,
@@ -587,7 +618,7 @@ async fn write_all(
     })
     .await?;
     loop {
-        let page = next_page(reader, schema, request, progress).await?;
+        let page = next_page(source, schema, request, progress).await?;
         let count = page.rows.len() as u64;
         file = on_disk(move || {
             let lines = page.rows.iter();
@@ -606,13 +637,14 @@ async fn write_all(
     }
     on_disk(move || file.sync_all()).await?;
     progress.check()?;
+    source.check()?;
     let (from, to) = (unfinished.path.clone(), path.to_owned());
     on_disk(move || std::fs::rename(from, to)).await?;
     Ok(())
 }
 
 async fn next_page(
-    reader: &dyn DatasetReader,
+    source: &Source<'_>,
     schema: &DbDatasetSchema,
     request: &mut DbPageRequest,
     progress: &DatasetExport,
@@ -620,8 +652,8 @@ async fn next_page(
     let mut waits = AGAIN.iter();
     loop {
         request.correlation_id = correlation_id();
-        let answer = progress.unless_cancelled(reader.page(schema, request));
-        let error = match answer.await? {
+        let answer = progress.unless_cancelled(source.ask(source.reader.page(schema, request)));
+        let error = match answer.await?? {
             Ok(page) => return Ok(page),
             Err(error) => error,
         };
