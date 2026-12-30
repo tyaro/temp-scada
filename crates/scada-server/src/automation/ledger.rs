@@ -1452,7 +1452,8 @@ fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
     conn.execute_batch(&format!(
         "CREATE INDEX IF NOT EXISTS runs_results ON runs (automation_id, seq) WHERE {RESULTS};"
     ))
-    .and_then(|()| batches::hold_unanswered(&conn))
+    .and_then(|()| batches::add_resend(&conn))
+    .and_then(|()| batches::settle_unanswered(&conn))
     .map_err(|e| record_failed(&e))?;
     // Old rows left behind do not make the ledger unusable.
     if let Err(error) = prune_runs(&conn, RUNS_KEPT) {

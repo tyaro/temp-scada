@@ -312,3 +312,30 @@ fn nothing_is_decided_in_a_ledger_that_does_not_keep_its_changes() {
     failed(ledger.move_batches(&same, USER).map(|_| ()));
     assert_eq!(["r1", "r2"].map(|run| row(&ledger, run)), before);
 }
+
+/// Whether it may be sent again is of the version it goes to.
+#[test]
+fn a_batch_taken_to_another_version_is_sent_as_that_one_allows() {
+    let dir = Dir::new();
+    let mut ledger = dir.open();
+    applied_with(&mut ledger, "v-1", ["a", "b"]);
+    for (run, id) in [("r1", 1), ("r2", 2)] {
+        keep(&mut ledger, &entry(run, id, 1.0));
+    }
+    ledger
+        .hold_batch("r1", row(&ledger, "r1").changes, "admin")
+        .unwrap();
+    applied_with(&mut ledger, "v-auto", ["a", "b"]);
+    assert!(!row(&ledger, "r1").resend);
+    let held = confirmed(&row(&ledger, "r1"), "v-auto");
+    ledger.resend_batch("r1", &held, "admin").unwrap();
+    let to = same(&ledger, "v-1", "v-auto");
+    assert_eq!(ledger.move_batches(&to, "admin").unwrap().moved, 1);
+    assert!(row(&ledger, "r1").resend && row(&ledger, "r2").resend);
+
+    // A hold leaves it as it is.
+    ledger
+        .hold_batch("r2", row(&ledger, "r2").changes, "admin")
+        .unwrap();
+    assert!(row(&ledger, "r2").resend);
+}

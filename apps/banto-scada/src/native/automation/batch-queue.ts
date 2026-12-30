@@ -9,7 +9,7 @@ import {
   type AutomationIssue,
   type AutomationStatus,
 } from "./automations";
-import type { BatchRow } from "./batch-record";
+import { mayBeRecorded, type BatchRow } from "./batch-record";
 
 export type BatchSending =
   /** 復元されたかを、まだ照合していない。`error` は照合できない理由。 */
@@ -265,7 +265,6 @@ const batchName = ({ automationName, hubId, batch }: QueuedBatch) =>
   `${automationName} のバッチ ${batch.batchId}（${batch.recordName}、Hub ${shortHub(hubId)}）`;
 const batchTarget = ({ hubId, batch }: QueuedBatch) =>
   `対象: 記録の名前 ${batch.recordName}、バッチの識別 ${batch.batchId}、DB Command ${batch.command}（版 ${batch.contractVersion}）、Hub ${hubId}。`;
-const mayBeRecorded = (batch: BatchRow) => batch.sentAtMs !== undefined;
 
 export const resendPlace = (runId: string) => `batch-resend:${runId}`;
 export const dropPlace = (runId: string) => `batch-drop:${runId}`;

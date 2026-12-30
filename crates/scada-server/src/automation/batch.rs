@@ -57,6 +57,8 @@ pub(crate) struct BatchEntry {
     /// The DB Command, its version and its record's name, as applied.
     pub command: String,
     pub contract_version: String,
+    /// [`super::batch_db::BatchTarget::resend`] of that version.
+    pub resend: bool,
     pub record_name: String,
     /// As they are sent.
     pub batch_id: Value,

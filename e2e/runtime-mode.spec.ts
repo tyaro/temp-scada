@@ -5427,6 +5427,7 @@ test.describe("the server's automations (S10b A3-2)", () => {
           runId: `run-${n}`,
           command: "batch_log",
           contractVersion: "v-1",
+          resend: false,
           recordName: "line_a",
           batchId: n,
           storedAtMs: now - 3_600_000,
@@ -5637,6 +5638,7 @@ test.describe("the server's automations (S10b A3-2)", () => {
               runId: run.id,
               command: "batch_log",
               contractVersion: "v-1",
+              resend: false,
               recordName: "line_a",
               batchId: 42,
               values: [

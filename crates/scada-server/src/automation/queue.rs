@@ -2,9 +2,10 @@
 //! batch-record-queue design §3.2): one at a time and apart from the PLC's
 //! requests, which were answered when their batch was kept.
 //!
-//! What may have been recorded is not sent again by itself: today's Hub does
-//! not allow that, nor does it tell whether a duplicate has the same values
-//! (banto-industrial#1711). Both are held for a user.
+//! What may have been recorded is sent again as it was kept only when its DB
+//! Command allows that (`resend: "automatic"`, banto-industrial#1710); the Hub
+//! then tells of a duplicate whether it is the same record. Otherwise both are
+//! held for a user.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -12,7 +13,9 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::batch_db::{self, BatchRecorder, BATCH_NO_KEY, BATCH_REQUEST_INVALID};
+use super::batch_db::{
+    self, BatchRecorder, BATCH_DUPLICATE_UNVERIFIED, BATCH_NO_KEY, BATCH_REQUEST_INVALID,
+};
 use super::engine::{on_hub, NOT_EXECUTING};
 use super::ledger::batches::{Answered, ToSend};
 use crate::core::Shared;
@@ -21,6 +24,8 @@ use crate::error::ErrorCode;
 /// The wait after the first failure; it doubles with each one.
 const FIRST_WAIT: Duration = Duration::from_secs(5);
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
+/// A duplicate the Hub could not compare is held after this many in a row.
+const UNVERIFIED_TRIES: u32 = 3;
 /// How soon it is looked again whether the Hub is there, or the time has come.
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
 /// The wait after a change of the ledger that could not be stored.
@@ -35,17 +40,29 @@ enum Next {
 }
 
 /// When the batches that failed are tried again, by run. Not by the wall
-/// clock, which may be set; a server that starts tries at once. With the
-/// changes of the batch until then: a user's decision since ends the wait.
+/// clock, which may be set; a server that starts tries at once, but for what may
+/// have been recorded just before. With the changes of the batch until then: a
+/// user's decision since ends the wait.
 type Waits = HashMap<String, (Instant, u32)>;
+
+struct Tries {
+    started: Instant,
+    waits: Waits,
+    /// How often in a row the Hub could not compare a duplicate, by run.
+    unverified: HashMap<String, u32>,
+}
 
 /// Runs until the core stops.
 pub(crate) async fn run(shared: Arc<Shared>) {
     let told = &shared.automation.batches;
-    let mut waits = Waits::new();
+    let mut tries = Tries {
+        started: Instant::now(),
+        waits: Waits::new(),
+        unverified: HashMap::new(),
+    };
     let mut last_error = String::new();
     loop {
-        match step(&shared, &mut waits, &mut last_error).await {
+        match step(&shared, &mut tries, &mut last_error).await {
             Next::Now => {}
             Next::After(wait) => {
                 let _ = tokio::time::timeout(wait, told.notified()).await;
@@ -56,7 +73,7 @@ pub(crate) async fn run(shared: Arc<Shared>) {
 }
 
 /// Sends the next batch, if there is one to send now.
-async fn step(shared: &Shared, waits: &mut Waits, told: &mut String) -> Next {
+async fn step(shared: &Shared, tries: &mut Tries, told: &mut String) -> Next {
     let side = &shared.automation;
     let Some(recorder) = side.recorder() else {
         return Next::Told;
@@ -76,10 +93,13 @@ async fn step(shared: &Shared, waits: &mut Waits, told: &mut String) -> Next {
     }
     let runs = side.lock().batches_to_send(recorder.hub_id());
     if let Ok(runs) = &runs {
+        let waits = &mut tries.waits;
         waits.retain(|run, (_, changes)| runs.iter().any(|(r, c)| r == run && c == changes));
+        let unverified = &mut tries.unverified;
+        unverified.retain(|run, _| runs.iter().any(|(r, _)| r == run));
     }
     let due = |(run, _): &&(String, _)| {
-        let wait = waits.get(run);
+        let wait = tries.waits.get(run);
         wait.is_none_or(|(at, _)| *at <= Instant::now())
     };
     let next = match runs {
@@ -100,7 +120,14 @@ async fn step(shared: &Shared, waits: &mut Waits, told: &mut String) -> Next {
     if refusal(shared, &recorder).is_some() {
         return Next::After(LOOK_AGAIN);
     }
-    send(shared, &recorder, &next, waits).await
+    // The server may have stopped right after it sent this one.
+    let rested = tries.started + FIRST_WAIT;
+    if next.batch.sent_at_ms.is_some() && Instant::now() < rested {
+        let wait = (rested, next.batch.changes);
+        tries.waits.insert(next.batch.run_id, wait);
+        return Next::Now;
+    }
+    send(shared, &recorder, &next, tries).await
 }
 
 /// Why nothing is sent now, for the screens.
@@ -129,7 +156,7 @@ async fn send(
     shared: &Shared,
     recorder: &Arc<dyn BatchRecorder>,
     next: &ToSend,
-    waits: &mut Waits,
+    tries: &mut Tries,
 ) -> Next {
     let side = &shared.automation;
     let run = &next.batch.run_id;
@@ -162,7 +189,7 @@ async fn send(
             let command = &next.batch.command;
             let answer = recorder.record(command, &request, Box::new(may_send)).await;
             let refused = refused.lock().unwrap_or_else(|e| e.into_inner()).take();
-            match (batch_db::answered(answer), refused) {
+            match (batch_db::answered(answer, next.batch.resend), refused) {
                 (Answered::Again(_), Some(refused)) => Answered::Again(refused.into()),
                 (answered, _) => answered,
             }
@@ -172,8 +199,26 @@ async fn send(
             unknown: false,
         },
     };
+    let answered = match answered {
+        Answered::Again(reason) if reason == BATCH_DUPLICATE_UNVERIFIED => {
+            let in_a_row = tries.unverified.entry(run.clone()).or_default();
+            *in_a_row += 1;
+            if *in_a_row < UNVERIFIED_TRIES {
+                Answered::Again(reason)
+            } else {
+                Answered::Held {
+                    reason,
+                    unknown: false,
+                }
+            }
+        }
+        answered => {
+            tries.unverified.remove(run);
+            answered
+        }
+    };
     tell(next, &answered);
-    waits.remove(run);
+    tries.waits.remove(run);
     // The answer is not asked for again, so it is kept here until it is stored.
     loop {
         let settled = {
@@ -194,9 +239,10 @@ async fn send(
         };
         let error = match settled {
             Ok(batch) => {
-                if let (Answered::Again(_), Ok(Some(batch))) = (&answered, batch) {
+                let again = matches!(answered, Answered::Again(_) | Answered::Unsettled(_));
+                if let (true, Ok(Some(batch))) = (again, batch) {
                     let until = Instant::now() + wait(next.batch.tries);
-                    waits.insert(run.clone(), (until, batch.changes));
+                    tries.waits.insert(run.clone(), (until, batch.changes));
                 }
                 return Next::Now;
             }
@@ -216,7 +262,7 @@ fn tell(next: &ToSend, answered: &Answered) {
     let (run, command) = (&next.batch.run_id, &next.batch.command);
     match answered {
         Answered::Recorded => {}
-        Answered::Again(reason) => {
+        Answered::Again(reason) | Answered::Unsettled(reason) => {
             if next.batch.reason.as_ref() != Some(reason) {
                 eprintln!("scada-server: the batch of the run {run} waits for {command}: {reason}");
             }

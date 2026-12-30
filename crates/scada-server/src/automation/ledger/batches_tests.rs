@@ -20,6 +20,7 @@ pub(in crate::automation::ledger) fn entry(run_id: &str, id: i64, value: f64) ->
         run_id: run_id.into(),
         command: "batch_log".into(),
         contract_version: "v-1".into(),
+        resend: false,
         record_name: "line_a".into(),
         batch_id: json!(id),
         values: vec![value("a"), value("b")],
@@ -228,6 +229,53 @@ fn one_marked_as_sent_is_held_at_the_next_start() {
     assert_eq!(next(&ledger), ["r2"]);
 }
 
+#[test]
+fn one_that_may_be_sent_again_waits_with_its_mark() {
+    let dir = Dir::new();
+    let mut ledger = dir.open();
+    let mut kept = entry("r1", 1, 1.0);
+    kept.resend = true;
+    keep(&mut ledger, &kept);
+    ledger.note_batch_sent(&row(&ledger, "r1"), "one").unwrap();
+    drop(ledger);
+    let mut ledger = dir.open();
+    let first = row(&ledger, "r1");
+    assert_eq!((first.state, first.sending), (BatchState::Waiting, false));
+    assert_eq!(first.reason.as_deref(), Some(BATCH_ANSWER_LOST));
+    assert!(first.sent_at_ms.is_some() && first.resend);
+    assert_eq!(next(&ledger), ["r1"]);
+
+    ledger.note_batch_sent(&first, "two").unwrap();
+    let unsettled = Answered::Unsettled("lost".into());
+    ledger.settle_batch(&first, &unsettled).unwrap();
+    let again = row(&ledger, "r1");
+    assert_eq!((again.state, again.sending), (BatchState::Waiting, false));
+    assert_eq!(again.correlation_id.as_deref(), Some("two"));
+    assert!(again.sent_at_ms.is_some() && again.values.is_some());
+    // Of another version only a user can tell.
+    let changed = Answered::Stopped(BATCH_CONTRACT_CHANGED.into());
+    ledger.note_batch_sent(&again, "three").unwrap();
+    ledger.settle_batch(&again, &changed).unwrap();
+    let held = row(&ledger, "r1");
+    assert_eq!(held.state, BatchState::Held);
+    assert_eq!(held.correlation_id.as_deref(), Some("two"));
+}
+
+/// Kept by a server that did not know whether it may be sent again.
+#[test]
+fn a_ledger_without_the_column_sends_nothing_again() {
+    let dir = Dir::new();
+    let mut ledger = dir.open();
+    keep(&mut ledger, &entry("r1", 1, 1.0));
+    ledger.note_batch_sent(&row(&ledger, "r1"), "one").unwrap();
+    let conn = ledger.conn().unwrap();
+    conn.execute_batch("ALTER TABLE batches DROP COLUMN resend;")
+        .unwrap();
+    drop(ledger);
+    let held = row(&dir.open(), "r1");
+    assert_eq!((held.state, held.resend), (BatchState::Held, false));
+}
+
 fn applied(ledger: &mut Ledger, version: &str) {
     applied_with(ledger, version, ["a", "b"]);
 }
@@ -243,6 +291,8 @@ pub(in crate::automation::ledger) fn applied_with(
     };
     let target = BatchTarget {
         contract_version: version.into(),
+        // As the tests name them.
+        resend: version == "v-auto",
         record_name: "line_a".into(),
         batch_id: fit(BatchType::Int32),
         values: vec![fit(BatchType::Float64), fit(BatchType::Float64)],

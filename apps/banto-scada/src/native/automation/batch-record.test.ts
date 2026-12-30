@@ -30,6 +30,7 @@ const kept = (
     runId: "run",
     command: "c",
     contractVersion: "v",
+    resend: false,
     recordName: "r",
     batchId: 1,
     storedAtMs: 1,
@@ -58,6 +59,28 @@ describe("バッチ記録の控え", () => {
       kept("waiting", undefined, 2),
     ])
       expect(investigationSteps(other)).toEqual([]);
+  });
+
+  it("送り直しを認めた版では、Hub に調査を登録させない", () => {
+    const auto = (reason: string, sentAtMs?: number) => {
+      const shown = kept("held", reason, sentAtMs);
+      return { ...shown, batch: { ...shown.batch, resend: true } };
+    };
+    const changed = auto("db_contract_changed", 2);
+    const steps = investigationSteps(changed).join();
+    expect(steps).toContain("使いません");
+    expect(steps).not.toContain("調査を登録」を押します");
+    expect(steps).not.toContain("DB 登録受付を再開します");
+    expect(batchResultText(changed)).toContain("分からないまま");
+    expect(batchResultText(changed)).not.toContain("受付");
+    expect(otherHubText(changed, "hub-b")).not.toContain("調査を登録");
+    // DB にあるのは別の中身の行なので、送った分は入っていない。
+    const differs = auto("batch_duplicate_differs", 2);
+    expect(investigationSteps(differs)).toEqual([]);
+    expect(batchResultText(differs)).toContain("入っていません");
+    expect(batchResultText(auto("batch_duplicate_unverified"))).toContain(
+      "比べられない",
+    );
   });
 
   it("送った Hub で調べさせ、別の Hub につながっていれば止める", () => {

@@ -70,6 +70,7 @@ const queued = (
     runId: "run",
     command: "batch_log",
     contractVersion: "v-1",
+    resend: false,
     recordName: "line_a",
     batchId: 42,
     storedAtMs: 1,

@@ -241,10 +241,37 @@ fn an_answer_says_whether_the_batch_is_done_waits_or_is_for_a_user() {
         reason: reason.into(),
         unknown,
     };
+    let manual = |outcome| super::answered(outcome, false);
+    // The same whether it may be sent again or not.
+    let answered = |outcome: DbExecuteOutcome| {
+        let answer = manual(outcome.clone());
+        assert_eq!(super::answered(outcome, true), answer);
+        answer
+    };
     let failed = |code: &str| answered(Failed { code: code.into() });
     assert_eq!(answered(Success), Answered::Recorded);
-    // Whether its values are the same is not told.
-    assert_eq!(answered(Duplicate), held("batch_duplicate", false));
+    let duplicate = |content| Duplicate { content };
+    assert_eq!(
+        answered(duplicate(DbDuplicateContent::Match)),
+        Answered::Recorded
+    );
+    assert_eq!(
+        answered(duplicate(DbDuplicateContent::Mismatch)),
+        held("batch_duplicate_differs", false)
+    );
+    assert_eq!(
+        answered(duplicate(DbDuplicateContent::NotReported)),
+        held("batch_duplicate", false)
+    );
+    let unverified = duplicate(DbDuplicateContent::Unverified);
+    assert_eq!(
+        manual(unverified.clone()),
+        held("batch_duplicate_unverified", false)
+    );
+    assert_eq!(
+        super::answered(unverified, true),
+        again("batch_duplicate_unverified")
+    );
     assert_eq!(failed("invalid_request"), held("db_invalid_request", false));
     for code in [
         "contract_changed",
@@ -270,14 +297,42 @@ fn an_answer_says_whether_the_batch_is_done_waits_or_is_for_a_user() {
         not_sent(DbNotSentReason::ConnectionLost),
         again("hub_unreachable")
     );
-    let unknown = |reason| answered(Unknown { reason, code: None });
-    assert_eq!(
-        unknown(DbUnknownReason::ReportedByHub),
-        held("batch_result_unknown", true)
-    );
-    assert_eq!(
-        unknown(DbUnknownReason::ResponseTimeout),
-        held("batch_answer_lost", true)
+    for (reason, told) in [
+        (DbUnknownReason::ReportedByHub, "batch_result_unknown"),
+        (DbUnknownReason::ResponseTimeout, "batch_answer_lost"),
+    ] {
+        let unknown = Unknown { reason, code: None };
+        assert_eq!(manual(unknown.clone()), held(told, true));
+        let resent = super::answered(unknown, true);
+        assert_eq!(resent, Answered::Unsettled(told.into()));
+    }
+}
+
+#[test]
+fn only_a_command_that_says_so_may_be_sent_to_again() {
+    let with = |resend: Option<&str>| {
+        let mut schema = json!({
+            "name": "batch_log", "contractVersion": "v-1", "recordName": "line_a",
+            "batchId": field(None, "int32"), "values": [], "operations": ["execute"],
+        });
+        if let Some(resend) = resend {
+            schema["resend"] = json!(resend);
+        }
+        let schema = serde_json::from_value(schema).unwrap();
+        let tags = HashMap::from([("LOT".to_owned(), "i32".to_owned())]);
+        BatchTarget::of(&schema, "LOT", &[], &tags).unwrap()
+    };
+    assert!(with(Some("automatic")).resend);
+    for other in [None, Some("manual"), Some("later")] {
+        assert!(!with(other).resend);
+    }
+    // Applied by a server that did not ask.
+    let mut stored = serde_json::to_value(with(Some("automatic"))).unwrap();
+    stored.as_object_mut().unwrap().remove("resend");
+    assert!(
+        !serde_json::from_value::<BatchTarget>(stored)
+            .unwrap()
+            .resend
     );
 }
 
@@ -485,6 +540,7 @@ async fn the_ledger_keeps_what_is_sent() {
         .collect();
     let target = BatchTarget {
         contract_version: "v-1".into(),
+        resend: false,
         record_name: "line_a".into(),
         batch_id: fit(BatchType::Int64, "i64"),
         values: columns.map(|(fit, _)| fit).into(),

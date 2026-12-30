@@ -101,11 +101,17 @@ pub(super) struct Shape {
     values: BTreeMap<String, BatchType>,
 }
 
-/// The version and the shape of an automation's DB Command as it was applied.
+/// An automation's DB Command as it was applied.
+pub(super) struct AppliedCommand {
+    pub version: String,
+    /// [`crate::automation::batch_db::BatchTarget::resend`].
+    pub resend: bool,
+    pub shape: Shape,
+}
 fn shape_of(
     definition: &AppliedDefinition,
     is_it: impl Fn(&str, &str) -> bool,
-) -> Option<(String, Shape)> {
+) -> Option<AppliedCommand> {
     let automations = definition.automations.as_array()?;
     automations.iter().find_map(|automation| {
         let id = automation["id"].as_str()?;
@@ -123,7 +129,11 @@ fn shape_of(
             batch_id: target.batch_id.column,
             values: values.collect::<Option<_>>()?,
         };
-        Some((target.contract_version.clone(), shape))
+        Some(AppliedCommand {
+            version: target.contract_version.clone(),
+            resend: target.resend,
+            shape,
+        })
     })
 }
 
@@ -133,7 +143,7 @@ pub(super) fn shape_in(
     definition: Option<&AppliedDefinition>,
     hub_id: &str,
     command: &str,
-) -> Option<(String, Shape)> {
+) -> Option<AppliedCommand> {
     definition
         .filter(|definition| hub_key(&definition.hub_id) == hub_id)
         .and_then(|definition| shape_of(definition, |_, name| name == command))
@@ -164,7 +174,7 @@ impl Ledger {
         let applied = self.applied_shape(&batch.hub_id, &batch.command)?;
         let to = applied
             .as_ref()
-            .map_or(&batch.contract_version, |(version, _)| version);
+            .map_or(&batch.contract_version, |applied| &applied.version);
         if *to != confirmed.contract_version {
             return Err(refused(format!(
                 "the batch of the run {run_id} would be sent to the version {to}"
@@ -174,7 +184,7 @@ impl Ledger {
             BatchDecisionKind::Resent
         } else {
             let kept = self.shape_kept(batch.revision, &batch.automation_id)?;
-            if kept.is_none() || kept.as_ref() != applied.as_ref().map(|(_, shape)| shape) {
+            if kept.is_none() || kept.as_ref() != applied.as_ref().map(|applied| &applied.shape) {
                 return Err(refused(format!(
                     "the applied version has other columns than the batch of the run {run_id}"
                 )));
@@ -185,7 +195,7 @@ impl Ledger {
             (run_id, confirmed.changes, user),
             (BatchState::Held, BatchState::Waiting, kind),
             None,
-            to,
+            applied.as_ref(),
         )
     }
 
@@ -197,7 +207,7 @@ impl Ledger {
         changes: u32,
         user: &str,
     ) -> Result<(), ServerError> {
-        let batch = self.subject(run_id)?;
+        self.subject(run_id)?;
         self.decide(
             (run_id, changes, user),
             (
@@ -206,7 +216,7 @@ impl Ledger {
                 BatchDecisionKind::Dropped,
             ),
             None,
-            &batch.contract_version,
+            None,
         )
     }
 
@@ -218,7 +228,7 @@ impl Ledger {
         changes: u32,
         user: &str,
     ) -> Result<(), ServerError> {
-        let batch = self.subject(run_id)?;
+        self.subject(run_id)?;
         self.decide(
             (run_id, changes, user),
             (
@@ -227,23 +237,26 @@ impl Ledger {
                 BatchDecisionKind::Held,
             ),
             Some(BATCH_HELD_BY_USER),
-            &batch.contract_version,
+            None,
         )
     }
 
+    /// `to_version`: what it is sent to from now on, when that may be another.
     fn decide(
         &self,
         (run_id, changes, user): (&str, u32, &str),
         (from, to, kind): (BatchState, BatchState, BatchDecisionKind),
         reason: Option<&str>,
-        contract_version: &str,
+        to_version: Option<&AppliedCommand>,
     ) -> Result<(), ServerError> {
         self.keeps_changes()?;
         let changed = self
             .conn()?
             .execute(
                 "UPDATE batches SET state = ?3, decision = ?4, decided_by = ?5, \
-                 decided_at_ms = ?6, reason = COALESCE(?7, reason), contract_version = ?8 \
+                 decided_at_ms = ?6, reason = COALESCE(?7, reason), \
+                 contract_version = COALESCE(?8, contract_version), \
+                 resend = COALESCE(?10, resend) \
                  WHERE run_id = ?1 AND changes = ?2 AND state = ?9 AND sending = 0",
                 params![
                     run_id,
@@ -253,8 +266,9 @@ impl Ledger {
                     user,
                     ms(now_ms()),
                     reason,
-                    contract_version,
-                    from.as_str()
+                    to_version.map(|to| &to.version),
+                    from.as_str(),
+                    to_version.map(|to| to.resend)
                 ],
             )
             .map_err(|e| record_failed(&e))?;
@@ -280,7 +294,12 @@ impl Ledger {
             return Err(refused("another definition was applied since".into()));
         }
         let hub_id = hub_key(&same.hub_id);
-        let Some((version, shape)) = self.applied_shape(&hub_id, &same.command)? else {
+        let Some(AppliedCommand {
+            version,
+            resend,
+            shape,
+        }) = self.applied_shape(&hub_id, &same.command)?
+        else {
             return Err(refused(format!(
                 "{} is not applied for this Hub",
                 same.command
@@ -315,7 +334,8 @@ impl Ledger {
                     .execute(
                         &format!(
                             "UPDATE batches SET contract_version = ?6, reason = NULL, \
-                             decision = ?7, decided_by = ?8, decided_at_ms = ?9 WHERE {of}"
+                             decision = ?7, decided_by = ?8, decided_at_ms = ?9, resend = ?10 \
+                             WHERE {of}"
                         ),
                         params![
                             hub_id,
@@ -326,7 +346,8 @@ impl Ledger {
                             same.to,
                             BatchDecisionKind::Moved.as_str(),
                             user,
-                            now
+                            now,
+                            resend
                         ],
                     )
                     .map_err(|e| record_failed(&e))? as u64;
@@ -401,7 +422,7 @@ impl Ledger {
         &self,
         hub_id: &str,
         command: &str,
-    ) -> Result<Option<(String, Shape)>, ServerError> {
+    ) -> Result<Option<AppliedCommand>, ServerError> {
         Ok(shape_in(self.current()?.as_ref(), hub_id, command))
     }
 
@@ -413,7 +434,7 @@ impl Ledger {
         Ok(self
             .definition(revision)?
             .and_then(|definition| shape_of(&definition, |id, _| id == automation_id))
-            .map(|(_, shape)| shape))
+            .map(|applied| applied.shape))
     }
 }
 

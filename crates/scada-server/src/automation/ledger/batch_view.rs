@@ -173,7 +173,7 @@ impl Ledger {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| record_failed(&e))?;
         let version_of = |hub_id: &str, command: &str| {
-            shape_in(applied.as_ref(), hub_id, command).map(|(version, _)| version)
+            shape_in(applied.as_ref(), hub_id, command).map(|applied| applied.version)
         };
         for line in &mut lines {
             let key = (
@@ -242,9 +242,9 @@ impl Ledger {
             .map_err(|e| record_failed(&e))?;
         let rows = statement
             .query_map(params![limit], |row| {
-                let made: (u64, String) = (unsigned(row.get(20)?), row.get(21)?);
-                let (name, at): (String, i64) = (row.get(17)?, row.get(18)?);
-                let hub_id: String = row.get(19)?;
+                let made: (u64, String) = (unsigned(row.get(21)?), row.get(22)?);
+                let (name, at): (String, i64) = (row.get(18)?, row.get(19)?);
+                let hub_id: String = row.get(20)?;
                 Ok(batch_of(row)?.map(|batch| (made, name, unsigned(at), hub_id, batch)))
             })
             .map_err(|e| record_failed(&e))?;
@@ -256,12 +256,12 @@ impl Ledger {
             let (made, automation_name, triggered_at_ms, hub_id, batch) =
                 row.map_err(|e| record_failed(&e))??;
             let resend_to = match shape_in(applied.as_ref(), &hub_id, &batch.command) {
-                Some((version, shape)) if version != batch.contract_version => {
+                Some(to) if to.version != batch.contract_version => {
                     if !kept.contains_key(&made) {
                         let shape = self.shape_kept(made.0, &made.1)?;
                         kept.insert(made.clone(), shape);
                     }
-                    (kept[&made].as_ref() == Some(&shape)).then_some(version)
+                    (kept[&made].as_ref() == Some(&to.shape)).then_some(to.version)
                 }
                 _ => Some(batch.contract_version.clone()),
             };

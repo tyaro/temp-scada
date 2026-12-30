@@ -21,7 +21,7 @@ scada-runtime = { path = "../../../crates/scada-runtime" }
 scada-model = { path = "../../../crates/scada-model" }
 scada-server = { path = "../../../crates/scada-server" }
 # The relay rebuilds the server snapshot catalog for the runtime read (PR-R3).
-banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "b6853f8c9dd6d305047165d7f9b982b2367559ab" }
+banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "4495208c73aaf218f18d1b42066d65e6f4a44a4c" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["net", "sync", "rt", "macros", "time"] }
@@ -33,7 +33,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Media_A
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
-banto-hub-bootstrap = { git = "https://github.com/tyaro/banto-industrial.git", rev = "b6853f8c9dd6d305047165d7f9b982b2367559ab" }
+banto-hub-bootstrap = { git = "https://github.com/tyaro/banto-industrial.git", rev = "4495208c73aaf218f18d1b42066d65e6f4a44a4c" }
 tokio = { version = "1", features = ["net", "io-util", "time"] }
 tokio-tungstenite = "0.29"
 futures-util = "0.3"
