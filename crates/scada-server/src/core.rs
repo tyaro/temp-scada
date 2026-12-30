@@ -23,6 +23,10 @@ use crate::api::{
 };
 use crate::automation::apply::{AutomationApplyError, AutomationsApplied, PreparedAutomations};
 use crate::automation::batch_db::BatchRecorder;
+use crate::automation::dataset::{
+    self, DatasetCursor, DatasetError, DatasetExport, DatasetExported, DatasetList, DatasetPage,
+    DatasetQuery, Datasets,
+};
 use crate::automation::ledger::{
     batches::BatchRow, AppliedDefinition, OpenExecution, RunRecord, StoppedAutomation,
 };
@@ -527,6 +531,70 @@ impl ServerCore {
            + 'static {
         let shared = Arc::clone(&self.shared);
         async move { crate::automation::trial::try_batch(&shared, &project_json, &automation_id).await }
+    }
+
+    /// The Datasets the key of the Hub's database may read (S10b B5).
+    pub fn datasets(
+        &self,
+    ) -> impl std::future::Future<Output = Result<Datasets, DatasetError>> + Send + 'static {
+        let shared = Arc::clone(&self.shared);
+        async move {
+            let side = &shared.automation;
+            let recorder = side.recorder();
+            let registered = || recorder.as_ref().is_some_and(|r| side.records_with(r));
+            let source = dataset::Source::of(recorder.as_deref(), &registered)?;
+            dataset::names(&source).await
+        }
+    }
+
+    /// How the list `name` can be asked for.
+    pub fn dataset_list(
+        &self,
+        name: String,
+    ) -> impl std::future::Future<Output = Result<DatasetList, DatasetError>> + Send + 'static {
+        let shared = Arc::clone(&self.shared);
+        async move {
+            let side = &shared.automation;
+            let recorder = side.recorder();
+            let registered = || recorder.as_ref().is_some_and(|r| side.records_with(r));
+            let source = dataset::Source::of(recorder.as_deref(), &registered)?;
+            dataset::list(&source, &name).await
+        }
+    }
+
+    /// The page after `cursor`, or the first one.
+    pub fn dataset_page(
+        &self,
+        query: DatasetQuery,
+        cursor: Option<DatasetCursor>,
+    ) -> impl std::future::Future<Output = Result<DatasetPage, DatasetError>> + Send + 'static {
+        let shared = Arc::clone(&self.shared);
+        async move {
+            let side = &shared.automation;
+            let recorder = side.recorder();
+            let registered = || recorder.as_ref().is_some_and(|r| side.records_with(r));
+            let source = dataset::Source::of(recorder.as_deref(), &registered)?;
+            dataset::page(&source, &query, cursor).await
+        }
+    }
+
+    /// Writes every page as the CSV file `path`, which appears, or replaces
+    /// the one there, only when all of it was read.
+    pub fn export_dataset(
+        &self,
+        query: DatasetQuery,
+        path: std::path::PathBuf,
+        progress: Arc<DatasetExport>,
+    ) -> impl std::future::Future<Output = Result<DatasetExported, DatasetError>> + Send + 'static
+    {
+        let shared = Arc::clone(&self.shared);
+        async move {
+            let side = &shared.automation;
+            let recorder = side.recorder();
+            let registered = || recorder.as_ref().is_some_and(|r| side.records_with(r));
+            let source = dataset::Source::of(recorder.as_deref(), &registered)?;
+            dataset::export(&source, &query, &path, &progress).await
+        }
     }
 
     /// What the screens show of the automations (S10b A3), at one moment.

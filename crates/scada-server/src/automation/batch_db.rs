@@ -11,13 +11,15 @@ use std::future::Future;
 use std::pin::Pin;
 
 use banto_tagclient::{
-    DbBatchId, DbClient, DbCommandField, DbCommandRequest, DbCommandSchema, DbDuplicateContent,
-    DbExecuteOutcome, DbNotSentReason, DbResendPolicy, DbUnknownReason, DbValue, ErrorKind,
+    DbBatchId, DbClient, DbCommandField, DbCommandRequest, DbCommandSchema, DbDatasetSchema,
+    DbDuplicateContent, DbExecuteOutcome, DbNotSentReason, DbPageRequest, DbResendPolicy, DbRow,
+    DbRowsError, DbUnknownReason, DbValue, ErrorKind,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::batch::{id_of, BatchEntry, BatchId, BatchValue, SentValue, MAX_EXACT};
+use super::dataset::{DatasetReader, DatasetRows};
 use super::definition::{Action, Automation, BatchColumn};
 use super::ledger::batches::{Answered, BatchRow};
 use crate::error::ErrorCode;
@@ -89,6 +91,11 @@ pub trait BatchRecorder: Send + Sync + 'static {
         request: &'a DbCommandRequest,
         may_send: MaySend<'a>,
     ) -> BatchFuture<'a, DbExecuteOutcome>;
+
+    /// Reads what was recorded with the same key; `None` without a way to.
+    fn datasets(&self) -> Option<&dyn DatasetReader> {
+        None
+    }
 }
 
 /// The [`BatchRecorder`] of the product.
@@ -126,6 +133,43 @@ impl BatchRecorder for HubBatchRecorder {
         may_send: MaySend<'a>,
     ) -> BatchFuture<'a, DbExecuteOutcome> {
         Box::pin(self.client.execute(command, request, may_send))
+    }
+
+    fn datasets(&self) -> Option<&dyn DatasetReader> {
+        Some(self)
+    }
+}
+
+impl DatasetReader for HubBatchRecorder {
+    fn names(&self) -> BatchFuture<'_, Result<Vec<String>, ErrorKind>> {
+        Box::pin(async move {
+            let datasets = self.client.list_datasets().await;
+            let datasets = datasets.map_err(|error| error.kind())?;
+            Ok(datasets.into_iter().map(|dataset| dataset.name).collect())
+        })
+    }
+
+    fn dataset<'a>(&'a self, name: &'a str) -> BatchFuture<'a, Result<DbDatasetSchema, ErrorKind>> {
+        Box::pin(async move {
+            let schema = self.client.dataset_schema(name).await;
+            schema.map_err(|error| error.kind())
+        })
+    }
+
+    fn page<'a>(
+        &'a self,
+        schema: &'a DbDatasetSchema,
+        request: &'a DbPageRequest,
+    ) -> BatchFuture<'a, Result<DatasetRows, DbRowsError>> {
+        Box::pin(async move {
+            let page = self.client.dataset_page(schema, request).await?;
+            // The client has checked the columns and their order.
+            let values = |row: DbRow| row.into_values().into_iter().map(|(_, value)| value);
+            Ok(DatasetRows {
+                rows: page.rows.into_iter().map(|r| values(r).collect()).collect(),
+                next_cursor: page.next_cursor,
+            })
+        })
     }
 }
 

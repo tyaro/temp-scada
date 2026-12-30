@@ -10,6 +10,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 use super::*;
+use crate::automation::dataset;
 
 fn schema(id: Value, values: Value) -> DbCommandSchema {
     serde_json::from_value(json!({
@@ -567,4 +568,65 @@ async fn the_ledger_keeps_what_is_sent() {
         .await;
     let came = came.lock().unwrap();
     same_as_sent(&kept, came[0].split_once("\r\n\r\n").unwrap().1);
+}
+
+/// The product's reader, page after page.
+#[tokio::test]
+async fn the_list_is_read_with_the_same_key() {
+    let of = |name: &str, data_type: &str| {
+        let mut field = field(Some(name), data_type);
+        let field = field.as_object_mut().unwrap();
+        field.retain(|_, value| !value.is_null());
+        json!(field)
+    };
+    let schema = json!({
+        "name": "batches", "contractVersion": "v-1", "mode": "page", "maxRows": 1,
+        "maxFilters": 256, "operations": ["schema", "rows"], "args": [],
+        "columns": [of("id", "int64"), of("weight", "decimal")],
+        "page": { "key": ["id"], "filters": [], "maxPageSize": 1,
+            "sorts": [[{ "column": "id", "direction": "asc" }]] },
+    });
+    let page = |id: &str, next: Value| {
+        json!({ "contractVersion": "v-1", "nextCursor": next,
+            "rows": [{ "weight": "1.50", "id": id }] })
+    };
+    let (url, came) = hub(vec![
+        (
+            200,
+            json!([{ "name": "batches", "contractVersion": "v-1" }]),
+        ),
+        (200, schema.clone()),
+        (200, page("7", json!("next"))),
+        (200, schema),
+        (200, page("8", Value::Null)),
+    ])
+    .await;
+    let key = DbApiKey::new(format!("bdb_{}", "0".repeat(64))).unwrap();
+    let client = DbClient::new(Endpoint::new(&url).unwrap(), key).unwrap();
+    let recorder = HubBatchRecorder::new("hub-1".into(), client);
+    let source = dataset::Source::of(Some(&recorder), &|| true).unwrap();
+    let known = dataset::names(&source).await.unwrap();
+    assert_eq!(known.names, ["batches"]);
+    let query: dataset::DatasetQuery = serde_json::from_value(json!({
+        "hubId": "HUB-1", "name": "batches", "contractVersion": "v-1",
+        "args": [], "filters": [], "sort": 0,
+    }))
+    .unwrap();
+    let first = dataset::page(&source, &query, None).await.unwrap();
+    let text = |text: &str| Some(text.to_owned());
+    assert_eq!(first.rows, [[text("7"), text("1.50")]]);
+    let last = dataset::page(&source, &query, first.next).await;
+    let last = last.unwrap();
+    assert_eq!(last.rows, [[text("8"), text("1.50")]]);
+    assert!(last.next.is_none());
+    let came = came.lock().unwrap();
+    let (head, body) = came[4].split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("POST /api/v1/datasets/batches/rows "));
+    let mut body: Value = serde_json::from_str(body).unwrap();
+    assert!(body["correlationId"].take().is_string());
+    assert_eq!(
+        body,
+        json!({ "contractVersion": "v-1", "correlationId": null, "args": {}, "pageSize": 1,
+            "sort": [{ "column": "id", "direction": "asc" }], "cursor": "next" })
+    );
 }
