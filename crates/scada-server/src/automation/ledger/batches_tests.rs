@@ -261,19 +261,42 @@ fn one_that_may_be_sent_again_waits_with_its_mark() {
     assert_eq!(held.correlation_id.as_deref(), Some("two"));
 }
 
-/// Kept by a server that did not know whether it may be sent again.
+/// Kept by a server that did not know whether it may be sent again. Every row
+/// stays, and none that may have been recorded is sent.
 #[test]
-fn a_ledger_without_the_column_sends_nothing_again() {
+fn a_ledger_of_form_5_keeps_its_batches_and_sends_nothing_again() {
     let dir = Dir::new();
     let mut ledger = dir.open();
-    keep(&mut ledger, &entry("r1", 1, 1.0));
+    for (run, id) in [("r1", 1), ("r2", 2), ("r3", 3), ("r4", 4)] {
+        keep(&mut ledger, &entry(run, id, 1.0));
+    }
+    answer(&mut ledger, "r3", held(false));
+    answer(&mut ledger, "r4", Answered::Recorded);
     ledger.note_batch_sent(&row(&ledger, "r1"), "one").unwrap();
+    let before = ["r1", "r2", "r3", "r4"].map(|run| row(&ledger, run));
     let conn = ledger.conn().unwrap();
-    conn.execute_batch("ALTER TABLE batches DROP COLUMN resend;")
+    conn.execute_batch("ALTER TABLE batches DROP COLUMN resend; PRAGMA user_version = 5;")
         .unwrap();
     drop(ledger);
-    let held = row(&dir.open(), "r1");
-    assert_eq!((held.state, held.resend), (BatchState::Held, false));
+    for _ in 0..2 {
+        let ledger = dir.open();
+        let sent = row(&ledger, "r1");
+        assert_eq!((sent.state, sent.sending), (BatchState::Held, false));
+        assert_eq!(sent.reason.as_deref(), Some(BATCH_ANSWER_LOST));
+        assert_eq!(sent.values, before[0].values);
+        assert_eq!(sent.sent_at_ms, before[0].sent_at_ms);
+        for kept in &before[1..] {
+            assert_eq!(&row(&ledger, &kept.run_id), kept);
+        }
+        assert_eq!(next(&ledger), ["r2"]);
+        let version: i64 = ledger
+            .conn()
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        // The server before this one opens up to form 5.
+        assert_eq!(version, 6);
+    }
 }
 
 fn applied(ledger: &mut Ledger, version: &str) {

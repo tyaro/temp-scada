@@ -247,8 +247,8 @@ pub(super) fn add_decisions(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 /// Whether a batch may be sent again by itself; of the ones kept before, none.
-/// Not a change of the form: a server that does not know the column holds them
-/// all.
+/// A change of the form: a server that does not know the column would send one
+/// that waits with its mark, at once and whatever its DB Command allows.
 pub(super) fn add_resend(conn: &Connection) -> rusqlite::Result<()> {
     add_column(conn, "batches", "resend", "INTEGER NOT NULL DEFAULT 0")
 }
