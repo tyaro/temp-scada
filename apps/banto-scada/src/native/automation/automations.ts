@@ -86,6 +86,8 @@ export interface StandingRequest {
 export interface AutomationStatus {
   /** 今つながっている Hub（適用先）。つながっていなければ無い。 */
   hubId?: string;
+  /** DB 操作専用キーの登録の印。登録のたびに替わる。鍵が無ければ無い。 */
+  databaseKey?: string;
   applied?: {
     revision: number;
     appliedAtMs: number;

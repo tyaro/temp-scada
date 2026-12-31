@@ -24,6 +24,10 @@ pub struct AutomationStatus {
     /// while none is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub_id: Option<String>,
+    /// The registration of the key of the Hub's database, another one each
+    /// time ([`crate::Datasets::key`]); absent without a key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database_key: Option<String>,
     /// The definition in effect; absent before the first apply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub applied: Option<AppliedDefinition>,
@@ -136,6 +140,7 @@ pub(crate) fn status(shared: &Shared) -> Result<AutomationStatus, ServerError> {
     }
     Ok(AutomationStatus {
         hub_id: connected_hub(shared.hub_side().link()),
+        database_key: shared.automation.registered().map(|now| now.key),
         applied,
         on_applied_hub,
         open_executions,

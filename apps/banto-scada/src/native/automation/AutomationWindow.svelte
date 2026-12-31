@@ -432,6 +432,7 @@
       <AutomationDatasets
         host={host.datasets}
         hubId={status.hubId}
+        databaseKey={status.databaseKey}
         {allowed}
         {exporter}
       />

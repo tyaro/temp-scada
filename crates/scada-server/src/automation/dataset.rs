@@ -22,7 +22,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use super::batch_db::{BatchFuture, BatchRecorder};
+use super::batch_db::BatchFuture;
+use super::Registered;
 use crate::relay::same_hub_id;
 
 /// The rows of a page on the screen.
@@ -108,6 +109,9 @@ pub enum DatasetError {
 #[serde(rename_all = "camelCase")]
 pub struct Datasets {
     pub hub_id: String,
+    /// The registration of the key it was read with: what is asked next is
+    /// refused under another one.
+    pub key: String,
     pub names: Vec<String>,
 }
 
@@ -116,6 +120,8 @@ pub struct Datasets {
 #[serde(rename_all = "camelCase")]
 pub struct DatasetList {
     pub hub_id: String,
+    /// As of [`Datasets::key`].
+    pub key: String,
     pub name: String,
     pub contract_version: String,
     pub args: Vec<DbDatasetField>,
@@ -128,6 +134,7 @@ pub struct DatasetList {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DatasetQuery {
     pub hub_id: String,
+    pub key: String,
     pub name: String,
     pub contract_version: String,
     /// Every argument once.
@@ -288,18 +295,20 @@ fn too_large(error: &DbRowsError) -> bool {
 pub(crate) struct Source<'a> {
     reader: &'a dyn DatasetReader,
     hub_id: &'a str,
+    key: &'a str,
     registered: &'a (dyn Fn() -> bool + Sync),
 }
 
 impl<'a> Source<'a> {
     pub(crate) fn of(
-        recorder: Option<&'a dyn BatchRecorder>,
+        registration: Option<&'a Registered>,
         registered: &'a (dyn Fn() -> bool + Sync),
     ) -> Result<Self, DatasetError> {
-        let recorder = recorder.ok_or(DatasetError::NoKey)?;
+        let Registered { recorder, key } = registration.ok_or(DatasetError::NoKey)?;
         Ok(Self {
             reader: recorder.datasets().ok_or(DatasetError::NoKey)?,
             hub_id: recorder.hub_id(),
+            key,
             registered,
         })
     }
@@ -325,6 +334,7 @@ pub(crate) async fn names(source: &Source<'_>) -> Result<Datasets, DatasetError>
     names.sort();
     Ok(Datasets {
         hub_id: source.hub_id.into(),
+        key: source.key.into(),
         names,
     })
 }
@@ -336,6 +346,7 @@ pub(crate) async fn list(source: &Source<'_>, name: &str) -> Result<DatasetList,
         .map_err(not_read)?;
     Ok(DatasetList {
         hub_id: source.hub_id.into(),
+        key: source.key.into(),
         page: definition(&schema)?.clone(),
         name: schema.name,
         contract_version: schema.contract_version,
@@ -359,6 +370,10 @@ async fn prepare(
 ) -> Result<(DbDatasetSchema, DbPageRequest), DatasetError> {
     if !same_hub_id(source.hub_id, &query.hub_id) {
         return Err(DatasetError::OtherHub);
+    }
+    // The conditions were chosen from what the key before could read.
+    if source.key != query.key {
+        return Err(DatasetError::KeyChanged);
     }
     let schema = source
         .ask(source.reader.dataset(&query.name))

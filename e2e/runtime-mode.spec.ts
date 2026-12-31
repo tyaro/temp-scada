@@ -5441,6 +5441,7 @@ test.describe("the server's automations (S10b A3-2)", () => {
         const lists: Record<string, object> = {
           batches: {
             hubId: "HUB-1",
+            key: "k-1",
             name: "batches",
             contractVersion: "v-1",
             args: [{ name: "line", type: "string", nullable: true }],
@@ -5470,15 +5471,20 @@ test.describe("the server's automations (S10b A3-2)", () => {
           },
         };
         host.automations.hubId = "hub-1";
+        host.automations.databaseKey = "k-1";
         let written = 0;
         let ended: { resolve(v: unknown): void; reject(e: unknown): void };
         host.endExport = (error: unknown) =>
           error ? ended.reject(error) : ended.resolve({ rows: 230 });
         host.datasets = {
-          server_datasets: { hubId: "HUB-1", names: ["batches", "recipe"] },
+          server_datasets: () => ({
+            hubId: "HUB-1",
+            key: host.automations.databaseKey,
+            names: ["batches", "recipe"],
+          }),
           server_dataset: ({ name }: any) => {
             if (!lists[name]) throw { kind: "notAList" };
-            return lists[name];
+            return { ...lists[name], key: host.automations.databaseKey };
           },
           server_dataset_page: ({ query, cursor }: any) => {
             if (host.pageError) {
@@ -5586,6 +5592,7 @@ test.describe("the server's automations (S10b A3-2)", () => {
       await expect(issue).toHaveCount(0);
       const query = {
         hubId: "HUB-1",
+        key: "k-1",
         name: "batches",
         contractVersion: "v-1",
         args: [{ name: "line", value: "A" }],
@@ -5616,7 +5623,38 @@ test.describe("the server's automations (S10b A3-2)", () => {
       await expect(result).toContainText("230 件を CSV に");
       expect(await sent("server_dataset_export")).toEqual([{ query }]);
 
+      // The file is refused as its key was replaced: the list goes with it.
+      await lists.locator("[data-dataset-names]").click();
+      await name.selectOption("batches");
+      await lists.locator("[data-dataset-show]").click();
+      await save.click();
+      await page.evaluate(() =>
+        (window as any).__runtimeHost.endExport({ kind: "keyChanged" }),
+      );
+      await expect(result).toContainText("キーが替わりました");
+      await expect(range).toHaveCount(0);
+      await expect(name).toHaveCount(0);
+
+      // Another key of the same Hub, or none: nothing read before stays.
+      for (const [next, text] of [
+        ["k-2", "キーが替わりました"],
+        [undefined, "登録されていません"],
+      ]) {
+        await lists.locator("[data-dataset-names]").click();
+        await name.selectOption("batches");
+        await expect(lists.locator("[data-dataset-form]")).toBeVisible();
+        await page.evaluate((next) => {
+          (window as any).__runtimeHost.automations.databaseKey = next;
+        }, next);
+        await expect(issue).toContainText(text!);
+        await expect(lists.locator("[data-dataset-form]")).toHaveCount(0);
+        await expect(name).toHaveCount(0);
+      }
+
       // Another Hub: nothing of the one before stays.
+      await page.evaluate(() => {
+        (window as any).__runtimeHost.automations.databaseKey = "k-3";
+      });
       await lists.locator("[data-dataset-names]").click();
       await name.selectOption("batches");
       await expect(lists.locator("[data-dataset-form]")).toBeVisible();
@@ -5631,13 +5669,14 @@ test.describe("the server's automations (S10b A3-2)", () => {
   test("lets anyone see the lists, and only an administrator save one", async ({
     page,
   }) => {
-    await start(page, { ...quiet(), hubId: "hub-1" }, {});
+    await start(page, { ...quiet(), hubId: "hub-1", databaseKey: "k" }, {});
     await page.evaluate(() => {
       const id = { name: "id", type: "int32", nullable: false };
       (window as any).__runtimeHost.datasets = {
-        server_datasets: { hubId: "hub-1", names: ["batches"] },
+        server_datasets: { hubId: "hub-1", key: "k", names: ["batches"] },
         server_dataset: {
           hubId: "hub-1",
+          key: "k",
           name: "batches",
           contractVersion: "v-1",
           args: [],

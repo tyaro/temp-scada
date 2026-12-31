@@ -6,6 +6,8 @@ import { serverSettingsRefusedText } from "../server/settings-permission";
 
 export interface Datasets {
   hubId: string;
+  /** 読んだ鍵の登録の印（`AutomationStatus.databaseKey`）。替わったら、出しているものも捨てる。 */
+  key: string;
   names: string[];
 }
 export interface DatasetField {
@@ -15,6 +17,7 @@ export interface DatasetField {
 }
 export interface DatasetList {
   hubId: string;
+  key: string;
   name: string;
   contractVersion: string;
   args: DatasetField[];
@@ -27,6 +30,7 @@ export interface DatasetList {
 }
 export interface DatasetQuery {
   hubId: string;
+  key: string;
   name: string;
   contractVersion: string;
   args: { name: string; value: string | null }[];
@@ -227,9 +231,17 @@ export function buildQuery(
     if (value === undefined) return { missing: column, type };
     filters.push({ column, op, value });
   }
-  const { hubId, name, contractVersion } = list;
+  const { hubId, key, name, contractVersion } = list;
   return {
-    query: { hubId, name, contractVersion, args, filters, sort: input.sort },
+    query: {
+      hubId,
+      key,
+      name,
+      contractVersion,
+      args,
+      filters,
+      sort: input.sort,
+    },
   };
 }
 
@@ -270,7 +282,7 @@ const settled: Record<string, DatasetIssue> = {
     then: "names",
   },
   keyChanged: {
-    text: "読んでいる間に、DB 操作専用キーが替わったか、消されました。一覧を読み直してください。",
+    text: "DB 操作専用キーが替わりました。一覧を読み直してください。",
     then: "names",
   },
   refused: {

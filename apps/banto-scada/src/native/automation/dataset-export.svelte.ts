@@ -3,7 +3,12 @@
  * 中止は頼むだけで、答えが返るまでは「やめた」と言わない: ファイルが出来上がる直前なら
  * 間に合わない。
  */
-import { datasetIssue, type DatasetHost, type DatasetQuery } from "./datasets";
+import {
+  datasetIssue,
+  type DatasetHost,
+  type DatasetIssue,
+  type DatasetQuery,
+} from "./datasets";
 
 const POLL_MS = 500;
 
@@ -16,8 +21,9 @@ export class DatasetExporter {
 
   constructor(private readonly host: () => DatasetHost) {}
 
-  async start(query: DatasetQuery): Promise<void> {
-    if (this.name !== null) return;
+  /** 書けなかったときは、その理由。 */
+  async start(query: DatasetQuery): Promise<DatasetIssue | undefined> {
+    if (this.name !== null) return undefined;
     this.name = query.name;
     this.rows = 0;
     this.cancelling = false;
@@ -42,19 +48,24 @@ export class DatasetExporter {
         failed: false,
       };
     } catch (error) {
-      this.result = isCancelled(error)
-        ? {
-            text: "CSV の書き出しをやめました。ファイルは作っていません（前からあったファイルはそのままです）。",
-            failed: false,
-          }
-        : {
-            text: `CSV に書き出せませんでした。${datasetIssue(error).text}`,
-            failed: true,
-          };
+      if (isCancelled(error)) {
+        this.result = {
+          text: "CSV の書き出しをやめました。ファイルは作っていません（前からあったファイルはそのままです）。",
+          failed: false,
+        };
+        return undefined;
+      }
+      const issue = datasetIssue(error);
+      this.result = {
+        text: `CSV に書き出せませんでした。${issue.text}`,
+        failed: true,
+      };
+      return issue;
     } finally {
       clearInterval(timer);
       this.name = null;
     }
+    return undefined;
   }
 
   async cancel(): Promise<void> {

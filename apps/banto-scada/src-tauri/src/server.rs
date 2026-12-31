@@ -454,6 +454,13 @@ impl ServerHost {
         ask(host.as_ref().ok_or_else(|| self.missing())?.embedded()?)
     }
 
+    /// Keeps everyone else from the host while `run` does.
+    #[cfg(test)]
+    pub(crate) async fn hold_host(&self, run: impl FnOnce()) {
+        let _held = self.host.write().await;
+        tokio::task::block_in_place(run);
+    }
+
     /// Changes the embedded core for `admin`, asked again here. `change`
     /// does not wait.
     pub(crate) async fn change_core<T>(

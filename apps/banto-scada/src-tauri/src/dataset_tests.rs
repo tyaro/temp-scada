@@ -75,8 +75,8 @@ impl DatasetReader for Key {
     }
 }
 
-fn query() -> Value {
-    json!({"hubId": HUB, "name": "batches", "contractVersion": "v-1",
+fn query(key: &str) -> Value {
+    json!({"hubId": HUB, "key": key, "name": "batches", "contractVersion": "v-1",
         "args": [], "filters": [], "sort": 0})
 }
 
@@ -92,7 +92,6 @@ fn a_list_is_shown_and_an_administrator_saves_it() {
     let dir = TempDir::new();
     let (app, webview) = app(&dir, runtime_mode(&dir), "runtime");
     let call = |command: &str, args: Value| invoke(&webview, command, args);
-    let export = || call("server_dataset_export", json!({"query": query()}));
     let rows = || call("server_dataset_export_rows", json!({})).unwrap();
     let file = dir.0.join("list.csv");
     std::fs::write(&file, "old").unwrap();
@@ -109,10 +108,12 @@ fn a_list_is_shown_and_an_administrator_saves_it() {
         Ok(())
     }))
     .unwrap();
-    assert_eq!(
-        call("server_datasets", json!({})),
-        Ok(json!({"hubId": HUB, "names": ["batches"]}))
-    );
+    let names = call("server_datasets", json!({})).unwrap();
+    assert_eq!(names["hubId"], json!(HUB));
+    assert_eq!(names["names"], json!(["batches"]));
+    let shown = names["key"].as_str().unwrap();
+    let query = || query(shown);
+    let export = || call("server_dataset_export", json!({"query": query()}));
     let list = call("server_dataset", json!({"name": "batches"})).unwrap();
     assert_eq!(list["columns"][0]["type"], json!("int32"));
     assert_eq!(list["page"]["maxPageSize"], json!(1));
@@ -144,24 +145,48 @@ fn a_list_is_shown_and_an_administrator_saves_it() {
     assert!(block_on(desktop.login("chief", PASSWORD)).unwrap().success);
     assert_eq!(rows(), Value::Null);
 
-    // Logged out, or another Admin's session, while the dialog is open.
+    // What changes while the dialog is open.
+    let meanwhile = |change: Box<dyn FnOnce() + Send>| {
+        let fixture = app.state::<FixtureList>();
+        *fixture.meanwhile.lock().unwrap() = Some(change);
+    };
+    let nothing_written = || {
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
+        assert_eq!(rows(), Value::Null);
+    };
+    // Logged out, or another Admin's session.
     for (next, reason) in [(None, "unauthorized"), (Some("second"), "auth_changed")] {
         let handle = app.handle().clone();
-        let change = move || {
+        meanwhile(Box::new(move || {
             let auth = handle.state::<AuthState>();
             let desktop = auth.get().unwrap();
             block_on(desktop.logout()).unwrap();
             if let Some(next) = next {
                 assert!(block_on(desktop.login(next, PASSWORD)).unwrap().success);
             }
-        };
-        let fixture = app.state::<FixtureList>();
-        *fixture.meanwhile.lock().unwrap() = Some(Box::new(change));
+        }));
         assert_eq!(export(), Err(json!(reason)), "{next:?}");
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
-        assert_eq!(rows(), Value::Null);
+        nothing_written();
         assert!(block_on(desktop.login("chief", PASSWORD)).unwrap().success);
     }
+    // Logged out while the export waits for the host.
+    let (held, holds) = std::sync::mpsc::channel();
+    let handle = app.handle().clone();
+    meanwhile(Box::new(move || {
+        let of = handle.clone();
+        std::thread::spawn(move || {
+            block_on(of.state::<ServerHost>().hold_host(|| {
+                held.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(500));
+                let auth = of.state::<AuthState>();
+                block_on(auth.get().unwrap().logout()).unwrap();
+            }));
+        });
+        holds.recv().unwrap();
+    }));
+    assert_eq!(export(), Err(json!("unauthorized")));
+    nothing_written();
+    assert!(block_on(desktop.login("chief", PASSWORD)).unwrap().success);
 
     // `then` once the first page is written and the second is waited for.
     let while_written = |then: &dyn Fn()| {
@@ -191,6 +216,20 @@ fn a_list_is_shown_and_an_administrator_saves_it() {
     assert_eq!(written, Ok(json!({"rows": 3})));
     let text = std::fs::read_to_string(&file).unwrap();
     assert_eq!(text, "\u{feff}id\r\n1\r\n2\r\n3\r\n");
+
+    // Another key of the same Hub while the dialog is open.
+    std::fs::write(&file, "old").unwrap();
+    let handle = app.handle().clone();
+    meanwhile(Box::new(move || {
+        let server = handle.state::<ServerHost>();
+        block_on(server.with_core(|core| {
+            core.set_batch_recorder(Some(Arc::new(Key(Semaphore::new(9)))));
+            Ok(())
+        }))
+        .unwrap();
+    }));
+    assert_eq!(export(), Err(json!({"kind": "keyChanged"})));
+    nothing_written();
     block_on(server.stop());
 }
 
@@ -199,7 +238,7 @@ fn nothing_is_written_when_no_file_is_picked_or_on_a_shared_terminal() {
     let dir = TempDir::new();
     let (local, webview) = app(&dir, runtime_mode(&dir), "runtime");
     local.manage(picked(None));
-    let export = json!({"query": query()});
+    let export = json!({"query": query("k")});
     let picked = invoke(&webview, "server_dataset_export", export.clone());
     assert_eq!(picked, Ok(Value::Null));
     let rows = invoke(&webview, "server_dataset_export_rows", json!({}));
@@ -223,7 +262,7 @@ fn nothing_is_written_when_no_file_is_picked_or_on_a_shared_terminal() {
         ("server_dataset", json!({"name": "batches"})),
         (
             "server_dataset_page",
-            json!({"query": query(), "cursor": null}),
+            json!({"query": query("k"), "cursor": null}),
         ),
         ("server_dataset_export", export),
     ] {

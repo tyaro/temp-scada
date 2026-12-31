@@ -37,6 +37,15 @@ use ledger::batch_restore::BatchSending;
 use ledger::{now_ms, ExecutionState, Ledger, StoppedAutomation};
 use restore::{Compared, LedgerNumberStore, BATCH_RESTORE_MARKER};
 
+/// The key of the Hub's database, as it was registered.
+#[derive(Clone)]
+pub(crate) struct Registered {
+    pub recorder: Arc<dyn BatchRecorder>,
+    /// Another one at every registration, also of the same key: tells what
+    /// was read with this one. Says nothing of the key itself.
+    pub key: String,
+}
+
 /// The automations of one core: the ledger, the revision in effect and the
 /// engine.
 pub(crate) struct AutomationSide {
@@ -47,7 +56,7 @@ pub(crate) struct AutomationSide {
     lease: Mutex<Arc<dyn ExecutionLease>>,
     engine: Mutex<EngineSlot>,
     // Where batch records go (§4.5); none refuses such a definition.
-    recorder: Mutex<Option<Arc<dyn BatchRecorder>>>,
+    recorder: Mutex<Option<Registered>>,
     // When each automation was resumed last, by id. Changed and read only
     // with the ledger locked. One with a handshake goes by `zero_first`.
     resumed: Mutex<HashMap<String, Resumed>>,
@@ -134,6 +143,10 @@ impl AutomationSide {
     }
 
     pub(crate) fn recorder(&self) -> Option<Arc<dyn BatchRecorder>> {
+        self.registered().map(|now| now.recorder)
+    }
+
+    pub(crate) fn registered(&self) -> Option<Registered> {
         let recorder = self.recorder.lock().unwrap_or_else(|e| e.into_inner());
         recorder.clone()
     }
@@ -148,7 +161,7 @@ impl AutomationSide {
     ) -> Option<T> {
         let now = self.recorder.lock().unwrap_or_else(|e| e.into_inner());
         now.as_ref()
-            .is_some_and(|now| Arc::ptr_eq(now, recorder))
+            .is_some_and(|now| Arc::ptr_eq(&now.recorder, recorder))
             .then(change)
     }
 
@@ -160,6 +173,10 @@ impl AutomationSide {
 
     pub(crate) fn set_recorder(&self, recorder: Option<Arc<dyn BatchRecorder>>) {
         let registered = recorder.is_some();
+        let recorder = recorder.map(|recorder| Registered {
+            recorder,
+            key: uuid::Uuid::now_v7().to_string(),
+        });
         *self.recorder.lock().unwrap_or_else(|e| e.into_inner()) = recorder;
         if registered {
             if let Err(error) = self.lock().clear_key_stops() {

@@ -21,6 +21,7 @@ const field = (name: string, type: string, nullable = false) => ({
 });
 const list: DatasetList = {
   hubId: "hub-1",
+  key: "k-1",
   name: "batches",
   contractVersion: "v-1",
   args: [field("line", "string"), field("lot", "int32", true)],
@@ -70,6 +71,7 @@ describe("the conditions of a list", () => {
     expect(buildQuery(list, input)).toEqual({
       query: {
         hubId: "hub-1",
+        key: "k-1",
         name: "batches",
         contractVersion: "v-1",
         // An empty text is a value.

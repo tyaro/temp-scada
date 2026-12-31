@@ -33,12 +33,15 @@
   let {
     host,
     hubId,
+    databaseKey,
     allowed,
     exporter,
   }: {
     host: DatasetHost;
     /** server が今つながっている Hub。 */
     hubId?: string;
+    /** 今の鍵の登録の印。無ければ、鍵が無い。 */
+    databaseKey?: string;
     /** CSV を書き出してよい人か。決めるのは host。 */
     allowed: boolean;
     exporter: DatasetExporter;
@@ -74,9 +77,9 @@
         shown = { query, page, from };
         return;
       }
-      if (isOtherHub(asked.answer.hubId, hubId))
-        return refuse(datasetIssue({ kind: "otherHub" }));
       if (asked.of === "names") names = asked.answer;
+      else if (asked.answer.key !== names?.key)
+        refuse(datasetIssue({ kind: "keyChanged" }));
       else {
         input = emptyInput(asked.answer);
         list = asked.answer;
@@ -102,16 +105,32 @@
     if (why.then === "list" || why.then === "names") forget(why.then);
     issue = why;
   }
-  // つながる Hub が替わったら、前の Hub のものを残さない。
+  // Hub か鍵が替わったら、前のものを残さない。状態は数秒ごとに読むので、読んだばかりの
+  // 一覧のほうが新しいことがある: 見比べるのは、状態の値が変わったときだけ。
+  const connected = $derived(hubId);
+  const registered = $derived(databaseKey);
   $effect(() => {
-    const connected = hubId;
+    const now = { hub: connected, key: registered };
     untrack(() => {
-      if (!names || !isOtherHub(names.hubId, connected)) return;
+      if (!names) return;
+      const kind = isOtherHub(names.hubId, now.hub)
+        ? "otherHub"
+        : now.key === undefined
+          ? "noKey"
+          : now.key !== names.key
+            ? "keyChanged"
+            : null;
+      if (kind === null) return;
       reader.cancel();
       reading = false;
-      refuse(datasetIssue({ kind: "otherHub" }));
+      refuse(datasetIssue({ kind }));
     });
   });
+  async function save(query: DatasetQuery) {
+    const why = await exporter.start(query);
+    // 待っている間に、別の一覧を出していることがある。
+    if (why && why.then !== "again" && shown?.query === query) refuse(why);
+  }
 
   function askNames() {
     forget("names");
@@ -372,9 +391,7 @@
         <button
           type="button"
           disabled={!allowed || exporting || edited}
-          onclick={() => {
-            void exporter.start(query);
-          }}
+          onclick={() => void save(query)}
           data-dataset-export>全部を CSV に保存</button
         >
       </div>
