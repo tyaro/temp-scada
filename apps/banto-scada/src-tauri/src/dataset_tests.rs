@@ -11,7 +11,7 @@ use banto_tagclient::{
 };
 use scada_server::{BatchFuture, BatchRecorder, DatasetError, DatasetReader, DatasetRows, MaySend};
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::async_runtime::block_on;
 use tauri::Manager;
@@ -80,6 +80,13 @@ fn query() -> Value {
         "args": [], "filters": [], "sort": 0})
 }
 
+fn picked(file: Option<std::path::PathBuf>) -> FixtureList {
+    FixtureList {
+        file,
+        meanwhile: Mutex::new(None),
+    }
+}
+
 #[test]
 fn a_list_is_shown_and_an_administrator_saves_it() {
     let dir = TempDir::new();
@@ -89,7 +96,7 @@ fn a_list_is_shown_and_an_administrator_saves_it() {
     let rows = || call("server_dataset_export_rows", json!({})).unwrap();
     let file = dir.0.join("list.csv");
     std::fs::write(&file, "old").unwrap();
-    app.manage(FixtureList(Some(file.clone())));
+    app.manage(picked(Some(file.clone())));
 
     assert_eq!(
         call("server_datasets", json!({})),
@@ -137,6 +144,25 @@ fn a_list_is_shown_and_an_administrator_saves_it() {
     assert!(block_on(desktop.login("chief", PASSWORD)).unwrap().success);
     assert_eq!(rows(), Value::Null);
 
+    // Logged out, or another Admin's session, while the dialog is open.
+    for (next, reason) in [(None, "unauthorized"), (Some("second"), "auth_changed")] {
+        let handle = app.handle().clone();
+        let change = move || {
+            let auth = handle.state::<AuthState>();
+            let desktop = auth.get().unwrap();
+            block_on(desktop.logout()).unwrap();
+            if let Some(next) = next {
+                assert!(block_on(desktop.login(next, PASSWORD)).unwrap().success);
+            }
+        };
+        let fixture = app.state::<FixtureList>();
+        *fixture.meanwhile.lock().unwrap() = Some(Box::new(change));
+        assert_eq!(export(), Err(json!(reason)), "{next:?}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
+        assert_eq!(rows(), Value::Null);
+        assert!(block_on(desktop.login("chief", PASSWORD)).unwrap().success);
+    }
+
     // `then` once the first page is written and the second is waited for.
     let while_written = |then: &dyn Fn()| {
         std::thread::scope(|scope| {
@@ -172,7 +198,7 @@ fn a_list_is_shown_and_an_administrator_saves_it() {
 fn nothing_is_written_when_no_file_is_picked_or_on_a_shared_terminal() {
     let dir = TempDir::new();
     let (local, webview) = app(&dir, runtime_mode(&dir), "runtime");
-    local.manage(FixtureList(None));
+    local.manage(picked(None));
     let export = json!({"query": query()});
     let picked = invoke(&webview, "server_dataset_export", export.clone());
     assert_eq!(picked, Ok(Value::Null));

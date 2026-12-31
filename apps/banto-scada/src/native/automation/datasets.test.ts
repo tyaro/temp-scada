@@ -58,11 +58,14 @@ describe("the conditions of a list", () => {
 
   it("sends every argument, and says which value is missing", () => {
     const input = emptyInput(list);
-    expect(buildQuery(list, input)).toEqual({ missing: "lot" });
+    expect(buildQuery(list, input)).toEqual({ missing: "lot", type: "int32" });
     input.args.lot.isNull = true;
     const [at, ok] = filterChoices(list).map(newFilter);
     input.filters = [at, ok];
-    expect(buildQuery(list, input)).toEqual({ missing: "at" });
+    expect(buildQuery(list, input)).toEqual({
+      missing: "at",
+      type: "timestamp",
+    });
     at.op = "isNull";
     expect(buildQuery(list, input)).toEqual({
       query: {
@@ -89,13 +92,21 @@ describe("the conditions of a list", () => {
       "9223372036854775807",
     );
     expect(valueText("decimal", " ")).toBeUndefined();
-    expect(valueText("timestamp", "x")).toBeUndefined();
-    const sent = valueText("timestamp", "2026-12-31T09:05:00.25")!;
-    expect(sent).toMatch(/Z$/);
-    expect(cellText("timestamp", sent)).toBe("2026-12-31 09:05:00.250");
-    expect(cellText("timestamp", "2026-12-31T00:00:00.123456Z")).toMatch(
-      /\.123456$/,
+    // As the table shows it, whatever the time zone.
+    for (const shown of [
+      "2026-12-31 09:05:00",
+      "2026-12-31 09:05:00.25",
+      "2026-12-31 09:05:00.123456",
+    ]) {
+      const sent = valueText("timestamp", shown)!;
+      expect(sent).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/);
+      expect(cellText("timestamp", sent)).toBe(shown);
+    }
+    expect(valueText("timestamp", "2026/1/2")).toBe(
+      valueText("timestamp", "2026-01-02 00:00:00"),
     );
+    for (const wrong of ["x", "2026-02-30", "2026-01-01 24:00", "09:05"])
+      expect(valueText("timestamp", wrong)).toBeUndefined();
     expect(cellText("string", "2026-12-31T00:00:00Z")).toBe(
       "2026-12-31T00:00:00Z",
     );

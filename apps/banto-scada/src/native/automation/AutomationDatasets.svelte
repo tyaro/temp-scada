@@ -4,6 +4,7 @@
   import type { DatasetExporter } from "./dataset-export.svelte";
   import {
     DATASET_ANSWER_MS,
+    TIME_EXAMPLE,
     buildQuery,
     cellText,
     datasetIssue,
@@ -144,7 +145,12 @@
     if (!list) return;
     const built = buildQuery(list, input);
     if ("missing" in built) {
-      issue = { text: `「${built.missing}」の値を入れてください。` };
+      issue = {
+        text:
+          built.type === "timestamp"
+            ? `「${built.missing}」に、日付か時刻を ${TIME_EXAMPLE} の形で入れてください。`
+            : `「${built.missing}」の値を入れてください。`,
+      };
       return;
     }
     askPage(built.query, pageSize ? { token: null, pageSize } : null, 0);
@@ -172,9 +178,11 @@
       <option value="false">false</option>
     </select>
   {:else if type === "timestamp"}
+    <!-- 日時の欄（datetime-local）は 1 ミリ秒までなので、表の値をそのまま写せない。 -->
     <input
-      type="datetime-local"
-      step="0.001"
+      type="text"
+      class="time"
+      placeholder={TIME_EXAMPLE}
       bind:value={value.text}
       aria-label={label}
       disabled={value.isNull}
@@ -464,6 +472,9 @@
     background: var(--banto-bg);
     color: var(--banto-text);
     font: inherit;
+  }
+  .time {
+    width: 15rem;
   }
   button {
     white-space: nowrap;

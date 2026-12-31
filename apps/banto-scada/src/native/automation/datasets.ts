@@ -130,7 +130,7 @@ export function sortText(sort: DatasetList["page"]["sorts"][number]): string {
     .join("、");
 }
 
-/** 画面の欄。`text` は入力のまま（時刻は地方時の欄の値、bool は `true`・`false`）。 */
+/** 画面の欄。`text` は入力のまま（時刻は表と同じ地方時、bool は `true`・`false`）。 */
 export interface ConditionInput {
   text: string;
   isNull: boolean;
@@ -176,30 +176,55 @@ export function valueText(type: string, text: string): string | undefined {
   if (type === "string") return text;
   const trimmed = text.trim();
   if (!trimmed) return undefined;
-  if (type !== "timestamp") return trimmed;
-  const at = new Date(trimmed);
-  return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
+  return type === "timestamp" ? utcText(trimmed) : trimmed;
+}
+
+export const TIME_EXAMPLE = "2026-12-31 09:05:00";
+const LOCAL_TIME =
+  /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2})(\.\d{1,6})?)?)?$/;
+
+/**
+ * この PC の地方時を、同じ時の UTC にする。時刻を略すと 0 時。小数秒は DB と同じ
+ * 6 桁までそのまま（`Date` を通すと 3 桁に減る）。無い日付なら undefined。
+ */
+function utcText(text: string): string | undefined {
+  const match = LOCAL_TIME.exec(text);
+  if (!match) return undefined;
+  const [year, month, day, hour, minute, second] = match
+    .slice(1, 7)
+    .map((part) => Number(part ?? 0));
+  const at = new Date(year, month - 1, day, hour, minute, second);
+  // 2 月 30 日などは、別の日に送られる。
+  const same =
+    at.getFullYear() === year &&
+    at.getMonth() === month - 1 &&
+    at.getDate() === day &&
+    at.getHours() === hour &&
+    at.getMinutes() === minute &&
+    at.getSeconds() === second;
+  return same
+    ? `${at.toISOString().slice(0, 19)}${match[7] ?? ""}Z`
+    : undefined;
 }
 
 export function buildQuery(
   list: DatasetList,
   input: QueryInput,
-): { query: DatasetQuery } | { missing: string } {
+): { query: DatasetQuery } | { missing: string; type: string } {
   const typeOf = (fields: DatasetField[], name: string) =>
     fields.find((field) => field.name === name)?.type ?? "string";
   const args: DatasetQuery["args"] = [];
   for (const { name, type } of list.args) {
     const given = input.args[name];
     const value = given.isNull ? null : valueText(type, given.text);
-    if (value === undefined) return { missing: name };
+    if (value === undefined) return { missing: name, type };
     args.push({ name, value });
   }
   const filters: DatasetQuery["filters"] = [];
   for (const { column, op, text } of input.filters) {
-    const value = opTakesValue(op)
-      ? valueText(typeOf(list.columns, column), text)
-      : null;
-    if (value === undefined) return { missing: column };
+    const type = typeOf(list.columns, column);
+    const value = opTakesValue(op) ? valueText(type, text) : null;
+    if (value === undefined) return { missing: column, type };
     filters.push({ column, op, value });
   }
   const { hubId, name, contractVersion } = list;

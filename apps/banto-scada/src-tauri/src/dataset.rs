@@ -94,14 +94,24 @@ impl Drop for Exporting<'_> {
 /// Where a test saves the list instead of the dialog's answer; `None` when
 /// its user picks nothing.
 #[cfg(test)]
-pub(crate) struct FixtureList(pub Option<PathBuf>);
+pub(crate) struct FixtureList {
+    pub file: Option<PathBuf>,
+    /// What happens while the dialog is open.
+    pub meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
 
 const TITLE: &str = "一覧を CSV に保存";
 
 async fn pick_file<R: Runtime>(window: &WebviewWindow<R>, name: &str) -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(fixture) = window.try_state::<FixtureList>() {
-        return fixture.0.clone();
+        let meanwhile = fixture.meanwhile.lock().unwrap().take();
+        if let Some(meanwhile) = meanwhile {
+            // It waits for the login of its own.
+            let done = tauri::async_runtime::spawn_blocking(meanwhile);
+            done.await.unwrap();
+        }
+        return fixture.file.clone();
     }
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let date = chrono::Local::now().format("%Y%m%d-%H%M%S");
@@ -178,18 +188,21 @@ pub async fn server_dataset_export<R: Runtime>(
 ) -> Result<Option<DatasetExported>, DatasetRefusal> {
     // No dialog where nothing can come of it.
     server.with_core(|_| Ok(())).await?;
-    SettingsAdmin::server(&auth).await?;
+    let admin = SettingsAdmin::server(&auth).await?;
     let exporting = exports
         .begin()
         .ok_or(DatasetRefusal::Other { kind: "exporting" })?;
     let Some(path) = pick_file(&window, &query.name).await else {
         return Ok(None);
     };
-    // The dialog may have been open past a logout.
-    SettingsAdmin::server(&auth).await?;
     let progress = exporting.export.clone();
+    // The dialog may have been open past that Admin's session: another one's
+    // does not stand for it.
     let export = server
-        .with_core(|core| Ok(core.export_dataset(query, path, progress)))
+        .change_core(
+            &admin,
+            |core| Ok(core.export_dataset(query, path, progress)),
+        )
         .await?;
     Ok(Some(export.await?))
 }
