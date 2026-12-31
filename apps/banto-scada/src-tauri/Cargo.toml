@@ -24,6 +24,8 @@ scada-server = { path = "../../../crates/scada-server" }
 banto-tagclient = { git = "https://github.com/tyaro/banto-industrial.git", rev = "4495208c73aaf218f18d1b42066d65e6f4a44a4c" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The date in the suggested name of a CSV file.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tokio = { version = "1", features = ["net", "sync", "rt", "macros", "time"] }
 
 # The alarm buzzer plays an in-memory WAV with PlaySound (design §6); a refused

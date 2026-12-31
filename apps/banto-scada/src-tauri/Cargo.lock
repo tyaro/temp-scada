@@ -544,6 +544,7 @@ version = "0.38.0"
 dependencies = [
  "banto-hub-bootstrap",
  "banto-tagclient",
+ "chrono",
  "futures-util",
  "scada-host",
  "scada-model",

@@ -18,6 +18,7 @@ import {
   type SameDestination,
 } from "./batch-queue";
 import { uncertainBatchText, type AutomationBatch } from "./batch-record";
+import { createDatasetHost, type DatasetHost } from "./datasets";
 
 export type ExecutionState =
   "running" | "done" | "ng" | "uncertain" | "clearing" | "clear_failed";
@@ -140,6 +141,8 @@ export interface AutomationHost {
   /** 新しい版で送ることにした件数と、列が違って保留にした件数。 */
   moveBatches(same: SameDestination): Promise<{ moved: number; held: number }>;
   resumeBatchSending(stopId: string): Promise<void>;
+  /** DB に記録したものの一覧。 */
+  datasets: DatasetHost;
 }
 
 export function createAutomationHost(invoke: Invoke): AutomationHost {
@@ -170,6 +173,7 @@ export function createAutomationHost(invoke: Invoke): AutomationHost {
     resumeBatchSending: async (stopId) => {
       await invoke("server_automation_batch_sending_resume", { stopId });
     },
+    datasets: createDatasetHost(invoke),
   };
 }
 

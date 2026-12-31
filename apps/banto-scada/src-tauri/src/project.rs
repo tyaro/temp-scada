@@ -67,13 +67,18 @@ async fn pick_save<R: Runtime>(
     let path = with_extension(picked.clone(), format);
     // The dialog confirmed an overwrite of the picked name only: a file at
     // the name with the extension appended is confirmed here.
-    if path != picked && path.exists() && !confirm_overwrite(window, &path).await {
+    if path != picked && path.exists() && !confirm_overwrite(window, &path, "Project を保存").await
+    {
         return None;
     }
     Some(path)
 }
 
-async fn confirm_overwrite<R: Runtime>(window: &WebviewWindow<R>, path: &std::path::Path) -> bool {
+pub(crate) async fn confirm_overwrite<R: Runtime>(
+    window: &WebviewWindow<R>,
+    path: &std::path::Path,
+    title: &str,
+) -> bool {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let name = path
         .file_name()
@@ -82,7 +87,7 @@ async fn confirm_overwrite<R: Runtime>(window: &WebviewWindow<R>, path: &std::pa
     window
         .dialog()
         .message(format!("{name} は既にあります。上書きしますか？"))
-        .title("Project を保存")
+        .title(title)
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
             "上書き".into(),
