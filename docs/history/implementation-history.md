@@ -4,6 +4,10 @@
 
 開発計画から日付付き記録を移した。元ファイルには従来の見出しanchorと、折りたたみ式の移動先案内を残している。
 
+## バッチ記録の一覧と CSV の画面（S10b B5b、2026-12-31）
+
+server の端末の Runtime の「自動の処理」の窓に「DB の記録」を足した。Hub の Dataset を選び、条件と並べ方を付けて 100 件ずつ見て、全部を CSV に保存できる。見るのにログインは要らず、CSV に保存できるのは管理者だけ（[設計](../design/runtime/batch-record-list.md) §5）。模擬の Hub とブラウザで試験した。実 Hub と PostgreSQL では未確認。
+
 ## バッチ記録の一覧と CSV の server 側（S10b B5a、2026-12-30）
 
 Hub の Dataset を、DB 操作専用キーで 1 ページずつ読む口と、全ページを CSV に書き出す口を server に作った。CSV は、最後のページまで読めたときだけ、選んだ名前のファイルになる（[設計](../design/runtime/batch-record-list.md)）。模擬の Hub で試験した。画面（B5b）はまだ無く、実 Hub と PostgreSQL では未確認。

@@ -8,6 +8,7 @@ mod buzzer;
 mod close;
 mod connection_admin;
 mod control;
+mod dataset;
 #[cfg(feature = "committed-day")]
 mod day_schedule;
 mod db_key;
@@ -584,6 +585,8 @@ mod auth_tests;
 #[cfg(test)]
 mod automation_tests;
 #[cfg(test)]
+mod dataset_tests;
+#[cfg(test)]
 mod db_key_tests;
 
 #[cfg(test)]
@@ -651,6 +654,7 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder
         .manage(recording::Pages::default())
         .manage(close::CloseGuard::default())
+        .manage(dataset::DatasetExports::default())
         .manage(project::ProjectFileState::default())
         .manage(server_alarm_feed::ServerAlarmState::default())
         .manage(alarm_gate::ProvisionalGateState::default())
@@ -752,6 +756,12 @@ fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             automation::server_automation_stop,
             automation::server_automation_resume,
             automation::server_automation_cleanup_retry,
+            dataset::server_datasets,
+            dataset::server_dataset,
+            dataset::server_dataset_page,
+            dataset::server_dataset_export,
+            dataset::server_dataset_export_rows,
+            dataset::server_dataset_export_cancel,
             automation::server_automations_saved,
             automation::server_automations_apply,
             automation::server_automation_batch_try,

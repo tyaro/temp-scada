@@ -115,7 +115,7 @@ impl DatasetReader for Hub {
 
 fn query() -> DatasetQuery {
     serde_json::from_value(json!({
-        "hubId": HUB, "name": "batches", "contractVersion": "v-1",
+        "hubId": HUB, "key": "k-1", "name": "batches", "contractVersion": "v-1",
         "args": [{ "name": "line", "value": null }], "filters": [], "sort": 0,
     }))
     .unwrap()
@@ -125,6 +125,7 @@ fn of(hub: &Hub) -> Source<'_> {
     Source {
         reader: hub,
         hub_id: HUB,
+        key: "k-1",
         registered: &|| true,
     }
 }
@@ -187,6 +188,10 @@ async fn the_screen_reads_page_after_page_of_the_list_it_showed() {
     other.hub_id = "hub-2".into();
     let refused = page(&of(&hub), &other, None).await.err();
     assert_eq!(refused, Some(DatasetError::OtherHub));
+    other = query();
+    other.key = "k-0".into();
+    let refused = page(&of(&hub), &other, None).await.err();
+    assert_eq!(refused, Some(DatasetError::KeyChanged));
     other = query();
     other.contract_version = "v-0".into();
     let refused = page(&of(&hub), &other, None).await.err();

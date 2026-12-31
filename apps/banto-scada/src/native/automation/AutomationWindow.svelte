@@ -3,6 +3,8 @@
   import { Modal } from "@banto/ui";
   import AutomationBatchDetail from "./AutomationBatchDetail.svelte";
   import AutomationBatchQueue from "./AutomationBatchQueue.svelte";
+  import AutomationDatasets from "./AutomationDatasets.svelte";
+  import { DatasetExporter } from "./dataset-export.svelte";
   import { needsCurrentState, type QueuedBatches } from "./batch-queue";
   import {
     AUTOMATION_RUNS_SHOWN,
@@ -110,6 +112,9 @@
     await tick();
     if (from?.isConnected) from.focus();
   }
+
+  // 窓を閉じても続くので、ここで持つ。
+  const exporter = new DatasetExporter(() => host.datasets);
 
   /** 確かめている操作。押した釦の場所（`at`）にだけ出す。 */
   let asking = $state.raw<{ change: AutomationChange; at: string } | null>(
@@ -423,6 +428,14 @@
           </div>
         {/if}
       </section>
+
+      <AutomationDatasets
+        host={host.datasets}
+        hubId={status.hubId}
+        databaseKey={status.databaseKey}
+        {allowed}
+        {exporter}
+      />
     {/if}
   </div>
 </Modal>

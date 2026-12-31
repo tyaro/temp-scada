@@ -604,11 +604,15 @@ async fn the_list_is_read_with_the_same_key() {
     let key = DbApiKey::new(format!("bdb_{}", "0".repeat(64))).unwrap();
     let client = DbClient::new(Endpoint::new(&url).unwrap(), key).unwrap();
     let recorder = HubBatchRecorder::new("hub-1".into(), client);
-    let source = dataset::Source::of(Some(&recorder), &|| true).unwrap();
+    let registered = crate::automation::Registered {
+        recorder: std::sync::Arc::new(recorder),
+        key: "k-1".into(),
+    };
+    let source = dataset::Source::of(Some(&registered), &|| true).unwrap();
     let known = dataset::names(&source).await.unwrap();
     assert_eq!(known.names, ["batches"]);
     let query: dataset::DatasetQuery = serde_json::from_value(json!({
-        "hubId": "HUB-1", "name": "batches", "contractVersion": "v-1",
+        "hubId": "HUB-1", "key": "k-1", "name": "batches", "contractVersion": "v-1",
         "args": [], "filters": [], "sort": 0,
     }))
     .unwrap();

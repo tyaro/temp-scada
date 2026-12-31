@@ -140,6 +140,12 @@ pub const BOTH: &[&str] = &[
     "server_automation_stop",
     "server_automation_resume",
     "server_automation_cleanup_retry",
+    "server_datasets",
+    "server_dataset",
+    "server_dataset_page",
+    "server_dataset_export",
+    "server_dataset_export_rows",
+    "server_dataset_export_cancel",
     "tagout_list",
     "tagout_history",
 ];

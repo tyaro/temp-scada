@@ -292,6 +292,13 @@ pub fn with_extension(path: PathBuf, format: ProjectFormat) -> PathBuf {
 /// A file name for the save dialog from the Project's name: characters
 /// Windows forbids become `_`, and an empty name becomes `project`.
 pub fn suggested_file_name(name: &str, format: ProjectFormat) -> String {
+    let stem = file_stem(name);
+    let stem = if stem.is_empty() { "project" } else { &stem };
+    format!("{stem}.{}", format.extension())
+}
+
+/// `name` without what a file's name cannot have; may be empty.
+pub fn file_stem(name: &str) -> String {
     let stem: String = name
         .trim()
         .chars()
@@ -303,9 +310,7 @@ pub fn suggested_file_name(name: &str, format: ProjectFormat) -> String {
             }
         })
         .collect();
-    let stem = stem.trim_end_matches(['.', ' ']);
-    let stem = if stem.is_empty() { "project" } else { stem };
-    format!("{stem}.{}", format.extension())
+    stem.trim_end_matches(['.', ' ']).into()
 }
 
 /// `[u32 LE: header length][header JSON][body]`.

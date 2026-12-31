@@ -185,6 +185,10 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
         automationBatches: {} as Record<string, unknown>,
         /** What `server_automation_batches` answers. */
         automationQueued: { held: [], first: [] } as Record<string, any[]>,
+        /** What the lists of the database answer, by command; a function is
+         * asked with the arguments. */
+        datasets: {} as Record<string, unknown>,
+        datasetCalls: [] as unknown[],
         /** The changes of the automations received. */
         automationChanges: [] as unknown[],
         seq: 1,
@@ -707,6 +711,20 @@ async function mockRuntimeHost(page: Page, options: RuntimeHostOptions = {}) {
                         authDisabled: true,
                         hasAdmin: true,
                       };
+              case "server_datasets":
+              case "server_dataset":
+              case "server_dataset_page":
+              case "server_dataset_export":
+              case "server_dataset_export_rows":
+              case "server_dataset_export_cancel": {
+                host.datasetCalls.push([command, args]);
+                const answer = host.datasets[command];
+                return structuredClone(
+                  (typeof answer === "function"
+                    ? await answer(args)
+                    : answer) ?? null,
+                );
+              }
               case "server_automations":
               case "server_automation_runs":
               case "server_automation_batch":
@@ -5409,6 +5427,333 @@ test.describe("the server's automations (S10b A3-2)", () => {
       ],
       ["server_automation_stop", { automationId: "a" }],
     ]);
+  });
+
+  for (const theme of ["light", "dark"] as const)
+    test(`shows what the database recorded, page by page, and saves it (${theme})`, async ({
+      page,
+    }) => {
+      await start(page, quiet());
+      await page.evaluate((theme) => {
+        document.documentElement.dataset.theme = theme;
+        const host = (window as any).__runtimeHost;
+        const id = { name: "id", type: "int32", nullable: false };
+        const lists: Record<string, object> = {
+          batches: {
+            hubId: "HUB-1",
+            key: "k-1",
+            name: "batches",
+            contractVersion: "v-1",
+            args: [{ name: "line", type: "string", nullable: true }],
+            columns: [
+              id,
+              { name: "at", type: "timestamp", nullable: false },
+              { name: "note", type: "string", nullable: true },
+              ...Array.from({ length: 20 }, (_, i) => ({
+                name: `value_${i}`,
+                type: "float32",
+                nullable: false,
+              })),
+            ],
+            page: {
+              key: ["id"],
+              filters: [
+                { column: "id", ops: ["eq", "gte", "lte"] },
+                { column: "at", ops: ["gte", "lt"] },
+                { column: "note", ops: ["eq", "isNull"] },
+              ],
+              sorts: [
+                [{ column: "at", direction: "desc" }],
+                [{ column: "id", direction: "asc" }],
+              ],
+              maxPageSize: 500,
+            },
+          },
+        };
+        host.automations.hubId = "hub-1";
+        host.automations.databaseKey = "k-1";
+        let written = 0;
+        let ended: { resolve(v: unknown): void; reject(e: unknown): void };
+        host.endExport = (error: unknown) =>
+          error ? ended.reject(error) : ended.resolve({ rows: 230 });
+        host.datasets = {
+          server_datasets: () => ({
+            hubId: "HUB-1",
+            key: host.automations.databaseKey,
+            names: ["batches", "recipe"],
+          }),
+          server_dataset: ({ name }: any) => {
+            if (!lists[name]) throw { kind: "notAList" };
+            return { ...lists[name], key: host.automations.databaseKey };
+          },
+          server_dataset_page: ({ query, cursor }: any) => {
+            if (host.pageError) {
+              const error = host.pageError;
+              host.pageError = null;
+              throw error;
+            }
+            if (query.filters[0]?.value === "x")
+              throw { kind: "condition", name: "id" };
+            const size = cursor?.pageSize ?? 100;
+            const from = Number(cursor?.token ?? 0);
+            const rows = Array.from(
+              { length: Math.min(size, 230 - from) },
+              (_, i) => [
+                String(from + i + 1),
+                "2026-12-31T00:00:00.5Z",
+                i % 2 ? "" : null,
+                ...Array.from({ length: 20 }, () => "20.1"),
+              ],
+            );
+            const next = from + rows.length;
+            return {
+              rows,
+              next: next < 230 ? { token: String(next), pageSize: size } : null,
+            };
+          },
+          server_dataset_export: () =>
+            new Promise((resolve, reject) => (ended = { resolve, reject })),
+          server_dataset_export_rows: () => (written += 100),
+        };
+      }, theme);
+      const sent = (command: string) =>
+        page.evaluate(
+          (command) =>
+            (window as any).__runtimeHost.datasetCalls
+              .filter(([name]: [string]) => name === command)
+              .map(([, args]: [string, unknown]) => args),
+          command,
+        );
+      await page.locator(ENTRY).click();
+      const lists = dialog(page).locator("[data-automation-datasets]");
+      // The Hub is asked only when the user asks.
+      expect(await sent("server_datasets")).toEqual([]);
+      await lists.locator("[data-dataset-names]").click();
+      const name = lists.locator("[data-dataset-name]");
+      const issue = lists.locator("[data-dataset-issue]");
+      await name.selectOption("recipe");
+      await expect(issue).toContainText("一覧用（page）ではない");
+      await name.selectOption("batches");
+      await expect(issue).toHaveCount(0);
+      await lists.getByRole("textbox", { name: "line" }).fill("A");
+      await lists.locator("[data-dataset-show]").click();
+      const range = lists.locator("[data-dataset-range]");
+      const rows = lists.locator("tbody tr");
+      await expect(range).toHaveText("1〜100 件目（続きがあります）");
+      await expect(rows).toHaveCount(100);
+      await expect(rows.first().locator("td").nth(1)).toHaveText(
+        /^2026-12-31 \d\d:\d\d:00\.5$|^2026-12-30 \d\d:\d\d:00\.5$/,
+      );
+      await expect(rows.first().locator("td").nth(2)).toHaveText("NULL");
+      await expect(rows.nth(1).locator("td").nth(2)).toHaveText("");
+      await lists.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: test.info().outputPath(`datasets-${theme}.png`),
+      });
+      const next = lists.locator("[data-dataset-next]");
+      await next.click();
+      await next.click();
+      await expect(range).toHaveText("201〜230 件目（ここまで）");
+      await expect(next).toBeDisabled();
+      await lists.locator("[data-dataset-first]").click();
+      await expect(range).toContainText("1〜100 件目");
+
+      // A page too large: with fewer rows, from the first one.
+      await page.evaluate(() => {
+        (window as any).__runtimeHost.pageError = {
+          kind: "tooLarge",
+          pageSize: 50,
+        };
+      });
+      await next.click();
+      await expect(issue).toContainText("4 MiB");
+      await lists.locator("[data-dataset-again]").click();
+      await expect(range).toHaveText("1〜50 件目（続きがあります）");
+      await expect(issue).toHaveCount(0);
+
+      // Neither the next page nor the file is of conditions not shown yet.
+      const save = lists.locator("[data-dataset-export]");
+      await lists.locator("[data-dataset-filter-add]").click();
+      await expect(lists.locator("[data-dataset-edited]")).toBeVisible();
+      await expect(next).toBeDisabled();
+      await expect(save).toBeDisabled();
+      await lists.locator("[data-dataset-show]").click();
+      await expect(issue).toContainText("「id」の値を入れて");
+      const value = lists.getByRole("textbox", { name: "条件の値" });
+      await value.fill("x");
+      await value.press("Enter");
+      await expect(issue).toContainText("列の型に合わない");
+      await value.fill("7");
+      await lists
+        .getByRole("combobox", { name: "条件の比べ方" })
+        .selectOption("gte");
+      await lists.locator("[data-dataset-sort]").selectOption("1");
+      await lists.locator("[data-dataset-show]").click();
+      await expect(issue).toHaveCount(0);
+      const query = {
+        hubId: "HUB-1",
+        key: "k-1",
+        name: "batches",
+        contractVersion: "v-1",
+        args: [{ name: "line", value: "A" }],
+        filters: [{ column: "id", op: "gte", value: "7" }],
+        sort: 1,
+      };
+      expect((await sent("server_dataset_page")).at(-1)).toEqual({
+        query,
+        cursor: null,
+      });
+
+      // Closing the window does not end the file, and stopping it is said only
+      // with its answer.
+      const exporting = lists.locator("[data-dataset-exporting]");
+      const result = lists.locator("[data-dataset-export-result]");
+      await save.click();
+      await expect(exporting).toContainText(/[1-9]\d* 件/);
+      await page.screenshot({
+        path: test.info().outputPath(`dataset-export-${theme}.png`),
+      });
+      await page.keyboard.press("Escape");
+      await expect(dialog(page)).toHaveCount(0);
+      await page.locator(ENTRY).click();
+      await lists.locator("[data-dataset-export-cancel]").click();
+      await expect(exporting).toContainText("結果を待っています");
+      await expect(result).toHaveCount(0);
+      await page.evaluate(() => (window as any).__runtimeHost.endExport());
+      await expect(result).toContainText("230 件を CSV に");
+      expect(await sent("server_dataset_export")).toEqual([{ query }]);
+
+      // The file is refused as its key was replaced: the list goes with it.
+      await lists.locator("[data-dataset-names]").click();
+      await name.selectOption("batches");
+      await lists.locator("[data-dataset-show]").click();
+      await save.click();
+      await page.evaluate(() =>
+        (window as any).__runtimeHost.endExport({ kind: "keyChanged" }),
+      );
+      await expect(result).toContainText("キーが替わりました");
+      await expect(range).toHaveCount(0);
+      await expect(name).toHaveCount(0);
+
+      // Another key of the same Hub, or none: nothing read before stays.
+      for (const [next, text] of [
+        ["k-2", "キーが替わりました"],
+        [undefined, "登録されていません"],
+      ]) {
+        await lists.locator("[data-dataset-names]").click();
+        await name.selectOption("batches");
+        await expect(lists.locator("[data-dataset-form]")).toBeVisible();
+        await page.evaluate((next) => {
+          (window as any).__runtimeHost.automations.databaseKey = next;
+        }, next);
+        await expect(issue).toContainText(text!);
+        await expect(lists.locator("[data-dataset-form]")).toHaveCount(0);
+        await expect(name).toHaveCount(0);
+      }
+
+      // Another Hub: nothing of the one before stays.
+      await page.evaluate(() => {
+        (window as any).__runtimeHost.automations.databaseKey = "k-3";
+      });
+      await lists.locator("[data-dataset-names]").click();
+      await name.selectOption("batches");
+      await expect(lists.locator("[data-dataset-form]")).toBeVisible();
+      await page.evaluate(() => {
+        (window as any).__runtimeHost.automations.hubId = "hub-2";
+      });
+      await expect(issue).toContainText("Hub が替わりました");
+      await expect(lists.locator("[data-dataset-form]")).toHaveCount(0);
+      await expect(name).toHaveCount(0);
+    });
+
+  test("does not take the names read with a key that was replaced meanwhile", async ({
+    page,
+  }) => {
+    await start(page, { ...quiet(), hubId: "hub-1", databaseKey: "k-1" });
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.datasets = {
+        server_datasets: () =>
+          new Promise((resolve) => {
+            host.answerNames = (key: string) =>
+              resolve({ hubId: "hub-1", key, names: ["batches"] });
+          }),
+      };
+    });
+    await page.locator(ENTRY).click();
+    const lists = dialog(page).locator("[data-automation-datasets]");
+    const issue = lists.locator("[data-dataset-issue]");
+    const name = lists.locator("[data-dataset-name]");
+    const answer = (key: string) =>
+      page.evaluate(
+        (key) => (window as any).__runtimeHost.answerNames(key),
+        key,
+      );
+    /** The screen has seen this state. */
+    const registered = async (key?: string) => {
+      await page.evaluate((key) => {
+        (window as any).__runtimeHost.automations.databaseKey = key;
+      }, key);
+      const asked = async () =>
+        (await calls(page)).filter((c) => c === "server_automations").length;
+      const before = await asked();
+      await expect.poll(asked, { timeout: 15_000 }).toBeGreaterThan(before + 1);
+    };
+    const ask = lists.locator("[data-dataset-names]");
+    for (const [old, next, text] of [
+      ["k-1", "k-2", "キーが替わりました"],
+      ["k-2", undefined, "登録されていません"],
+    ] as const) {
+      await ask.click();
+      await registered(next);
+      await answer(old);
+      await expect(issue).toContainText(text);
+      await expect(name).toHaveCount(0);
+    }
+    // The names of a new key may come before the state that tells of it.
+    await ask.click();
+    await answer("k-3");
+    await expect(name).toBeVisible();
+    await registered("k-3");
+    await expect(name).toBeVisible();
+    await expect(issue).toHaveCount(0);
+  });
+
+  test("lets anyone see the lists, and only an administrator save one", async ({
+    page,
+  }) => {
+    await start(page, { ...quiet(), hubId: "hub-1", databaseKey: "k" }, {});
+    await page.evaluate(() => {
+      const id = { name: "id", type: "int32", nullable: false };
+      (window as any).__runtimeHost.datasets = {
+        server_datasets: { hubId: "hub-1", key: "k", names: ["batches"] },
+        server_dataset: {
+          hubId: "hub-1",
+          key: "k",
+          name: "batches",
+          contractVersion: "v-1",
+          args: [],
+          columns: [id],
+          page: {
+            key: ["id"],
+            filters: [],
+            sorts: [[{ column: "id", direction: "asc" }]],
+            maxPageSize: 500,
+          },
+        },
+        server_dataset_page: { rows: [["1"]], next: null },
+      };
+    });
+    await page.locator(ENTRY).click();
+    const lists = dialog(page).locator("[data-automation-datasets]");
+    await lists.locator("[data-dataset-names]").click();
+    await lists.locator("[data-dataset-name]").selectOption("batches");
+    await lists.locator("[data-dataset-show]").click();
+    await expect(lists.locator("[data-dataset-range]")).toHaveText(
+      "1〜1 件目（ここまで）",
+    );
+    await expect(lists.locator("[data-dataset-export]")).toBeDisabled();
+    await expect(lists).toContainText("CSV に保存できるのは管理者だけです");
   });
 
   for (const theme of ["light", "dark"] as const)

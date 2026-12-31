@@ -540,9 +540,9 @@ impl ServerCore {
         let shared = Arc::clone(&self.shared);
         async move {
             let side = &shared.automation;
-            let recorder = side.recorder();
-            let registered = || recorder.as_ref().is_some_and(|r| side.records_with(r));
-            let source = dataset::Source::of(recorder.as_deref(), &registered)?;
+            let now = side.registered();
+            let registered = || now.as_ref().is_some_and(|r| side.records_with(&r.recorder));
+            let source = dataset::Source::of(now.as_ref(), &registered)?;
             dataset::names(&source).await
         }
     }
@@ -555,9 +555,9 @@ impl ServerCore {
         let shared = Arc::clone(&self.shared);
         async move {
             let side = &shared.automation;
-            let recorder = side.recorder();
-            let registered = || recorder.as_ref().is_some_and(|r| side.records_with(r));
-            let source = dataset::Source::of(recorder.as_deref(), &registered)?;
+            let now = side.registered();
+            let registered = || now.as_ref().is_some_and(|r| side.records_with(&r.recorder));
+            let source = dataset::Source::of(now.as_ref(), &registered)?;
             dataset::list(&source, &name).await
         }
     }
@@ -571,9 +571,9 @@ impl ServerCore {
         let shared = Arc::clone(&self.shared);
         async move {
             let side = &shared.automation;
-            let recorder = side.recorder();
-            let registered = || recorder.as_ref().is_some_and(|r| side.records_with(r));
-            let source = dataset::Source::of(recorder.as_deref(), &registered)?;
+            let now = side.registered();
+            let registered = || now.as_ref().is_some_and(|r| side.records_with(&r.recorder));
+            let source = dataset::Source::of(now.as_ref(), &registered)?;
             dataset::page(&source, &query, cursor).await
         }
     }
@@ -590,9 +590,9 @@ impl ServerCore {
         let shared = Arc::clone(&self.shared);
         async move {
             let side = &shared.automation;
-            let recorder = side.recorder();
-            let registered = || recorder.as_ref().is_some_and(|r| side.records_with(r));
-            let source = dataset::Source::of(recorder.as_deref(), &registered)?;
+            let now = side.registered();
+            let registered = || now.as_ref().is_some_and(|r| side.records_with(&r.recorder));
+            let source = dataset::Source::of(now.as_ref(), &registered)?;
             dataset::export(&source, &query, &path, &progress).await
         }
     }

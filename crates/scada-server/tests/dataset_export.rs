@@ -86,9 +86,9 @@ impl DatasetReader for Key {
     }
 }
 
-fn query() -> DatasetQuery {
+fn query(key: &str) -> DatasetQuery {
     serde_json::from_value(json!({
-        "hubId": HUB_A, "name": "batches", "contractVersion": "v-1",
+        "hubId": HUB_A, "key": key, "name": "batches", "contractVersion": "v-1",
         "args": [], "filters": [], "sort": 0,
     }))
     .unwrap()
@@ -103,12 +103,13 @@ async fn a_file_ends_with_the_key_it_was_begun_with() {
         let core = ServerCore::start(profile.config()).unwrap();
         let first = key(HUB_A);
         core.set_batch_recorder(Some(first.clone()));
+        let shown = core.datasets().await.unwrap().key;
         let files = TempProfile::new();
         std::fs::create_dir_all(files.path()).unwrap();
         let file = files.path().join("list.csv");
         std::fs::write(&file, "old").unwrap();
         let progress = Arc::new(DatasetExport::default());
-        let export = tokio::spawn(core.export_dataset(query(), file.clone(), progress));
+        let export = tokio::spawn(core.export_dataset(query(&shown), file.clone(), progress));
         tokio::time::timeout(Duration::from_secs(10), async {
             while first.asked.load(Ordering::SeqCst) < 2 {
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -132,4 +133,33 @@ async fn a_file_ends_with_the_key_it_was_begun_with() {
         }
         assert_eq!(std::fs::read_dir(files.path()).unwrap().count(), 1);
     }
+}
+
+/// The key is replaced by one of the same Hub, or deleted, after the list was
+/// shown: its conditions are not used with the new one.
+#[tokio::test]
+async fn what_was_shown_with_a_key_is_not_asked_with_the_next() {
+    let profile = TempProfile::new();
+    let core = ServerCore::start(profile.config()).unwrap();
+    let status = || core.automation_status().unwrap().database_key;
+    assert_eq!(status(), None);
+    core.set_batch_recorder(Some(key(HUB_A)));
+    let shown = core.datasets().await.unwrap().key;
+    assert_eq!(status().as_ref(), Some(&shown));
+    let list = core.dataset_list("batches".into()).await.unwrap();
+    assert_eq!(list.key, shown);
+
+    let next = key(HUB_A);
+    core.set_batch_recorder(Some(next.clone()));
+    assert_ne!(status(), Some(shown.clone()));
+    let file = profile.path().join("list.csv");
+    let export = || core.export_dataset(query(&shown), file.clone(), Arc::default());
+    let page = core.dataset_page(query(&shown), None).await.err();
+    assert_eq!(page, Some(DatasetError::KeyChanged));
+    assert_eq!(export().await, Err(DatasetError::KeyChanged));
+    assert_eq!(next.asked.load(Ordering::SeqCst), 0);
+    core.set_batch_recorder(None);
+    assert_eq!(status(), None);
+    assert_eq!(export().await, Err(DatasetError::NoKey));
+    assert!(!file.exists());
 }

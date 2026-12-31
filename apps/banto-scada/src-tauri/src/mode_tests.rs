@@ -159,7 +159,10 @@ fn the_command_list_is_generate_handler_without_gaps_or_duplicates() {
     // (`server_automation_batches`, `server_automation_batch_resend`, `_drop`,
     // `_hold`, `server_automation_batches_move`,
     // `server_automation_batch_sending_resume`, B4-5).
-    assert_eq!(listed.len(), 154);
+    // What was recorded in the database has 6 (`server_datasets`,
+    // `server_dataset`, `server_dataset_page`, `server_dataset_export`,
+    // `_rows`, `_cancel`, B5b).
+    assert_eq!(listed.len(), 160);
     // 段階 3 A5: the enrollment code's commands are neither listed nor
     // handled; a shared terminal registers by a pairing only.
     for gone in ["server_register", "server_enrollment_code_issue"] {
