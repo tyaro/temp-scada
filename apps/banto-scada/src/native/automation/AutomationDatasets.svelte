@@ -77,8 +77,12 @@
         shown = { query, page, from };
         return;
       }
-      if (asked.of === "names") names = asked.answer;
-      else if (asked.answer.key !== names?.key)
+      if (asked.of === "names") {
+        // 待つ間に見た状態のほうが新しければ、前の鍵の答え。
+        const kind = changes === askedAt ? null : outdated(asked.answer);
+        if (kind) refuse(datasetIssue({ kind }));
+        else names = asked.answer;
+      } else if (asked.answer.key !== names?.key)
         refuse(datasetIssue({ kind: "keyChanged" }));
       else {
         input = emptyInput(asked.answer);
@@ -91,6 +95,7 @@
   function ask(next: () => Promise<Asked>) {
     issue = null;
     reading = true;
+    askedAt = changes;
     read = next;
     reader.ask();
   }
@@ -109,18 +114,22 @@
   // 一覧のほうが新しいことがある: 見比べるのは、状態の値が変わったときだけ。
   const connected = $derived(hubId);
   const registered = $derived(databaseKey);
+  /** 状態の Hub か鍵が替わった回数と、最後に頼んだときの回数。 */
+  let changes = 0;
+  let askedAt = 0;
+  /** 今の状態の Hub と鍵で読んだものでなければ、その理由。 */
+  function outdated(of: Datasets): string | null {
+    if (isOtherHub(of.hubId, connected)) return "otherHub";
+    if (registered === undefined) return "noKey";
+    return registered === of.key ? null : "keyChanged";
+  }
   $effect(() => {
-    const now = { hub: connected, key: registered };
+    void connected;
+    void registered;
     untrack(() => {
-      if (!names) return;
-      const kind = isOtherHub(names.hubId, now.hub)
-        ? "otherHub"
-        : now.key === undefined
-          ? "noKey"
-          : now.key !== names.key
-            ? "keyChanged"
-            : null;
-      if (kind === null) return;
+      changes += 1;
+      const kind = names && outdated(names);
+      if (!kind) return;
       reader.cancel();
       reading = false;
       refuse(datasetIssue({ kind }));

@@ -5666,6 +5666,59 @@ test.describe("the server's automations (S10b A3-2)", () => {
       await expect(name).toHaveCount(0);
     });
 
+  test("does not take the names read with a key that was replaced meanwhile", async ({
+    page,
+  }) => {
+    await start(page, { ...quiet(), hubId: "hub-1", databaseKey: "k-1" });
+    await page.evaluate(() => {
+      const host = (window as any).__runtimeHost;
+      host.datasets = {
+        server_datasets: () =>
+          new Promise((resolve) => {
+            host.answerNames = (key: string) =>
+              resolve({ hubId: "hub-1", key, names: ["batches"] });
+          }),
+      };
+    });
+    await page.locator(ENTRY).click();
+    const lists = dialog(page).locator("[data-automation-datasets]");
+    const issue = lists.locator("[data-dataset-issue]");
+    const name = lists.locator("[data-dataset-name]");
+    const answer = (key: string) =>
+      page.evaluate(
+        (key) => (window as any).__runtimeHost.answerNames(key),
+        key,
+      );
+    /** The screen has seen this state. */
+    const registered = async (key?: string) => {
+      await page.evaluate((key) => {
+        (window as any).__runtimeHost.automations.databaseKey = key;
+      }, key);
+      const asked = async () =>
+        (await calls(page)).filter((c) => c === "server_automations").length;
+      const before = await asked();
+      await expect.poll(asked, { timeout: 15_000 }).toBeGreaterThan(before + 1);
+    };
+    const ask = lists.locator("[data-dataset-names]");
+    for (const [old, next, text] of [
+      ["k-1", "k-2", "キーが替わりました"],
+      ["k-2", undefined, "登録されていません"],
+    ] as const) {
+      await ask.click();
+      await registered(next);
+      await answer(old);
+      await expect(issue).toContainText(text);
+      await expect(name).toHaveCount(0);
+    }
+    // The names of a new key may come before the state that tells of it.
+    await ask.click();
+    await answer("k-3");
+    await expect(name).toBeVisible();
+    await registered("k-3");
+    await expect(name).toBeVisible();
+    await expect(issue).toHaveCount(0);
+  });
+
   test("lets anyone see the lists, and only an administrator save one", async ({
     page,
   }) => {
