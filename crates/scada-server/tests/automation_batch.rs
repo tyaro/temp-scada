@@ -65,6 +65,10 @@ struct Plant {
     lost: Arc<Mutex<Vec<&'static str>>>,
     /// The bit that is on again whatever 0 is accepted.
     stuck: Arc<Mutex<Option<&'static str>>>,
+    /// The bits written as ones left on.
+    left: Arc<Mutex<Vec<String>>>,
+    /// Holds the next write to the PLC.
+    slow: Arc<Mutex<Option<Arc<Semaphore>>>>,
 }
 
 fn good(tag: &str) -> ReadValue {
@@ -113,6 +117,8 @@ impl Plant {
             late: Arc::default(),
             lost: Arc::default(),
             stuck: Arc::default(),
+            slow: Arc::default(),
+            left: Arc::default(),
         };
         plant.read_as(|_, _, tags| all_good(tags));
         for bit in ["REQ", "DONE", "NG"] {
@@ -218,6 +224,9 @@ impl HubWriter for Plant {
             WriteValue::Text(_) => panic!("no automation writes a text"),
         };
         let written = format!("{}={v}", write.target);
+        if write.correlation_id.contains(":left-") {
+            self.left.lock().unwrap().push(write.target.clone());
+        }
         let mut lost = self.lost.lock().unwrap();
         let is_lost = lost.iter().position(|lost| *lost == written);
         let is_lost = is_lost.map(|at| lost.remove(at)).is_some();
@@ -236,7 +245,13 @@ impl HubWriter for Plant {
         if *self.stuck.lock().unwrap() != Some(write.target.as_str()) {
             self.put(&write.target, v);
         }
-        Box::pin(async { HubAnswer::Accepted { audit_id: None } })
+        let slow = self.slow.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some(slow) = slow {
+                slow.acquire().await.unwrap().forget();
+            }
+            HubAnswer::Accepted { audit_id: None }
+        })
     }
 }
 
@@ -2226,4 +2241,128 @@ async fn the_clean_up_clears_both_bits() {
     seconds(20).await;
     assert_eq!(state(&core), None);
     assert_eq!(plant.reader.script().read_values["DONE"], 0.0);
+}
+
+/// The Hub gets the tag elsewhere between two attempts of a clean-up: the next
+/// 0 is not sent there.
+#[tokio::test(start_paused = true)]
+async fn a_clean_up_is_not_tried_again_where_the_hub_has_the_bit_now() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = running_with_done_id(&plant, &profile).await;
+    plant.lot(7);
+    plant.set("REQ", 1.0).await;
+    plant.writes();
+    plant.stuck.lock().unwrap().replace("DONE");
+    plant.set("REQ", 0.0).await;
+    seconds(12).await;
+    assert_eq!(plant.writes(), ["DONE=0"]);
+    assert_eq!(state(&core), Some(ExecutionState::Clearing));
+    change_tag(&plant, "DONE", |t| t.address = "M500".into());
+    seconds(60).await;
+    assert!(plant.writes().is_empty());
+    let row = core.open_automation_executions().unwrap().pop().unwrap();
+    assert_eq!(row.state, ExecutionState::ClearFailed);
+    assert_eq!(row.reason.as_deref(), Some(BATCH_TAG_MOVED));
+    assert!(!row.clear_unsure);
+}
+
+/// Each bit has its own ten seconds, whatever the other does.
+#[tokio::test(start_paused = true)]
+async fn a_bit_left_on_does_not_wait_for_the_other() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let _core = running_with_done_id(&plant, &profile).await;
+    plant.set("DONE", 1.0).await;
+    for at in 0..4 {
+        plant.set("NG", f64::from(1 - at % 2)).await;
+        seconds(3).await;
+    }
+    assert_eq!(plant.writes(), ["DONE=0"]);
+    plant.set("NG", 1.0).await;
+    seconds(11).await;
+    assert_eq!(plant.writes(), ["NG=0"]);
+}
+
+/// Nothing is written where the Hub has the signal now: neither the first 0
+/// after a result, nor the failure of a request.
+#[tokio::test(start_paused = true)]
+async fn no_signal_is_written_where_the_hub_has_it_now() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = running_with_done_id(&plant, &profile).await;
+    plant.lot(7);
+    plant.set("REQ", 1.0).await;
+    assert_eq!(plant.writes(), ["DONE_ID=7", "DONE=1"]);
+    change_tag(&plant, "DONE", |t| t.address = "M500".into());
+    plant.set("REQ", 0.0).await;
+    seconds(60).await;
+    assert!(plant.writes().is_empty());
+    assert_eq!(state(&core), Some(ExecutionState::ClearFailed));
+
+    for tag in ["NG", "ERR"] {
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        let core = running_with_done_id(&plant, &profile).await;
+        change_tag(&plant, tag, |t| t.address = "M500".into());
+        plant.set("REQ", 1.0).await;
+        assert!(plant.writes().is_empty(), "{tag}");
+        let row = core.open_automation_executions().unwrap().pop().unwrap();
+        assert_eq!(row.result_write, Some(ResultWrite::Rejected), "{tag}");
+        plant.set("REQ", 0.0).await;
+        assert!(plant.writes().is_empty(), "{tag}");
+        assert_eq!(state(&core), None, "{tag}");
+    }
+}
+
+/// What changes while a 0 waits for its turn ends that attempt, also when all
+/// is as before by then: the ten seconds are counted anew.
+#[tokio::test(start_paused = true)]
+async fn a_waiting_clear_of_a_bit_left_on_is_given_up_for_good() {
+    for change in ["nothing", "off", "bad", "request", "applied", "moved"] {
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        let core = running_with_done_id(&plant, &profile).await;
+        plant.set("DONE", 1.0).await;
+        plant.set("NG", 1.0).await;
+        // The 0 of `done` is with the Hub, and that of `ng` waits for it.
+        let slow = Arc::new(Semaphore::new(0));
+        *plant.slow.lock().unwrap() = Some(Arc::clone(&slow));
+        seconds(11).await;
+        assert_eq!(plant.writes(), ["DONE=0"], "{change}");
+        match change {
+            "nothing" => {}
+            "off" => {
+                plant.set("NG", 0.0).await;
+                plant.set("NG", 1.0).await;
+            }
+            "bad" => {
+                plant.reader.set_bad("NG", true);
+                plant.set("NG", 1.0).await;
+                plant.reader.set_bad("NG", false);
+                plant.set("NG", 1.0).await;
+            }
+            "request" => {
+                plant.set("REQ", 1.0).await;
+                plant.set("REQ", 0.0).await;
+            }
+            "applied" => {
+                core.apply_automations(&with_done_id().to_string(), "sha256:2", "管理者")
+                    .await
+                    .unwrap();
+            }
+            _ => change_tag(&plant, "NG", |t| t.address = "M500".into()),
+        }
+        slow.add_permits(1);
+        seconds(2).await;
+        let sent = plant.writes();
+        if change == "nothing" {
+            assert_eq!(sent, ["NG=0"]);
+            continue;
+        }
+        if change == "request" {
+            // Its own clean-up clears both.
+            assert_eq!(*plant.left.lock().unwrap(), ["DONE"]);
+            continue;
+        }
+        assert!(sent.is_empty(), "{change}");
+        seconds(12).await;
+        let again: &[&str] = if change == "moved" { &[] } else { &["NG=0"] };
+        assert_eq!(plant.writes(), again, "{change}");
+    }
 }

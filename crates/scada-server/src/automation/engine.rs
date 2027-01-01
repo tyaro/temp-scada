@@ -385,6 +385,7 @@ impl Engine {
         let switched = continues && before.is_some_and(|before| before.switched(&now));
         let triggered = self.triggered(view, switched);
         self.follow_open(view, switched);
+        self.see_leftovers(view);
         self.read.send_replace(view.seq());
         for (automation, chosen, value) in triggered {
             self.trigger(
@@ -395,7 +396,6 @@ impl Engine {
             );
         }
         self.requests(view);
-        self.see_leftovers(view);
     }
 
     /// Takes every request that is on and has no open execution, in the

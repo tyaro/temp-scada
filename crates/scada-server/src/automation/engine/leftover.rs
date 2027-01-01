@@ -12,15 +12,17 @@
 //! - Not where the Hub has the tags elsewhere than when applied.
 //! - One that stays on is cleared again, after longer and longer waits.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use banto_tagclient::ValueQuality;
+use tokio::sync::watch;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use super::handshake::{relay, tags_moved, StepEnd, Unwritten};
+use super::handshake::{caught_up, relay, tags_moved, StepEnd, ToWrite, Unwritten};
 use super::{on_hub, Engine, Task};
 use crate::api::HubLink;
 use crate::automation::definition::Definition;
@@ -41,30 +43,47 @@ const LEFT_ON: [Duration; 4] = [
 /// What the engine saw of the bits of one automation.
 #[derive(Debug, Default)]
 pub(super) struct Leftover {
-    bits: Vec<String>,
-    since: Option<Instant>,
-    tries: usize,
+    // Those on, each by itself: the other may come and go.
+    on: BTreeMap<String, On>,
     busy: bool,
-    // No request is on or open, for the 0 that waits in the relay.
-    quiet: Arc<AtomicBool>,
+}
+
+#[derive(Debug)]
+struct On {
+    // Seen on since then, or its 0 was sent last.
+    since: Instant,
+    tries: usize,
+    // For the 0 that waits in the relay: not true again once it was not left
+    // on any more, as what is on then is another.
+    stays: Arc<AtomicBool>,
+}
+
+impl Drop for On {
+    fn drop(&mut self) {
+        self.stays.store(false, Ordering::SeqCst);
+    }
+}
+
+impl On {
+    fn due(&self) -> Instant {
+        self.since + LEFT_ON[self.tries.min(LEFT_ON.len() - 1)]
+    }
 }
 
 impl Leftover {
     /// What comes is only compared with from here on.
     pub(super) fn forget(&mut self) {
-        self.since = None;
-        self.quiet.store(false, Ordering::SeqCst);
+        self.on.clear();
     }
 
     /// Its 0 was sent, or given up.
     pub(super) fn ended(&mut self) {
         self.busy = false;
-        self.since = None;
     }
 
     fn due(&self) -> Option<Instant> {
-        let wait = LEFT_ON[self.tries.min(LEFT_ON.len() - 1)];
-        self.since.filter(|_| !self.busy).map(|since| since + wait)
+        let due = self.on.values().map(On::due).min();
+        due.filter(|_| !self.busy)
     }
 }
 
@@ -103,18 +122,14 @@ impl Engine {
                 entry.and_then(|e| e.v).is_some_and(|v| v != 0.0)
             });
             let left = &mut watched.leftover;
-            left.quiet.store(quiet, Ordering::SeqCst);
-            if left.busy {
-                continue;
+            left.on.retain(|bit, _| quiet && bits.contains(bit));
+            for bit in bits.into_iter().filter(|_| quiet) {
+                left.on.entry(bit).or_insert_with(|| On {
+                    since: Instant::now(),
+                    tries: 0,
+                    stays: Arc::new(AtomicBool::new(true)),
+                });
             }
-            if !quiet || bits.is_empty() {
-                left.since = None;
-                left.tries = 0;
-            } else if left.bits != bits || left.since.is_none() {
-                // Each of them for the whole time.
-                left.since = Some(Instant::now());
-            }
-            left.bits = bits;
         }
     }
 
@@ -136,19 +151,23 @@ impl Engine {
             if left.due().is_none_or(|due| now < due) {
                 continue;
             }
+            let mut bits = Vec::new();
+            for (bit, on) in left.on.iter_mut().filter(|(_, on)| on.due() <= now) {
+                on.since = now;
+                on.tries += usize::from(may);
+                bits.push((bit.clone(), Arc::clone(&on.stays)));
+            }
             if !may {
-                left.since = Some(now);
                 continue;
             }
             left.busy = true;
-            left.tries += 1;
             let task = clear(
                 Arc::clone(&self.shared),
                 Arc::clone(&definition),
                 id.clone(),
-                left.bits.clone(),
+                bits,
                 link.clone(),
-                Arc::clone(&left.quiet),
+                self.read.subscribe(),
             );
             let task = self.tasks.spawn(task);
             let automation = id.clone();
@@ -162,23 +181,31 @@ async fn clear(
     shared: Arc<Shared>,
     definition: Arc<Definition>,
     id: String,
-    bits: Vec<String>,
+    bits: Vec<(String, Arc<AtomicBool>)>,
     link: HubLink,
-    quiet: Arc<AtomicBool>,
+    read: watch::Receiver<u64>,
 ) -> StepEnd {
     let Some(automation) = definition.find(&id) else {
         return StepEnd::Stored;
     };
-    let moved = tags_moved(&shared, &definition, &id, link.generation).await;
-    if let Some(reason) = moved {
-        eprintln!("scada-server: {bits:?} of {id} stay on: {reason}");
-        return StepEnd::Stored;
-    }
-    for target in bits {
-        let quiet = Arc::clone(&quiet);
+    for (target, stays) in bits {
+        let asked = Asked {
+            shared: Arc::clone(&shared),
+            definition: Arc::clone(&definition),
+            id: id.clone(),
+            bit: target.clone(),
+            generation: link.generation,
+            stays,
+            read: read.clone(),
+        };
+        // First without the gate of the relay, which others wait for.
+        if asked.given_up().await.is_some() {
+            continue;
+        }
+        let asked = Arc::new(asked);
         let given_up: GivenUp = Arc::new(move || {
-            let quiet = quiet.load(Ordering::SeqCst);
-            Box::pin(async move { (!quiet).then_some(ErrorCode::RequestUnknown) })
+            let asked = Arc::clone(&asked);
+            Box::pin(async move { asked.given_up().await })
         });
         let write = AutomationWrite {
             automation_id: id.clone(),
@@ -199,4 +226,31 @@ async fn clear(
         }
     }
     StepEnd::Stored
+}
+
+/// What is asked again right before a 0 is sent.
+struct Asked {
+    shared: Arc<Shared>,
+    definition: Arc<Definition>,
+    id: String,
+    bit: String,
+    generation: u64,
+    stays: Arc<AtomicBool>,
+    read: watch::Receiver<u64>,
+}
+
+impl Asked {
+    /// Why it is not sent: the bit was not left on all the time since, as far
+    /// as the server was told, or the Hub has it elsewhere.
+    async fn given_up(&self) -> Option<ErrorCode> {
+        let (bit, id) = (self.bit.as_str(), self.id.as_str());
+        let bits = ToWrite::Bits(&[bit]);
+        let moved = tags_moved(&self.shared, &self.definition, id, self.generation, bits).await;
+        if let Some(reason) = moved {
+            eprintln!("scada-server: {bit} of {id} stays on: {reason}");
+            return Some(ErrorCode::HubChanged);
+        }
+        let read = caught_up(&self.shared, &mut self.read.clone()).await;
+        (!read || !self.stays.load(Ordering::SeqCst)).then_some(ErrorCode::RequestUnknown)
+    }
 }

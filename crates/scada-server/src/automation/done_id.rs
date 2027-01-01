@@ -142,4 +142,26 @@ impl Definition {
             && applied == places(automation, catalog).as_ref()
             && apart(&done_id, &self.automations, catalog).is_ok()
     }
+
+    /// Whether the Hub has these signals of an automation with `doneId` where
+    /// they were when applied; true without one.
+    pub(super) fn signals_stay(
+        &self,
+        automation: &str,
+        signals: &[&str],
+        catalog: &[CatalogTag],
+    ) -> bool {
+        let Some(automation) = self.find(automation) else {
+            return false;
+        };
+        if !(automation.handshake_tags()).is_some_and(|tags| tags.done_id.is_some()) {
+            return true;
+        }
+        let target = self.batch_targets.get(&automation.id);
+        let applied = target.and_then(|target| target.places.as_ref());
+        signals.iter().all(|signal| {
+            let applied = applied.and_then(|places| places.get(*signal));
+            applied.is_some() && applied == place(catalog, signal).as_ref()
+        })
+    }
 }

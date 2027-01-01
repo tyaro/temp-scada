@@ -94,14 +94,8 @@ impl Seen {
     /// every state published: a fall among the unread ones may be followed
     /// by the next request, which the last state alone does not tell.
     async fn given_up(&self, shared: &Shared, mut read: watch::Receiver<u64>) -> Option<ErrorCode> {
-        loop {
-            let published = values::published(shared);
-            if *read.borrow_and_update() >= published {
-                break;
-            }
-            if read.changed().await.is_err() {
-                return Some(ErrorCode::RequestUnknown);
-            }
+        if !caught_up(shared, &mut read).await {
+            return Some(ErrorCode::RequestUnknown);
         }
         if self.fell.load(Ordering::SeqCst) {
             Some(ErrorCode::RequestWithdrawn)
@@ -109,6 +103,20 @@ impl Seen {
             Some(ErrorCode::RequestUnknown)
         } else {
             None
+        }
+    }
+}
+
+/// Waits until the engine has read every state published; `false` once it
+/// stopped.
+pub(super) async fn caught_up(shared: &Shared, read: &mut watch::Receiver<u64>) -> bool {
+    loop {
+        let published = values::published(shared);
+        if *read.borrow_and_update() >= published {
+            return true;
+        }
+        if read.changed().await.is_err() {
+            return false;
         }
     }
 }
@@ -790,7 +798,9 @@ impl StepTask {
         if !self.store(ResultWrite::Sending, None) {
             return StepEnd::NotStored;
         }
-        if let Some(reason) = self.not_to_be_told().await {
+        let signals = [before.as_ref().map(|(tag, _)| tag), bit.as_ref()];
+        let signals: Vec<&str> = signals.into_iter().flatten().map(String::as_str).collect();
+        if let Some(reason) = self.not_to_be_told(&signals).await {
             self.store(ResultWrite::Rejected, Some(&reason));
             return StepEnd::Stored;
         }
@@ -834,18 +844,29 @@ impl StepTask {
         StepEnd::Stored
     }
 
-    /// Why `done` is not told although the batch was kept: its number is not
-    /// known, or the Hub has the tags the PLC compares elsewhere by now. The
-    /// PLC asks again.
-    async fn not_to_be_told(&self) -> Option<String> {
-        if self.row.state != ExecutionState::Done || self.row.tags.done_id.is_none() {
-            return None;
-        }
-        if self.row.done_id.is_none() {
+    /// Why the result is not told with `signals`: the Hub has them elsewhere by
+    /// now; for `done`, also any tag the PLC compares, or its number is not
+    /// known. The PLC asks again.
+    async fn not_to_be_told(&self, signals: &[&str]) -> Option<String> {
+        self.row.tags.done_id.as_ref()?;
+        let done = self.row.state == ExecutionState::Done;
+        if done && self.row.done_id.is_none() {
             return Some(ErrorCode::Internal.as_str().into());
         }
+        let to_write = if done {
+            ToWrite::Number
+        } else {
+            ToWrite::Bits(signals)
+        };
         let id = &self.row.automation_id;
-        tags_moved(&self.shared, &self.origin, id, self.link.generation).await
+        tags_moved(
+            &self.shared,
+            &self.origin,
+            id,
+            self.link.generation,
+            to_write,
+        )
+        .await
     }
 
     fn put_off(&self, code_accepted: bool) -> StepEnd {
@@ -881,8 +902,9 @@ impl StepTask {
     /// cleared again without a user (batch-done-id design §3).
     async fn clear(self, bit: Option<String>, now: Option<Arc<Definition>>) -> StepEnd {
         let mut cleared: Vec<String> = bit.into_iter().collect();
+        let applied = now.as_deref().unwrap_or(&self.origin);
         if let Some(bit) = cleared.first() {
-            if let Err(end) = self.write_off(bit).await {
+            if let Err(end) = self.write_off(bit, applied).await {
                 return end;
             }
         }
@@ -896,26 +918,14 @@ impl StepTask {
                 return StepEnd::Cleared;
             }
             let late = Instant::now() >= until;
-            if let (Some(on), Some(now)) = (&on, &now) {
+            if let (Some(on), true) = (&on, now.is_some()) {
                 let other = on.iter().find(|bit| !cleared.contains(bit));
-                if late || other.is_some() {
-                    let id = &self.row.automation_id;
-                    let moved = tags_moved(&self.shared, now, id, self.link.generation).await;
-                    match moved {
-                        Some(reason) if reason == BATCH_TAG_MOVED => {
-                            return StepEnd::ClearFailed(reason);
-                        }
-                        Some(_) if self.hub_lost() => return StepEnd::HubLost,
-                        Some(reason) => return StepEnd::ClearAgain(reason),
-                        None => {}
-                    }
-                }
                 if let Some(other) = other {
                     if let Err(error) = self.mark_unsure(true) {
                         eprintln!("scada-server: {other} was not cleared: {error}");
                         return StepEnd::NotStored;
                     }
-                    if let Err(end) = self.write_off(other).await {
+                    if let Err(end) = self.write_off(other, applied).await {
                         return end;
                     }
                     cleared.push(other.clone());
@@ -933,6 +943,33 @@ impl StepTask {
         }
     }
 
+    /// How the clean-up ends when the Hub does not have `bit` where it was
+    /// applied with it.
+    async fn not_where_applied(&self, bit: &str, applied: &Definition) -> Option<StepEnd> {
+        self.row.tags.done_id.as_ref()?;
+        let (id, generation) = (&self.row.automation_id, self.link.generation);
+        let bits = ToWrite::Bits(&[bit]);
+        let reason = tags_moved(&self.shared, applied, id, generation, bits).await?;
+        Some(if reason == BATCH_TAG_MOVED {
+            StepEnd::ClearFailed(reason)
+        } else if self.hub_lost() {
+            StepEnd::HubLost
+        } else {
+            StepEnd::ClearAgain(reason)
+        })
+    }
+
+    /// The 0 marked last did not stay on its way. The mark of one before stays.
+    fn sure(&self) {
+        if self.row.clear_unsure {
+            return;
+        }
+        if let Err(error) = self.mark_unsure(false) {
+            let request = &self.row.tags.request;
+            eprintln!("scada-server: the clean-up of {request} stays unsure: {error}");
+        }
+    }
+
     fn mark_unsure(&self, unsure: bool) -> Result<(), ServerError> {
         let (request, run) = (&self.row.tags.request, &self.row.run_id);
         let ledger = self.shared.automation.lock();
@@ -940,8 +977,13 @@ impl StepTask {
     }
 
     /// Writes a 0, which the ledger has marked as not sure. The mark of one
-    /// before stays.
-    async fn write_off(&self, bit: &str) -> Result<(), StepEnd> {
+    /// before stays. Not where the Hub has the bit elsewhere than in `applied`,
+    /// which is looked at each time.
+    async fn write_off(&self, bit: &str, applied: &Definition) -> Result<(), StepEnd> {
+        if let Some(end) = self.not_where_applied(bit, applied).await {
+            self.sure();
+            return Err(end);
+        }
         // Once per attempt: one after a restart or a retry is another.
         let which = if bit == self.row.tags.done {
             "done"
@@ -958,11 +1000,8 @@ impl StepTask {
             )
             .await;
         let known = !matches!(written, Err(Unwritten::Unknown(_)));
-        if known && !self.row.clear_unsure {
-            if let Err(error) = self.mark_unsure(false) {
-                let request = &self.row.tags.request;
-                eprintln!("scada-server: the clean-up of {request} stays unsure: {error}");
-            }
+        if known {
+            self.sure();
         }
         match written {
             Ok(()) => Ok(()),
@@ -1054,13 +1093,23 @@ pub(super) async fn relay(
     }
 }
 
-/// Why the tags of an automation with `doneId` are not to be written: the Hub
-/// has them elsewhere than `definition` was applied with, or cannot tell.
+/// What is about to be written of an automation with `doneId`.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum ToWrite<'a> {
+    /// Its number, then `done`.
+    Number,
+    /// Only these signals.
+    Bits(&'a [&'a str]),
+}
+
+/// Why it is not to be written: the Hub has the tags elsewhere than
+/// `definition` was applied with, or cannot tell.
 pub(super) async fn tags_moved(
     shared: &Shared,
     definition: &Definition,
     automation: &str,
     generation: u64,
+    to_write: ToWrite<'_>,
 ) -> Option<String> {
     let hub = match shared.hub_catalog().await {
         Ok(hub) => hub,
@@ -1069,7 +1118,11 @@ pub(super) async fn tags_moved(
     if !same_hub_id(&hub.hub_id, &definition.hub_id) || hub.hub_generation != generation {
         return Some(ErrorCode::HubChanged.as_str().into());
     }
-    let stays = definition.done_id_stays(automation, &hub.catalog.tags);
+    let catalog = &hub.catalog.tags;
+    let stays = match to_write {
+        ToWrite::Number => definition.done_id_stays(automation, catalog),
+        ToWrite::Bits(signals) => definition.signals_stay(automation, signals, catalog),
+    };
     (!stays).then(|| BATCH_TAG_MOVED.into())
 }
 
