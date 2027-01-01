@@ -65,6 +65,7 @@ pub(in crate::automation::ledger) fn tags(request: &str) -> HandshakeTags {
         done: format!("{request}.DONE"),
         ng: Some(format!("{request}.NG")),
         error_code: None,
+        done_id: None,
     }
 }
 

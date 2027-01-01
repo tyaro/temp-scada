@@ -355,12 +355,14 @@ impl Ledger {
     /// Keeps a batch and ends its run with `done` still to be told, in one
     /// change; at most `limit` are kept that are not done with. One of the same
     /// identity and values as before is not kept again. When it is refused
-    /// nothing is changed, and the run goes on.
+    /// nothing is changed, and the run goes on. `done_id` is the identity, to be
+    /// told with `done` if the handshake has a tag for it.
     pub(crate) fn keep_batch(
         &mut self,
         request: &str,
         hub_id: &str,
         entry: &BatchEntry,
+        done_id: Option<i64>,
         limit: i64,
     ) -> Result<Kept, ServerError> {
         self.keeps_changes()?;
@@ -407,6 +409,11 @@ impl Ledger {
             Some(ResultWrite::Unsent),
             reason,
         )?;
+        tx.execute(
+            "UPDATE executions SET done_id = ?1 WHERE request_tag = ?2 AND run_id = ?3",
+            params![done_id, request, entry.run_id],
+        )
+        .map_err(|e| record_failed(&e))?;
         finish_run(&tx, &entry.run_id, RunOutcome::Succeeded, 0, reason)?;
         tx.commit().map_err(|e| record_failed(&e))?;
         Ok(Kept::Stored)

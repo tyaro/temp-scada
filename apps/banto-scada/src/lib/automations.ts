@@ -17,6 +17,8 @@ export interface AutomationHandshake {
   done: string;
   ng?: string;
   errorCode?: string;
+  /** SCADA が `done` の前に書く、済んだバッチの番号。バッチ記録だけ。 */
+  doneId?: string;
   requestOffTimeoutMs: number;
 }
 export type AutomationAction =
@@ -179,7 +181,14 @@ function handshakeTags(automation: Automation): string[] {
     handshake.done,
     ...(handshake.ng === undefined ? [] : [handshake.ng]),
     ...(handshake.errorCode === undefined ? [] : [handshake.errorCode]),
+    ...(handshake.doneId === undefined ? [] : [handshake.doneId]),
   ];
+}
+function batchTags(automation: Automation): string[] {
+  const action = automation.action;
+  return action.kind === "batchRecord"
+    ? [action.batchId, ...action.values.map((value) => value.tag)]
+    : [];
 }
 function writeTarget(automation: Automation): string | undefined {
   return automation.action.kind === "write"
@@ -210,7 +219,7 @@ export function validateAutomations(
       const tags = handshakeTags(automation);
       if (new Set(tags).size !== tags.length)
         throw new Error(
-          "ハンドシェイクの要求・done・ng・errorCode は別々のタグにしてください",
+          "ハンドシェイクの要求・done・ng・errorCode・doneId は別々のタグにしてください",
         );
     }
     if ("periodMs" in trigger) {
@@ -224,6 +233,18 @@ export function validateAutomations(
     const action = automation.action;
     if (action.kind === "showScreen" && automation.handshake)
       throw new Error("画面の切替の処理にはハンドシェイクを付けられません");
+    const doneId = automation.handshake?.doneId;
+    if (doneId !== undefined) {
+      if (action.kind !== "batchRecord")
+        throw new Error(
+          "済んだ番号（doneId）はバッチ記録の処理にだけ付けられます",
+        );
+      // PLC が自分の書いた番号と比べると、いつも一致してしまう
+      if (automations.some((other) => batchTags(other).includes(doneId)))
+        throw new Error(
+          "済んだ番号（doneId）に、バッチの識別や記録する値のタグは使えません",
+        );
+    }
     if (action.kind === "showScreen" && !screens.has(action.screenId))
       throw new Error("表示の要求の画面が見つかりません");
     if (action.kind === "batchRecord") {
@@ -250,7 +271,7 @@ export function validateAutomations(
           .some((tag) => otherTags.has(tag))
       )
         throw new Error(
-          "ハンドシェイクの done・ng・errorCode を処理の間で共有しています",
+          "ハンドシェイクの done・ng・errorCode・doneId を処理の間で共有しています",
         );
     }
     const target = writeTarget(automation);
@@ -259,7 +280,7 @@ export function validateAutomations(
       automations.some((other) => handshakeTags(other).includes(target))
     )
       throw new Error(
-        "書込先にハンドシェイクの要求・done・ng・errorCode のタグは使えません",
+        "書込先にハンドシェイクの要求・done・ng・errorCode・doneId のタグは使えません",
       );
   });
 }
@@ -286,6 +307,8 @@ export function automationWarnings(
 const NUMERIC_TYPES = ["i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"];
 const F32_MAX = 3.4028234663852886e38;
 /** 整数のタグに、正確に読み書きできる範囲。 */
+/** PLC が途中の値を読まずに比べられる見込みのある型。 */
+const DONE_ID_TYPES = ["i16", "u16", "i32", "u32"];
 export const INTEGER_RANGES: Readonly<
   Record<string, readonly [number, number]>
 > = {
@@ -359,6 +382,14 @@ export function validateAutomationTypes(
       if (dataType !== "string" && !Object.hasOwn(INTEGER_RANGES, dataType))
         throw new Error(
           "バッチの識別には整数型（i16〜u64）か文字列のタグを指定してください",
+        );
+      const doneId = handshake?.doneId;
+      if (
+        doneId !== undefined &&
+        (lookup(doneId) !== dataType || !DONE_ID_TYPES.includes(dataType))
+      )
+        throw new Error(
+          "済んだ番号（doneId）には、バッチの識別と同じ型で i16〜u32 のタグを指定してください",
         );
       for (const value of action.values) lookup(value.tag);
     }

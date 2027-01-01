@@ -12,10 +12,11 @@
 //! with `as_admin` (server-settings-permission design §3); there is no
 //! HTTP route. The host names the user who applied, kept in the ledger.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::sync::Arc;
 
+use banto_tagclient::CatalogTag;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -60,6 +61,7 @@ pub enum TagRole {
     Done,
     Ng,
     ErrorCode,
+    DoneId,
     WriteTarget,
 }
 
@@ -233,6 +235,7 @@ pub(crate) async fn prepare(
             hub_id: catalog.hub_id.clone(),
         }
     })?;
+    done_ids_are_apart(&automations, &catalog.catalog.tags).map_err(invalid)?;
     let batch_targets = match &recorder {
         Some(recorder) => {
             let read = Definition::read(&automations).map_err(|error| invalid(error.message))?;
@@ -262,6 +265,53 @@ pub(crate) async fn prepare(
         batch_targets,
         warnings,
     })
+}
+
+/// What the PLC compares its number with must be written by the server alone:
+/// a `doneId` the Hub does not write, or at the address of another tag of the
+/// definition, is refused. Addresses that only overlap are not seen here.
+fn done_ids_are_apart(automations: &Value, catalog: &[CatalogTag]) -> Result<(), String> {
+    let of = |name: &str| catalog.iter().find(|tag| tag.external_name == name);
+    let automations = automations.as_array().map(Vec::as_slice).unwrap_or(&[]);
+    for automation in automations {
+        let Some(name) = automation["handshake"]["doneId"].as_str() else {
+            continue;
+        };
+        let Some(done_id) = of(name) else { continue };
+        if !done_id.writable {
+            return Err(format!(
+                "済んだ番号（doneId）のタグ {name} は、Hub で書込みを許可していません"
+            ));
+        }
+        let mut used = BTreeSet::new();
+        automations.iter().for_each(|a| texts(a, &mut used));
+        let same = used
+            .into_iter()
+            .filter(|other| *other != name)
+            .find(|other| {
+                of(other).is_some_and(|other| {
+                    !other.address.is_empty()
+                        && other.connection == done_id.connection
+                        && other.address == done_id.address
+                })
+            });
+        if let Some(other) = same {
+            return Err(format!(
+                "済んだ番号（doneId）のタグ {name} は、{other} と同じ番地です"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Every text of a definition: its tags are among them.
+fn texts<'a>(value: &'a Value, out: &mut BTreeSet<&'a str>) {
+    match value {
+        Value::String(text) => drop(out.insert(text)),
+        Value::Array(items) => items.iter().for_each(|item| texts(item, out)),
+        Value::Object(items) => items.values().for_each(|item| texts(item, out)),
+        _ => {}
+    }
 }
 
 /// The reservations and the ledger, without a wait. Refused when another
@@ -366,9 +416,9 @@ pub(super) fn field(name: &str, value: &str) -> Result<(), String> {
 }
 
 /// The tags of the new definition that open executions reserve (§4.9):
-/// used as a request, `done`, `ng`, `errorCode` or write target. An
+/// used as a request, `done`, `ng`, `errorCode`, `doneId` or write target. An
 /// automation whose handshake is the execution's own (the same request,
-/// `done`, `ng` and `errorCode`) does not break the reservation: the
+/// `done`, `ng`, `errorCode` and `doneId`) does not break the reservation: the
 /// execution is closed with the same tags the new definition then uses.
 /// In the order of the definition, then of the executions.
 pub(crate) fn reservations(automations: &Value, open: &[OpenExecution]) -> Vec<ReservedTag> {
@@ -400,11 +450,11 @@ pub(crate) fn reservations(automations: &Value, open: &[OpenExecution]) -> Vec<R
     out
 }
 
-/// The request, `done`, `ng`, `errorCode` and write target of an
+/// The request, `done`, `ng`, `errorCode`, `doneId` and write target of an
 /// automation, those present. The third field is true for the trigger tag
 /// of an automation without a handshake: it only reads the tag, so it
 /// conflicts with an execution's request (A1 keeps a handshake's request
-/// to one automation) but not with its `done`, `ng` or `errorCode`.
+/// to one automation) but not with its other tags.
 fn uses(automation: &Value) -> Vec<(TagRole, &str, bool)> {
     let mut out = Vec::new();
     let handshake = automation.get("handshake");
@@ -416,6 +466,7 @@ fn uses(automation: &Value) -> Vec<(TagRole, &str, bool)> {
             (TagRole::Done, "done"),
             (TagRole::Ng, "ng"),
             (TagRole::ErrorCode, "errorCode"),
+            (TagRole::DoneId, "doneId"),
         ] {
             if let Some(tag) = handshake[key].as_str() {
                 out.push((role, tag, false));
@@ -440,6 +491,7 @@ fn same_handshake(automation: &Value, execution: &OpenExecution) -> bool {
         && handshake["done"].as_str() == Some(tags.done.as_str())
         && handshake["ng"].as_str() == tags.ng.as_deref()
         && handshake["errorCode"].as_str() == tags.error_code.as_deref()
+        && handshake["doneId"].as_str() == tags.done_id.as_deref()
 }
 
 /// The code a refusal maps to, for a host that answers one code.

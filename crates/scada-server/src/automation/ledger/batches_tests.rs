@@ -36,7 +36,9 @@ fn begin(ledger: &mut Ledger, run_id: &str) {
 
 fn keep_up_to(ledger: &mut Ledger, entry: &BatchEntry, limit: i64) -> Kept {
     begin(ledger, &entry.run_id);
-    ledger.keep_batch(&entry.run_id, HUB, entry, limit).unwrap()
+    ledger
+        .keep_batch(&entry.run_id, HUB, entry, None, limit)
+        .unwrap()
 }
 
 pub(in crate::automation::ledger) fn keep(ledger: &mut Ledger, entry: &BatchEntry) -> Kept {
@@ -86,17 +88,19 @@ fn a_batch_is_kept_with_the_end_of_its_run_or_not_at_all() {
 
     // The run is not one that keeps any more: neither is changed.
     let other = entry("r1", 13, 1.0);
-    assert!(ledger.keep_batch("r1", HUB, &other, OPEN_BATCHES).is_err());
+    assert!(ledger
+        .keep_batch("r1", HUB, &other, None, OPEN_BATCHES)
+        .is_err());
     let unknown = entry("none", 14, 1.0);
     begin(&mut ledger, "r2");
     assert!(ledger
-        .keep_batch("r2", HUB, &unknown, OPEN_BATCHES)
+        .keep_batch("r2", HUB, &unknown, None, OPEN_BATCHES)
         .is_err());
     assert_eq!(ledger.batch("none").unwrap(), None);
     assert_eq!(outcome(&ledger, "r2"), RunOutcome::Running);
     assert_eq!(
         ledger
-            .keep_batch("r2", HUB, &entry("r2", 14, 1.0), OPEN_BATCHES)
+            .keep_batch("r2", HUB, &entry("r2", 14, 1.0), None, OPEN_BATCHES)
             .unwrap(),
         Kept::Stored
     );
@@ -139,7 +143,7 @@ fn a_batch_asked_again_is_told_by_its_values_also_once_they_are_dropped() {
     begin(&mut ledger, "r5");
     let there = entry("r5", 12, 2.0);
     assert_eq!(
-        ledger.keep_batch("r5", "hub-2", &there, 9).unwrap(),
+        ledger.keep_batch("r5", "hub-2", &there, None, 9).unwrap(),
         Kept::Stored
     );
     // Only what is of the Hub is sent there, however its id is written.
@@ -430,7 +434,7 @@ fn no_batch_is_kept_that_a_power_failure_may_take_back() {
     ledger = dir.open();
     assert!(!ledger.durable);
     begin(&mut ledger, "r1");
-    let refused = ledger.keep_batch("r1", HUB, &entry("r1", 1, 1.0), 9);
+    let refused = ledger.keep_batch("r1", HUB, &entry("r1", 1, 1.0), None, 9);
     assert_eq!(refused.unwrap_err().code, ErrorCode::RecordFailed);
     drop((ledger, other));
     assert!(dir.open().durable);
