@@ -620,6 +620,41 @@ async fn a_late_clear_of_done_costs_no_batch() {
     assert!(is_lot(&entries[0], 7) && is_lot(&entries[1], 8));
 }
 
+/// The same, but a write takes the place of the batch record before it is
+/// cleared: its second run would do harm, so the clean-up is left to the user.
+#[tokio::test(start_paused = true)]
+async fn a_late_clear_is_left_to_the_user_once_the_automation_is_another() {
+    for answered_before in [false, true] {
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        let core = plant.running(&profile).await;
+        // The first 0 has no answer; the one after the change has or has not.
+        *plant.late.lock().unwrap() = if answered_before { 1 } else { 2 };
+        assert_eq!(plant.ask(7).await, ["DONE=1"]);
+        assert_eq!(state(&core), Some(ExecutionState::Clearing));
+
+        let mut project: Value = serde_json::from_str(&project()).unwrap();
+        project["automations"][0]["action"] =
+            json!({ "kind": "write", "target": "V0", "value": { "constant": 3 } });
+        core.apply_automations(&project.to_string(), "sha256:2", "管理者")
+            .await
+            .expect("applied");
+        plant.set("REQ", 1.0).await;
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        assert_eq!(plant.writes(), ["DONE=0"]);
+        assert_eq!(state(&core), Some(ExecutionState::ClearFailed));
+        assert_eq!(runs(&core), 1);
+
+        // The user goes on.
+        *plant.late.lock().unwrap() = 0;
+        plant.set("REQ", 0.0).await;
+        let run = last(&core).0.id;
+        core.retry_automation_cleanup("REQ", &run).unwrap();
+        settle().await;
+        assert_eq!(plant.writes(), ["DONE=0"]);
+        assert_eq!(state(&core), None);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_full_queue_is_told_and_keeps_what_it_has() {
     let (profile, plant) = (TempProfile::new(), Plant::new());

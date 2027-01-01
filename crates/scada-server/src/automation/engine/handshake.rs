@@ -162,6 +162,8 @@ pub(super) struct Open {
     waiting: Option<Instant>,
     // The clean-ups in a row that are to be tried again.
     clears: usize,
+    // A write of 0 had no answer, and may still be on its way.
+    unanswered: bool,
 }
 
 /// How a task of the engine ended.
@@ -178,6 +180,9 @@ pub(super) enum StepEnd {
     /// Not known to be cleared, as the Hub or the PLC was not reached: 0 is
     /// written again after a wait.
     ClearAgain(String),
+    /// The same, but no answer came: that 0 may reach the PLC after a later
+    /// one and clear the next answer.
+    ClearUnanswered(String),
     /// The Hub was lost meanwhile: the clean-up goes on once it is back.
     HubLost,
 }
@@ -219,6 +224,7 @@ impl Open {
             wait: None,
             waiting: None,
             clears: 0,
+            unanswered: false,
         }
     }
 
@@ -537,6 +543,7 @@ impl Engine {
                 if row.state != open.row.state {
                     open.waiting = None;
                     open.clears = 0;
+                    open.unanswered = false;
                 }
                 open.row = row;
                 true
@@ -650,6 +657,20 @@ impl Engine {
             return;
         };
         open.busy = false;
+        // Looked at each time: a definition applied meanwhile is the one that
+        // takes the next request.
+        open.unanswered |= matches!(end, Some(StepEnd::ClearUnanswered(_)));
+        let safe = !open.unanswered || asks_again_safely(self.definition.as_deref(), &open.row);
+        let end = match end {
+            Some(StepEnd::Cleared) if !safe => {
+                let reason = ErrorCode::WriteUncertain.as_str().to_owned();
+                Some(StepEnd::ClearFailed(reason))
+            }
+            Some(StepEnd::ClearAgain(reason) | StepEnd::ClearUnanswered(reason)) if !safe => {
+                Some(StepEnd::ClearFailed(reason))
+            }
+            end => end,
+        };
         match end {
             Some(StepEnd::Stored | StepEnd::HubLost) => {}
             // Not again at once.
@@ -681,7 +702,7 @@ impl Engine {
                     return;
                 }
             }
-            Some(StepEnd::ClearAgain(reason)) => {
+            Some(StepEnd::ClearAgain(reason) | StepEnd::ClearUnanswered(reason)) => {
                 let wait = CLEAR_AGAIN[open.clears.min(CLEAR_AGAIN.len() - 1)];
                 open.clears += 1;
                 open.wait = Some(Instant::now() + wait);
@@ -779,8 +800,7 @@ impl StepTask {
     /// Steps 4 and 5 of §4.9. It is cleared only when a write of 0 was
     /// accepted. One the Hub answered as uncertain has ended in the Hub, and
     /// goes before the next. One without an answer may still be on its way
-    /// and clear the next answer, whatever is accepted after it: 0 is written
-    /// again only where that does no harm.
+    /// and clear the next answer, whatever is accepted after it.
     async fn clear(self, bit: Option<String>) -> StepEnd {
         if let Some(bit) = bit {
             // Once per attempt: one after a restart or a retry is another.
@@ -791,12 +811,8 @@ impl StepTask {
             match written {
                 Ok(()) => {}
                 Err(Unwritten::Unsent(_)) if self.hub_lost() => return StepEnd::HubLost,
-                Err(Unwritten::Unanswered(reason)) if !self.asks_again_safely() => {
-                    return StepEnd::ClearFailed(reason);
-                }
-                Err(Unwritten::Unknown(reason) | Unwritten::Unanswered(reason)) => {
-                    return StepEnd::ClearAgain(reason);
-                }
+                Err(Unwritten::Unanswered(reason)) => return StepEnd::ClearUnanswered(reason),
+                Err(Unwritten::Unknown(reason)) => return StepEnd::ClearAgain(reason),
                 Err(Unwritten::Unsent(reason) | Unwritten::Rejected(reason)) => {
                     return if NOT_REACHED.contains(&reason.as_str()) {
                         StepEnd::ClearAgain(reason)
@@ -823,13 +839,6 @@ impl StepTask {
             }
             tokio::time::sleep(CLEAR_READ_AGAIN).await;
         }
-    }
-
-    /// Whether the PLC may ask for the same again when it missed the answer: a
-    /// batch already kept is only answered again, another action runs twice.
-    fn asks_again_safely(&self) -> bool {
-        let automation = self.origin.find(&self.row.automation_id);
-        automation.is_some_and(|a| matches!(a.action, Action::BatchRecord { .. }))
     }
 
     /// Whether `done` or `ng` is on now; `None` unless both are read with a
@@ -909,6 +918,18 @@ const NOT_REACHED: [&str; 4] = [
     "hub_unavailable",
     "section_timeout",
 ];
+
+/// Whether the PLC may ask for the same again when it missed an answer to the
+/// next request: a batch already kept is only answered again, another action
+/// runs twice. Of what takes that request now, not of what ran.
+fn asks_again_safely(now: Option<&Definition>, row: &OpenExecution) -> bool {
+    now.is_some_and(|now| {
+        now.automations.iter().any(|a| {
+            a.handshake_tags().as_ref() == Some(&row.tags)
+                && matches!(a.action, Action::BatchRecord { .. })
+        })
+    })
+}
 
 /// A write that was not accepted, with the reason.
 enum Unwritten {
