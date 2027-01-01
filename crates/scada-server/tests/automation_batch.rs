@@ -63,6 +63,12 @@ struct Plant {
     late: Arc<Mutex<usize>>,
     /// The writes that do not reach the PLC either, each once.
     lost: Arc<Mutex<Vec<&'static str>>>,
+    /// The bit that is on again whatever 0 is accepted.
+    stuck: Arc<Mutex<Option<&'static str>>>,
+    /// The bits written as ones left on.
+    left: Arc<Mutex<Vec<String>>>,
+    /// Holds the next write to the PLC.
+    slow: Arc<Mutex<Option<Arc<Semaphore>>>>,
 }
 
 fn good(tag: &str) -> ReadValue {
@@ -110,6 +116,9 @@ impl Plant {
             connect: Arc::default(),
             late: Arc::default(),
             lost: Arc::default(),
+            stuck: Arc::default(),
+            slow: Arc::default(),
+            left: Arc::default(),
         };
         plant.read_as(|_, _, tags| all_good(tags));
         for bit in ["REQ", "DONE", "NG"] {
@@ -215,6 +224,9 @@ impl HubWriter for Plant {
             WriteValue::Text(_) => panic!("no automation writes a text"),
         };
         let written = format!("{}={v}", write.target);
+        if write.correlation_id.contains(":left-") {
+            self.left.lock().unwrap().push(write.target.clone());
+        }
         let mut lost = self.lost.lock().unwrap();
         let is_lost = lost.iter().position(|lost| *lost == written);
         let is_lost = is_lost.map(|at| lost.remove(at)).is_some();
@@ -230,8 +242,16 @@ impl HubWriter for Plant {
                 }
             });
         }
-        self.put(&write.target, v);
-        Box::pin(async { HubAnswer::Accepted { audit_id: None } })
+        if *self.stuck.lock().unwrap() != Some(write.target.as_str()) {
+            self.put(&write.target, v);
+        }
+        let slow = self.slow.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some(slow) = slow {
+                slow.acquire().await.unwrap().forget();
+            }
+            HubAnswer::Accepted { audit_id: None }
+        })
     }
 }
 
@@ -2067,4 +2087,319 @@ fn put_off_once(core: ServerCore, profile: &TempProfile, plant: &Plant, done_id:
     let sql =
         format!("UPDATE executions SET result_write = 'unsent', put_off = 1, done_id = {done_id}");
     db.execute(&sql, []).unwrap();
+}
+
+async fn seconds(seconds: u64) {
+    tokio::time::sleep(Duration::from_secs(seconds)).await;
+}
+
+/// A bit that comes after its clean-up is cleared once it was on for ten
+/// seconds, so that the PLC may ask again; `doneId` is left.
+#[tokio::test(start_paused = true)]
+async fn a_bit_left_on_is_cleared_without_a_user() {
+    for bit in ["DONE", "NG"] {
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        let core = running_with_done_id(&plant, &profile).await;
+        assert_eq!(plant.ask(7).await, ["DONE_ID=7", "DONE=1"]);
+        plant.set(bit, 1.0).await;
+        seconds(9).await;
+        assert!(plant.writes().is_empty(), "{bit}");
+        seconds(2).await;
+        assert_eq!(plant.writes(), [format!("{bit}=0")]);
+        seconds(60).await;
+        assert!(plant.writes().is_empty(), "{bit}");
+        assert_eq!(plant.reader.script().read_values["DONE_ID"], 7.0);
+        assert_eq!(plant.ask(8).await, ["DONE_ID=8", "DONE=1"], "{bit}");
+
+        // Also by the next server.
+        core.stop();
+        plant.put(bit, 1.0);
+        let _core = plant.start(&profile);
+        seconds(20).await;
+        assert_eq!(plant.writes(), [format!("{bit}=0")]);
+    }
+}
+
+/// Only for ten seconds on end, with good values, and while no request is on.
+#[tokio::test(start_paused = true)]
+async fn a_bit_is_not_cleared_before_it_is_known_to_be_left() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = running_with_done_id(&plant, &profile).await;
+    // It goes off in between.
+    plant.set("DONE", 1.0).await;
+    seconds(6).await;
+    plant.set("DONE", 0.0).await;
+    plant.set("DONE", 1.0).await;
+    seconds(6).await;
+    // Its value is not good in between.
+    plant.reader.set_bad("DONE", true);
+    plant.set("DONE", 1.0).await;
+    seconds(20).await;
+    plant.reader.set_bad("DONE", false);
+    plant.set("DONE", 1.0).await;
+    seconds(6).await;
+    assert!(plant.writes().is_empty());
+    // A PLC that does not wait for it to be off: the result stays as long as
+    // the request is on.
+    plant.lot(7);
+    plant.set("REQ", 1.0).await;
+    seconds(20).await;
+    assert_eq!(plant.writes(), ["DONE_ID=7", "DONE=1"]);
+    plant.set("REQ", 0.0).await;
+    assert_eq!(plant.writes(), ["DONE=0"]);
+    assert_eq!(state(&core), None);
+}
+
+/// A PLC that does not compare the number could take a batch for done that is
+/// not: a user is to see the bit.
+#[tokio::test(start_paused = true)]
+async fn without_done_id_a_bit_left_on_stays() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let _core = plant.running(&profile).await;
+    plant.set("DONE", 1.0).await;
+    plant.set("NG", 1.0).await;
+    seconds(600).await;
+    assert!(plant.writes().is_empty());
+}
+
+/// What the Hub has at other addresses by now may be the PLC's own.
+#[tokio::test(start_paused = true)]
+async fn a_bit_the_hub_has_elsewhere_is_not_cleared() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = running_with_done_id(&plant, &profile).await;
+    plant.lot(7);
+    plant.set("REQ", 1.0).await;
+    assert_eq!(plant.writes(), ["DONE_ID=7", "DONE=1"]);
+    change_tag(&plant, "NG", |t| t.address = "M500".into());
+    plant.set("NG", 1.0).await;
+    // Nor in the clean-up of a request, which a user is to see.
+    plant.set("REQ", 0.0).await;
+    assert_eq!(plant.writes(), ["DONE=0"]);
+    let row = core.open_automation_executions().unwrap().pop().unwrap();
+    assert_eq!(row.state, ExecutionState::ClearFailed);
+    assert_eq!(row.reason.as_deref(), Some(BATCH_TAG_MOVED));
+
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let _core = running_with_done_id(&plant, &profile).await;
+    change_tag(&plant, "NG", |t| t.address = "M500".into());
+    plant.set("NG", 1.0).await;
+    seconds(600).await;
+    assert!(plant.writes().is_empty());
+}
+
+/// One that stays on is cleared again, less and less often.
+#[tokio::test(start_paused = true)]
+async fn a_bit_that_stays_on_is_cleared_again_after_longer_waits() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let _core = running_with_done_id(&plant, &profile).await;
+    plant.stuck.lock().unwrap().replace("DONE");
+    plant.set("DONE", 1.0).await;
+    for wait in [10, 30, 60, 300, 300] {
+        seconds(wait - 1).await;
+        assert!(plant.writes().is_empty(), "{wait}");
+        seconds(1).await;
+        settle().await;
+        assert_eq!(plant.writes(), ["DONE=0"], "{wait}");
+    }
+}
+
+/// The clean-up of a request also clears the bit it did not set, and goes on
+/// without a user while one stays on.
+#[tokio::test(start_paused = true)]
+async fn the_clean_up_clears_both_bits() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = running_with_done_id(&plant, &profile).await;
+    plant.lot(7);
+    plant.set("REQ", 1.0).await;
+    plant.set("NG", 1.0).await;
+    assert_eq!(plant.writes(), ["DONE_ID=7", "DONE=1"]);
+    plant.set("REQ", 0.0).await;
+    assert_eq!(plant.writes(), ["DONE=0", "NG=0"]);
+    assert_eq!(state(&core), None);
+
+    // The result was not given, and a late one is on.
+    plant.lost.lock().unwrap().push("DONE_ID=8");
+    plant.lot(8);
+    plant.set("REQ", 1.0).await;
+    plant.set("DONE", 1.0).await;
+    plant.writes();
+    plant.set("REQ", 0.0).await;
+    settle().await;
+    assert_eq!(plant.reader.script().read_values["DONE"], 0.0);
+    assert_eq!(state(&core), None);
+
+    // The late one comes while its own 0 is read back.
+    plant.writes();
+    plant.lot(9);
+    plant.set("REQ", 1.0).await;
+    assert_eq!(plant.writes(), ["DONE_ID=9", "DONE=1"]);
+    plant.stuck.lock().unwrap().replace("DONE");
+    plant.set("REQ", 0.0).await;
+    seconds(12).await;
+    assert_eq!(state(&core), Some(ExecutionState::Clearing));
+    *plant.stuck.lock().unwrap() = None;
+    seconds(20).await;
+    assert_eq!(state(&core), None);
+    assert_eq!(plant.reader.script().read_values["DONE"], 0.0);
+}
+
+/// The Hub gets the tag elsewhere between two attempts of a clean-up: the next
+/// 0 is not sent there.
+#[tokio::test(start_paused = true)]
+async fn a_clean_up_is_not_tried_again_where_the_hub_has_the_bit_now() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = running_with_done_id(&plant, &profile).await;
+    plant.lot(7);
+    plant.set("REQ", 1.0).await;
+    plant.writes();
+    plant.stuck.lock().unwrap().replace("DONE");
+    plant.set("REQ", 0.0).await;
+    seconds(12).await;
+    assert_eq!(plant.writes(), ["DONE=0"]);
+    assert_eq!(state(&core), Some(ExecutionState::Clearing));
+    change_tag(&plant, "DONE", |t| t.address = "M500".into());
+    seconds(60).await;
+    assert!(plant.writes().is_empty());
+    let row = core.open_automation_executions().unwrap().pop().unwrap();
+    assert_eq!(row.state, ExecutionState::ClearFailed);
+    assert_eq!(row.reason.as_deref(), Some(BATCH_TAG_MOVED));
+    assert!(!row.clear_unsure);
+}
+
+/// Each bit has its own ten seconds, whatever the other does.
+#[tokio::test(start_paused = true)]
+async fn a_bit_left_on_does_not_wait_for_the_other() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let _core = running_with_done_id(&plant, &profile).await;
+    plant.set("DONE", 1.0).await;
+    for at in 0..4 {
+        plant.set("NG", f64::from(1 - at % 2)).await;
+        seconds(3).await;
+    }
+    assert_eq!(plant.writes(), ["DONE=0"]);
+    plant.set("NG", 1.0).await;
+    seconds(11).await;
+    assert_eq!(plant.writes(), ["NG=0"]);
+}
+
+/// Nothing is written where the Hub has the signal now: neither the first 0
+/// after a result, nor the failure of a request.
+#[tokio::test(start_paused = true)]
+async fn no_signal_is_written_where_the_hub_has_it_now() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = running_with_done_id(&plant, &profile).await;
+    plant.lot(7);
+    plant.set("REQ", 1.0).await;
+    assert_eq!(plant.writes(), ["DONE_ID=7", "DONE=1"]);
+    change_tag(&plant, "DONE", |t| t.address = "M500".into());
+    plant.set("REQ", 0.0).await;
+    seconds(60).await;
+    assert!(plant.writes().is_empty());
+    assert_eq!(state(&core), Some(ExecutionState::ClearFailed));
+
+    for tag in ["NG", "ERR"] {
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        let core = running_with_done_id(&plant, &profile).await;
+        change_tag(&plant, tag, |t| t.address = "M500".into());
+        plant.set("REQ", 1.0).await;
+        assert!(plant.writes().is_empty(), "{tag}");
+        let row = core.open_automation_executions().unwrap().pop().unwrap();
+        assert_eq!(row.result_write, Some(ResultWrite::Rejected), "{tag}");
+        plant.set("REQ", 0.0).await;
+        assert!(plant.writes().is_empty(), "{tag}");
+        assert_eq!(state(&core), None, "{tag}");
+    }
+}
+
+/// What changes while a 0 waits for its turn ends that attempt, also when all
+/// is as before by then: the ten seconds are counted anew.
+#[tokio::test(start_paused = true)]
+async fn a_waiting_clear_of_a_bit_left_on_is_given_up_for_good() {
+    for change in ["nothing", "off", "bad", "request", "applied", "moved"] {
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        let core = running_with_done_id(&plant, &profile).await;
+        plant.set("DONE", 1.0).await;
+        plant.set("NG", 1.0).await;
+        // The 0 of `done` is with the Hub, and that of `ng` waits for it.
+        let slow = Arc::new(Semaphore::new(0));
+        *plant.slow.lock().unwrap() = Some(Arc::clone(&slow));
+        seconds(11).await;
+        assert_eq!(plant.writes(), ["DONE=0"], "{change}");
+        match change {
+            "nothing" => {}
+            "off" => {
+                plant.set("NG", 0.0).await;
+                plant.set("NG", 1.0).await;
+            }
+            "bad" => {
+                plant.reader.set_bad("NG", true);
+                plant.set("NG", 1.0).await;
+                plant.reader.set_bad("NG", false);
+                plant.set("NG", 1.0).await;
+            }
+            "request" => {
+                plant.set("REQ", 1.0).await;
+                plant.set("REQ", 0.0).await;
+            }
+            "applied" => {
+                core.apply_automations(&with_done_id().to_string(), "sha256:2", "管理者")
+                    .await
+                    .unwrap();
+            }
+            _ => change_tag(&plant, "NG", |t| t.address = "M500".into()),
+        }
+        slow.add_permits(1);
+        seconds(2).await;
+        let sent = plant.writes();
+        if change == "nothing" {
+            assert_eq!(sent, ["NG=0"]);
+            continue;
+        }
+        if change == "request" {
+            // Its own clean-up clears both.
+            assert_eq!(*plant.left.lock().unwrap(), ["DONE"]);
+            continue;
+        }
+        assert!(sent.is_empty(), "{change}");
+        seconds(12).await;
+        let again: &[&str] = if change == "moved" { &[] } else { &["NG=0"] };
+        assert_eq!(plant.writes(), again, "{change}");
+    }
+}
+
+/// The Hub gets the second signal elsewhere while the first is with it: the
+/// second is not sent, and the PLC asks again.
+#[tokio::test(start_paused = true)]
+async fn the_second_signal_of_a_result_is_not_sent_where_the_hub_has_it_now() {
+    for (lot, first, second, moved) in [
+        (7, "DONE_ID=7", "DONE=1", "DONE"),
+        // The number the PLC compares with.
+        (7, "DONE_ID=7", "DONE=1", "LOT"),
+        (0, "ERR=2", "NG=1", "NG"),
+    ] {
+        for moves in [true, false] {
+            let (profile, plant) = (TempProfile::new(), Plant::new());
+            let core = running_with_done_id(&plant, &profile).await;
+            let slow = Arc::new(Semaphore::new(0));
+            *plant.slow.lock().unwrap() = Some(Arc::clone(&slow));
+            plant.lot(lot);
+            plant.set("REQ", 1.0).await;
+            assert_eq!(plant.writes(), [first], "{moved}");
+            if moves {
+                change_tag(&plant, moved, |t| t.address = "M500".into());
+            }
+            slow.add_permits(1);
+            settle().await;
+            let row = core.open_automation_executions().unwrap().pop().unwrap();
+            if moves {
+                assert!(plant.writes().is_empty(), "{moved}");
+                assert_eq!(row.result_write, Some(ResultWrite::Rejected), "{moved}");
+                assert_eq!(row.reason.as_deref(), Some(BATCH_TAG_MOVED), "{moved}");
+            } else {
+                assert_eq!(plant.writes(), [second], "{moved}");
+            }
+            plant.set("REQ", 0.0).await;
+            assert_eq!(state(&core), None, "{moved}");
+        }
+    }
 }

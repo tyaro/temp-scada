@@ -545,7 +545,7 @@ async fn the_ledger_keeps_what_is_sent() {
         record_name: "line_a".into(),
         batch_id: fit(BatchType::Int64, "i64"),
         values: columns.map(|(fit, _)| fit).into(),
-        done_id: None,
+        places: None,
     };
     let id = BatchId::Int(42);
     let request = target.request("run-1", &id, 1, &values).unwrap();

@@ -329,7 +329,7 @@ const reasonTexts: Record<string, string> = {
   // バッチ記録（設計 §4.5）
   batch_id_changed: "読んでいる間にバッチの識別が変わった",
   batch_tag_moved:
-    "バッチの識別か済んだ番号のタグの設定が、Hub で適用したときから変わった。適用し直しが要る",
+    "バッチの識別か、要求・応答のタグの設定が、Hub で適用したときから変わった。適用し直しが要る",
   batch_id_zero: "バッチの識別が 0（済んだ番号を返す処理では使えない）",
   batch_id_not_exact: "バッチの識別が整数でないか、正確に読めない大きさ",
   batch_value_not_fit: "DB の列に入らない値がある",

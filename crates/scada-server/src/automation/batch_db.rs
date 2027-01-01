@@ -21,7 +21,7 @@ use serde_json::Value;
 use super::batch::{id_of, BatchEntry, BatchId, BatchValue, SentValue, MAX_EXACT};
 use super::dataset::{DatasetReader, DatasetRows};
 use super::definition::{Action, Automation, BatchColumn};
-use super::done_id::DoneIdPlaces;
+use super::done_id::TagPlaces;
 use super::ledger::batches::{Answered, BatchRow};
 use crate::error::ErrorCode;
 use crate::relay::{same_hub_id, WriteValue};
@@ -213,9 +213,9 @@ pub struct BatchTarget {
     pub batch_id: BatchFit,
     /// In the definition's order.
     pub values: Vec<BatchFit>,
-    /// Where the PLC's number and `doneId` are, if it has one.
+    /// Of one with a `doneId`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub done_id: Option<DoneIdPlaces>,
+    pub places: Option<TagPlaces>,
 }
 
 /// A column and the type of the tag that fills it.
@@ -486,7 +486,7 @@ impl BatchTarget {
             record_name: schema.record_name.clone(),
             batch_id: id,
             values,
-            done_id: None,
+            places: None,
         })
     }
 

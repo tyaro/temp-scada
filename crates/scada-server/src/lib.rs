@@ -54,7 +54,7 @@ pub use automation::dataset::{
     DatasetArgument, DatasetCursor, DatasetError, DatasetExport, DatasetExported, DatasetFilter,
     DatasetList, DatasetPage, DatasetQuery, DatasetReader, DatasetRows, Datasets,
 };
-pub use automation::done_id::{DoneIdPlaces, TagPlace, BATCH_TAG_MOVED};
+pub use automation::done_id::{TagPlace, TagPlaces, BATCH_TAG_MOVED};
 pub use automation::engine::handshake::{CLEAR_NOT_READ, CLEAR_STILL_ON};
 pub use automation::engine::{
     ExecutionLease, NOT_EXECUTING, RUN_OVERLAPPED, SOURCE_NOT_GOOD, UNSUPPORTED_ACTION,
