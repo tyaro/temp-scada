@@ -6,7 +6,7 @@
 
 ## Hub 登録用 CSV を Hub の版で分ける（2027-01-01）
 
-alpha.13 の次の Hub は、書込みの可否をグループごとに決め、タグの CSV の `writable` の列を断る。割付の一覧表で取り込む Hub の版を選べるようにし、次の版では、グループごとに書込みの許可をどうするかを表で出す（[設計](../design/equipment/equipment-register-design.md)）。次の版の Hub での取込みは、まだ試していない。
+alpha.13 の次の Hub は、書込みの可否をグループごとに決め、タグの CSV の `writable` の列を断る。割付の一覧表で取り込む Hub の版を選べるようにし、次の版では、グループごとに、割付に要る書込みの許可と、取り込む前に Hub で確かめることを出す（[設計](../design/equipment/equipment-register-design.md)）。次の版の Hub での取込みは、まだ試していない。
 
 ## バッチ記録の一覧と CSV の画面（S10b B5b、2026-12-31）
 

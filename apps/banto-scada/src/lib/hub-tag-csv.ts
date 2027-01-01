@@ -108,7 +108,11 @@ export interface HubTagCsvSkip {
   externalName: string;
   reason: string;
 }
-/** A Hub group that gets new tags, with the Project's names in it. */
+/**
+ * A Hub group that gets new tags. The counts are what this Project knows: the
+ * names assigned to equipment slots, and the tag list. They never prove that
+ * nobody else uses the group.
+ */
 export interface HubTagCsvGroup {
   connection: string;
   group: string;
@@ -116,6 +120,12 @@ export interface HubTagCsvGroup {
   write: number;
   /** Names only read: writable by other clients once the group permits it. */
   read: number;
+  /**
+   * Other tags of the group in the tag list, assigned to no slot; null without
+   * a list. With `known`, the list has the group: it is in the Hub already.
+   */
+  others: number | null;
+  known: boolean;
 }
 export interface HubTagCsvExport {
   csv: string;
@@ -206,6 +216,8 @@ export function hubTagCsv(
       group,
       write: 0,
       read: 0,
+      others: index ? 0 : null,
+      known: false,
     });
     const first = list[0];
     const types = new Set(list.map((use) => hubDataType(use.type)));
@@ -244,6 +256,14 @@ export function hubTagCsv(
     const row = groups.get(`${split.parts[0]}.${split.parts[1]}`);
     if (row) row[write ? "write" : "read"] += 1;
   }
+  for (const name of index?.keys() ?? []) {
+    const split = splitHubName(name);
+    if ("reason" in split) continue;
+    const row = groups.get(`${split.parts[0]}.${split.parts[1]}`);
+    if (!row) continue;
+    row.known = true;
+    if (!written.has(name)) row.others = (row.others ?? 0) + 1;
+  }
   return {
     csv: serializeHubCsv(rows),
     rows: uses.size,
@@ -255,9 +275,68 @@ export function hubTagCsv(
   };
 }
 
-/** Default file name; characters a file system rejects become `_`. */
-export function hubTagCsvFileName(projectName: string) {
+/** What to settle in the Hub before the import; the CSV cannot carry it. */
+export const HUB_GROUP_STEPS = [
+  "この Hub では、書込みの可否を CSV でなくグループごとに決めます。許可したグループでは、読むだけのつもりのタグも、ほかのアプリから書けるようになります。",
+  "下の件数は、この Project の機器の割付とタグ一覧から数えたものです。グループの全部のタグや、ほかのアプリの使い方は分かりません。",
+  "新しいグループは「許可」から始まります。読むだけのグループなら、タグを取り込む前に許可を外します。",
+  "前からあるグループの許可を変える前に、今の許可、グループの全部のタグ、ほかに書いているアプリ、許可で新しく書けるようになるタグの一覧を Hub で確かめます。",
+  "書くタグと読むだけのタグが混ざるときや、前からあるグループの許可を変えられないときは、別のグループの名前に割り付け直してから書き出します（外部名が変わります）。",
+] as const;
+export const HUB_GROUP_COLUMNS = [
+  "接続",
+  "グループ",
+  "割付で書く",
+  "割付で読むだけ",
+  "一覧にあるほかのタグ",
+  "Hub のグループ",
+  "割付に要ること",
+] as const;
+/** One row of the guide. It tells what the assignments need, not what to set. */
+export function hubGroupCells(row: HubTagCsvGroup): string[] {
+  return [
+    row.connection,
+    row.group,
+    `${row.write}件`,
+    `${row.read}件`,
+    row.others === null ? "不明" : `${row.others}件`,
+    row.known
+      ? "前からある"
+      : row.others === null
+        ? "不明（Hub で確かめる）"
+        : "一覧に無い（Hub で確かめる）",
+    !row.write
+      ? "書込みの許可は要らない"
+      : row.read
+        ? "書くタグだけに許可が要る（混在）"
+        : "書込みの許可が要る",
+  ];
+}
+/** The guide as text, to hand over together with the CSV. */
+export function hubGroupText(
+  fileName: string,
+  groups: readonly HubTagCsvGroup[],
+) {
+  return [
+    `${fileName} を取り込む前に`,
+    ...HUB_GROUP_STEPS.map((step) => `- ${step}`),
+    "",
+    HUB_GROUP_COLUMNS.join("\t"),
+    ...groups.map((row) => hubGroupCells(row).join("\t")),
+    "",
+  ].join("\r\n");
+}
+
+/**
+ * Default file name; characters a file system rejects become `_`. The Hub
+ * version is in the name, as neither Hub takes the other's file.
+ */
+export function hubTagCsvFileName(
+  projectName: string,
+  format: HubTagCsvFormat,
+) {
   // eslint-disable-next-line no-control-regex
   const safe = projectName.replace(/[\\/:*?"<>|\u0000-\u001F]/g, "_").trim();
-  return `hub-tags-${safe || "project"}.csv`;
+  const suffix = format === "group" ? "-after-alpha13" : "";
+  return `hub-tags-${safe || "project"}${suffix}.csv`;
 }

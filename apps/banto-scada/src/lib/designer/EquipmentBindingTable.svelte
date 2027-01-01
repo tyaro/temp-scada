@@ -30,6 +30,7 @@
     type HubTagCsvGroup,
     type HubTagCsvSkip,
   } from "../hub-tag-csv";
+  import HubGroupGuide from "./HubGroupGuide.svelte";
   import {
     decodeIoCsv,
     guessIoCsvColumns,
@@ -218,12 +219,6 @@
   let hubFormat = $state<HubTagCsvFormat>("tag");
   /** Groups of the last Hub CSV, when the Hub permits writing by the group. */
   let hubGroups = $state<HubTagCsvGroup[]>([]);
-  function groupAdvice(row: HubTagCsvGroup) {
-    if (!row.write) return "取り込む前に、書込みの許可を外す";
-    return row.read
-      ? "書くタグと読むだけのタグを、別のグループに分ける"
-      : "書込みを許可する";
-  }
   /** Exports saved bindings only, so unapplied cells must be applied first. */
   function exportHubCsv() {
     error = "";
@@ -255,7 +250,7 @@
     }
     downloadBlob(
       new Blob([result.csv], { type: "text/csv;charset=utf-8" }),
-      hubTagCsvFileName(project.manifest.name),
+      hubTagCsvFileName(project.manifest.name, hubFormat),
     );
     const fill = result.untyped
       ? `address 列と、dataType 列が空の${result.untyped}件（数値など）は dataType 列も埋めてから`
@@ -574,35 +569,16 @@
           </p>{/if}
       {/if}
       {#if hubGroups.length}
-        <p class:warn={hubGroups.some((row) => row.read)}>
+        <HubGroupGuide
+          groups={hubGroups}
+          fileName={hubTagCsvFileName(project.manifest.name, hubFormat)}
+        />
+      {:else if hubFormat === "group"}
+        <p class="warn">
           この Hub では、書込みの可否を CSV
-          でなくグループで決めます。新しいグループは「許可」から始まり、許可したグループでは、読むだけのタグもほかのアプリから書けます。取り込む前に、Hub
-          でグループの許可を下の表に合わせてください。グループを分けると外部名が変わるので、割付も直してください。
+          でなくグループごとに決めます。書き出すと、取り込む前に Hub
+          で確かめることをグループごとに示します。
         </p>
-        <div class="scroll skipped">
-          <table aria-label="グループの書込みの許可">
-            <thead
-              ><tr
-                ><th scope="col">接続</th><th scope="col">グループ</th><th
-                  scope="col">書くタグ</th
-                ><th scope="col">読むだけのタグ</th><th scope="col"
-                  >Hub ですること</th
-                ></tr
-              ></thead
-            >
-            <tbody>
-              {#each hubGroups as row (`${row.connection}.${row.group}`)}
-                <tr
-                  ><td>{row.connection}</td><td>{row.group}</td><td
-                    >{row.write}件</td
-                  ><td>{row.read}件</td><td class:warn={row.write && row.read}
-                    >{groupAdvice(row)}</td
-                  ></tr
-                >
-              {/each}
-            </tbody>
-          </table>
-        </div>
       {/if}
       {#if skipped.length}
         <div class="scroll skipped">
