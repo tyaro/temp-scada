@@ -1,6 +1,7 @@
 // The isolated parts of the acceptance of the batch records (S10b B6): a Hub
 // with its own profile, a PostgreSQL cluster of its own, and the SCADA server.
-// All listen on the loopback, under `BATCH_WORK`, and only they are stopped.
+// All listen on the loopback, in a new folder under `BATCH_WORK`, and only they
+// are stopped.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -17,6 +18,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { DONE, ERR, LOT, NG, Plc, REQ, VALUES } from "./plc.mjs";
 import { HubRelay, PgRelay } from "./relays.mjs";
+import { newFolder } from "./work.mjs";
 
 export { delay };
 const HERE = import.meta.dirname;
@@ -388,9 +390,7 @@ const own = (name, column, role, dataType, more) => ({
 export class Stack {
   /** `columns`: how many values a batch has. */
   constructor(name, columns = 20) {
-    Object.assign(this, { name, columns, dir: join(WORK, name) });
-    rmSync(this.dir, { recursive: true, force: true });
-    mkdirSync(this.dir, { recursive: true });
+    Object.assign(this, { name, columns, dir: newFolder(WORK, name) });
     this.profile = join(this.dir, "server");
     this.numbers = join(this.dir, "numbers.json");
   }
@@ -702,7 +702,11 @@ export async function accept(name, columns, test) {
       .stop()
       .catch((error) => ok("the parts ended", false, String(error)));
     const failed = results.filter((result) => !result.ok).length;
-    writeFileSync(join(WORK, `${name}.json`), JSON.stringify(results, null, 1));
+    writeFileSync(
+      join(stack.dir, "results.json"),
+      JSON.stringify(results, null, 1),
+    );
+    console.log(`置き場: ${stack.dir}`);
     console.log(
       `${name}: ${results.length} 項目, NG ${failed}, ${Math.round((Date.now() - from) / 1000)} 秒`,
     );
