@@ -1,6 +1,7 @@
 // A PLC that goes on asking while the server, the Hub, PostgreSQL and the
 // connections between them end at any moment. What was told `done` is in the
-// database once, as it was. `BATCH_CHAOS_SECONDS` for a longer run.
+// database once, as it was. `BATCH_CHAOS_SECONDS` for a longer run. With
+// `BATCH_DONE_ID=1`, writes to the PLC arrive late too, out of their order.
 import { accept, delay, ok, same, until } from "./lib.mjs";
 
 const SECONDS = Number(process.env.BATCH_CHAOS_SECONDS ?? 60);
@@ -41,6 +42,7 @@ await accept("chaos", 20, async (s) => {
     }
   })();
   const broken = {};
+  let arrived = 0;
   const breaks = {
     // At any moment of a request: every one takes about a second.
     server: async () => {
@@ -59,6 +61,14 @@ await accept("chaos", 20, async (s) => {
     answer: async () => void s.relay.lose++,
     commit: async () => void s.pgRelay.loseCommits++,
     cut: async () => s.pgRelay.cut(),
+    // The next write of an answer, whichever: 3 to 30 s late.
+    late: async () => {
+      s.plc.holdBack(() => true);
+      setTimeout(
+        () => (arrived += s.plc.late()),
+        3000 + Math.random() * 27_000,
+      );
+    },
   };
   const kinds = [
     "server",
@@ -70,6 +80,7 @@ await accept("chaos", 20, async (s) => {
     "answer",
     "commit",
     "cut",
+    ...(s.doneId ? ["late", "late", "late", "late"] : []),
   ];
   for (
     const end = Date.now() + SECONDS * 1000;
@@ -82,6 +93,8 @@ await accept("chaos", 20, async (s) => {
   }
   s.relay.lose = 0;
   s.pgRelay.loseCommits = 0;
+  s.plc.holdBack(null);
+  arrived += s.plc.late();
   last = true;
   await plc;
   going = false;
@@ -89,7 +102,7 @@ await accept("chaos", 20, async (s) => {
   ok(
     `${SECONDS} 秒の間、どこを落としても、PLC は done まで進む`,
     lots.length > 5,
-    { lots: lots.length, broken, tries },
+    { lots: lots.length, broken, arrived, stale: s.plc.stale, tries },
   );
   const empty = async () =>
     (await s.queue().catch(() => null))?.lines.every((l) => !l.waiting);

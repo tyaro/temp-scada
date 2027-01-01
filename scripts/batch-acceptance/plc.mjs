@@ -15,6 +15,8 @@ export const DONE = 101;
 export const NG = 102;
 export const ERR = 900;
 export const LOT = 902;
+/** The number SCADA is done with (`doneId`): 32 bits, as the lot. */
+export const DONE_ID = 904;
 export const VALUES = 1000;
 
 export class Plc {
@@ -22,6 +24,15 @@ export class Plc {
   words = new Map();
   /** Every write of a bit by the SCADA: [address, on, when]. */
   written = [];
+  /** The ladder compares `doneId` with its own number, as the sheet says. */
+  compares = false;
+  idAt = DONE_ID;
+  /** Writes that are on their way still: see `holdBack`. */
+  kept = [];
+  /** `done` was on while `doneId` was of another batch: how many requests. */
+  stale = 0;
+  /** Commands that wrote one half of the 32 bits of `doneId` only. */
+  halves = 0;
 
   async start() {
     this.sockets = new Set();
@@ -54,12 +65,36 @@ export class Plc {
     this.words.set(address + 1, (value >>> 16) & 0xffff);
   }
 
+  /** The 32 bits at `address`. */
+  long(address) {
+    return this.word(address) | (this.word(address + 1) << 16);
+  }
+
+  /**
+   * The next write for which `which(device, address, value)` is true does not
+   * arrive, and is not answered: the Hub runs out of time. `late` delivers it,
+   * after whatever was written since. `device` is "M" or "D".
+   */
+  holdBack(which) {
+    this.keeps = which;
+  }
+
+  /** What was held back arrives now. How many writes. */
+  late() {
+    const writes = this.kept.splice(0);
+    const { silent } = this;
+    for (const write of writes) write();
+    this.silent = silent;
+    return writes.length;
+  }
+
   times(address) {
     return this.written.filter(([at, on]) => at === address && on).length;
   }
 
   /** Puts the batch and raises the request: the values first. */
   raise(lot, values) {
+    this.lot = lot;
     this.i32(LOT, lot);
     values.forEach((value, i) => this.words.set(VALUES + i, value & 0xffff));
     this.bits.set(REQ, true);
@@ -67,7 +102,17 @@ export class Plc {
 
   /** `done`, `ng <errorCode>`, or nothing within the time. */
   async answer(ms) {
+    let stale = false;
     for (const end = Date.now() + ms; Date.now() < end; await delay(5)) {
+      if (this.compares) {
+        // Only all three together: `done`, no `ng`, and its own number.
+        if (this.bit(NG)) return `ng ${this.word(ERR)}`;
+        if (!this.bit(DONE)) continue;
+        if (this.long(this.idAt) === this.lot) return "done";
+        if (!stale) this.stale++;
+        stale = true;
+        continue;
+      }
       if (this.bit(DONE)) return "done";
       if (this.bit(NG)) return `ng ${this.word(ERR)}`;
     }
@@ -132,12 +177,13 @@ export class Plc {
       const [[kind, start], count] = [device(0), body.readUInt16LE(field)];
       if (kind !== (inBits ? M : D)) return [WRONG_COMMAND, Buffer.alloc(0)];
       if (code === 0x0401) return [OK, this.#read(inBits, start, count)];
-      const data = body.subarray(field + 2);
-      for (let i = 0; i < count; i++) {
-        if (inBits)
-          this.#put(start + i, ((data[i >> 1] >> (i % 2 ? 0 : 4)) & 1) === 1);
-        else this.words.set(start + i, data.readUInt16LE(i * 2));
-      }
+      const data = Buffer.from(body.subarray(field + 2));
+      const writes = Array.from({ length: count }, (_, i) =>
+        inBits
+          ? ["M", start + i, ((data[i >> 1] >> (i % 2 ? 0 : 4)) & 1) === 1]
+          : ["D", start + i, data.readUInt16LE(i * 2)],
+      );
+      this.#write(writes);
       return [OK, Buffer.alloc(0)];
     }
     if (code === 0x0403 && !inBits) {
@@ -152,13 +198,15 @@ export class Plc {
       return [OK, words];
     }
     if (code === 0x1402 && inBits) {
+      const writes = [];
       for (
         let i = 0, at = 1;
         i < body[0];
         i++, at += field + (field === 6 ? 2 : 1)
       ) {
-        this.#put(device(at)[1], body[at + field] === 1);
+        writes.push(["M", device(at)[1], body[at + field] === 1]);
       }
+      this.#write(writes);
       return [OK, Buffer.alloc(0)];
     }
     return [WRONG_COMMAND, Buffer.alloc(0)];
@@ -179,6 +227,27 @@ export class Plc {
       else if (this.bit(start + i)) out[i >> 1] |= i % 2 ? 1 : 16;
     }
     return out;
+  }
+
+  /** One command of the Hub: all of it, or none of it yet. */
+  #write(writes) {
+    const arrive = () => {
+      const ids = writes.filter(
+        ([device, at]) => device === "D" && (at | 1) === (this.idAt | 1),
+      );
+      if (ids.length === 1) this.halves++;
+      for (const [device, at, value] of writes) {
+        if (device === "M") this.#put(at, value);
+        else this.words.set(at, value);
+      }
+      // As `onWrite`, when `doneId` is there.
+      if (ids.length && this.onId?.()) this.silent = true;
+    };
+    if (this.keeps && writes.some((write) => this.keeps(...write))) {
+      this.keeps = null;
+      this.silent = true;
+      this.kept.push(arrive);
+    } else arrive();
   }
 
   #put(address, on) {
