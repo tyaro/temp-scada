@@ -230,6 +230,10 @@ pub struct OpenExecution {
     /// How often the result was put off before it was sent.
     #[serde(default)]
     pub put_off: u32,
+    /// A write of 0 was begun whose result is not known: it may reach the PLC
+    /// after a later one.
+    #[serde(skip)]
+    pub clear_unsure: bool,
     /// Of a batch record that was kept (§4.5): whether it may have been sent.
     /// `false`: certainly not recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -643,6 +647,7 @@ impl Ledger {
             request_lost_at_ms: None,
             code_accepted: false,
             put_off: 0,
+            clear_unsure: false,
             batch_sent: None,
         })
     }
@@ -845,6 +850,29 @@ impl Ledger {
             None,
             None,
         )
+    }
+
+    /// A write of 0 begins (§4.9), its result is known, or a user who retries
+    /// the clean-up answers for the ones before. Only in `clearing`.
+    pub(crate) fn set_clear_unsure(
+        &self,
+        request: &str,
+        run_id: &str,
+        unsure: bool,
+    ) -> Result<(), ServerError> {
+        let changed = self
+            .conn()?
+            .execute(
+                "UPDATE executions SET clear_unsure = ?1 \
+                 WHERE request_tag = ?2 AND run_id = ?3 AND state = 'clearing'",
+                params![unsure, request, run_id],
+            )
+            .map_err(|e| record_failed(&e))?;
+        if changed == 1 {
+            Ok(())
+        } else {
+            Err(wrong_state(request))
+        }
     }
 
     /// Why the clean-up is tried again; it stays `clearing`.
@@ -1207,8 +1235,8 @@ impl Ledger {
 const EXECUTION_COLUMNS: &str = "SELECT request_tag, run_id, automation_id, automation_name, \
     revision, hub_id, done_tag, ng_tag, error_code_tag, state, result_write, started_at_ms, \
     updated_at_ms, reason, request_late_at_ms, request_fell_at_ms, code_accepted, put_off, request_lost_at_ms, \
-    (SELECT sent_at_ms IS NOT NULL FROM batches WHERE batches.run_id = executions.run_id) \
-    FROM executions";
+    (SELECT sent_at_ms IS NOT NULL FROM batches WHERE batches.run_id = executions.run_id), \
+    clear_unsure FROM executions";
 
 fn execution_of(row: &Row<'_>) -> rusqlite::Result<Result<OpenExecution, ServerError>> {
     let state: String = row.get(9)?;
@@ -1242,6 +1270,7 @@ fn execution_of(row: &Row<'_>) -> rusqlite::Result<Result<OpenExecution, ServerE
         put_off: row.get(17)?,
         request_lost_at_ms: row.get::<_, Option<i64>>(18)?.map(unsigned),
         batch_sent: row.get(19)?,
+        clear_unsure: row.get(20)?,
     }))
 }
 
@@ -1477,6 +1506,7 @@ fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
         prune_failed(&error);
     }
     give_stop_ids(&conn).map_err(|e| record_failed(&e))?;
+    add_clear_unsure(&conn).map_err(|e| record_failed(&e))?;
     Ok(conn)
 }
 
@@ -1510,6 +1540,27 @@ fn give_stop_ids(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "UPDATE stopped SET stop_id = lower(hex(randomblob(16))) WHERE stop_id IS NULL;",
     )
+}
+
+/// Whether a write of 0 may be on its way, which a ledger made before did not
+/// keep: of what it was clearing, it may be.
+fn add_clear_unsure(conn: &Connection) -> rusqlite::Result<()> {
+    let name = "clear_unsure";
+    let known: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('executions') WHERE name = ?1)",
+        [name],
+        |row| row.get(0),
+    )?;
+    if known {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    add_column(&tx, "executions", name, "INTEGER NOT NULL DEFAULT 0")?;
+    tx.execute_batch(
+        "UPDATE executions SET clear_unsure = 1 WHERE state = 'clearing' \
+         AND result_write IN ('sending', 'accepted', 'unknown');",
+    )?;
+    tx.commit()
 }
 
 /// Finishes the runs a stopped server left `running`: what they wrote is
@@ -1675,7 +1726,8 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
              request_fell_at_ms INTEGER,
              request_lost_at_ms INTEGER,
              code_accepted INTEGER NOT NULL DEFAULT 0,
-             put_off INTEGER NOT NULL DEFAULT 0
+             put_off INTEGER NOT NULL DEFAULT 0,
+             clear_unsure INTEGER NOT NULL DEFAULT 0
          );
          CREATE TABLE runs (
              seq INTEGER PRIMARY KEY AUTOINCREMENT,

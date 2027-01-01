@@ -436,6 +436,7 @@ pub(crate) fn retry_cleanup(
         )));
     }
     ledger.set_clearing(request, run_id)?;
+    ledger.set_clear_unsure(request, run_id, false)?;
     side.wake();
     Ok(())
 }

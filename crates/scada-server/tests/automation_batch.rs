@@ -599,8 +599,10 @@ async fn a_late_clear_of_done_costs_no_batch() {
     *plant.late.lock().unwrap() = 1;
     assert_eq!(plant.ask(7).await, ["DONE=1"]);
     assert_eq!(state(&core), Some(ExecutionState::Clearing));
-    // Without a user.
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    // Without a user, also by the next server.
+    core.stop();
+    let core = plant.start(&profile);
+    resubscribed().await;
     assert_eq!(plant.writes(), ["DONE=0"]);
     assert_eq!(state(&core), None);
 

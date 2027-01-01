@@ -162,8 +162,6 @@ pub(super) struct Open {
     waiting: Option<Instant>,
     // The clean-ups in a row that are to be tried again.
     clears: usize,
-    // A write of 0 had no answer, and may still be on its way.
-    unanswered: bool,
 }
 
 /// How a task of the engine ended.
@@ -180,9 +178,6 @@ pub(super) enum StepEnd {
     /// Not known to be cleared, as the Hub or the PLC was not reached: 0 is
     /// written again after a wait.
     ClearAgain(String),
-    /// The same, but no answer came: that 0 may reach the PLC after a later
-    /// one and clear the next answer.
-    ClearUnanswered(String),
     /// The Hub was lost meanwhile: the clean-up goes on once it is back.
     HubLost,
 }
@@ -224,7 +219,6 @@ impl Open {
             wait: None,
             waiting: None,
             clears: 0,
-            unanswered: false,
         }
     }
 
@@ -543,7 +537,6 @@ impl Engine {
                 if row.state != open.row.state {
                     open.waiting = None;
                     open.clears = 0;
-                    open.unanswered = false;
                 }
                 open.row = row;
                 true
@@ -634,6 +627,16 @@ impl Engine {
             }
         };
         let task = self.step_task(open, link);
+        if bit.is_some() {
+            // Before it is sent: the next server must know of it.
+            let (run, ledger) = (&open.row.run_id, self.shared.automation.lock());
+            let stored = ledger.set_clear_unsure(request, run, true);
+            drop(ledger);
+            if let Err(error) = stored {
+                self.not_stored(request, &error);
+                return;
+            }
+        }
         self.spawn(request, task.clear(bit));
     }
 
@@ -657,18 +660,23 @@ impl Engine {
             return;
         };
         open.busy = false;
+        let cleared = matches!(end, Some(StepEnd::Cleared | StepEnd::ClearAgain(_)));
+        if cleared && !self.reload(request) {
+            return;
+        }
+        let Some(open) = self.open.get_mut(request) else {
+            return;
+        };
         // Looked at each time: a definition applied meanwhile is the one that
         // takes the next request.
-        open.unanswered |= matches!(end, Some(StepEnd::ClearUnanswered(_)));
-        let safe = !open.unanswered || asks_again_safely(self.definition.as_deref(), &open.row);
+        let safe =
+            !open.row.clear_unsure || asks_again_safely(self.definition.as_deref(), &open.row);
         let end = match end {
             Some(StepEnd::Cleared) if !safe => {
                 let reason = ErrorCode::WriteUncertain.as_str().to_owned();
                 Some(StepEnd::ClearFailed(reason))
             }
-            Some(StepEnd::ClearAgain(reason) | StepEnd::ClearUnanswered(reason)) if !safe => {
-                Some(StepEnd::ClearFailed(reason))
-            }
+            Some(StepEnd::ClearAgain(reason)) if !safe => Some(StepEnd::ClearFailed(reason)),
             end => end,
         };
         match end {
@@ -702,7 +710,7 @@ impl Engine {
                     return;
                 }
             }
-            Some(StepEnd::ClearAgain(reason) | StepEnd::ClearUnanswered(reason)) => {
+            Some(StepEnd::ClearAgain(reason)) => {
                 let wait = CLEAR_AGAIN[open.clears.min(CLEAR_AGAIN.len() - 1)];
                 open.clears += 1;
                 open.wait = Some(Instant::now() + wait);
@@ -763,9 +771,7 @@ impl StepTask {
                 Err(Unwritten::Unsent(reason) | Unwritten::Rejected(reason)) => {
                     (ResultWrite::Rejected, Some(reason))
                 }
-                Err(Unwritten::Unknown(reason) | Unwritten::Unanswered(reason)) => {
-                    (ResultWrite::Unknown, Some(reason))
-                }
+                Err(Unwritten::Unknown(reason)) => (ResultWrite::Unknown, Some(reason)),
             };
             break;
         }
@@ -798,9 +804,9 @@ impl StepTask {
     }
 
     /// Steps 4 and 5 of §4.9. It is cleared only when a write of 0 was
-    /// accepted. One the Hub answered as uncertain has ended in the Hub, and
-    /// goes before the next. One without an answer may still be on its way
-    /// and clear the next answer, whatever is accepted after it.
+    /// accepted. One whose result is not known may still be on its way, to the
+    /// Hub or from it to the PLC, and clear the next answer whatever is
+    /// accepted after it: the ledger keeps that there is one.
     async fn clear(self, bit: Option<String>) -> StepEnd {
         if let Some(bit) = bit {
             // Once per attempt: one after a restart or a retry is another.
@@ -808,10 +814,17 @@ impl StepTask {
             let written = self
                 .write(bit, WriteValue::Bool(false), correlation_id, None)
                 .await;
+            let known = !matches!(written, Err(Unwritten::Unknown(_)));
+            if known && !self.row.clear_unsure {
+                let (request, run) = (&self.row.tags.request, &self.row.run_id);
+                let ledger = self.shared.automation.lock();
+                if let Err(error) = ledger.set_clear_unsure(request, run, false) {
+                    eprintln!("scada-server: the clean-up of {request} stays unsure: {error}");
+                }
+            }
             match written {
                 Ok(()) => {}
                 Err(Unwritten::Unsent(_)) if self.hub_lost() => return StepEnd::HubLost,
-                Err(Unwritten::Unanswered(reason)) => return StepEnd::ClearUnanswered(reason),
                 Err(Unwritten::Unknown(reason)) => return StepEnd::ClearAgain(reason),
                 Err(Unwritten::Unsent(reason) | Unwritten::Rejected(reason)) => {
                     return if NOT_REACHED.contains(&reason.as_str()) {
@@ -896,13 +909,11 @@ impl StepTask {
                 match result.outcome {
                     RelayOutcome::Accepted => Ok(()),
                     RelayOutcome::Rejected => Err(Unwritten::Rejected(reason)),
-                    // Only an answer of the Hub names its audit row.
-                    _ if result.audit_id.is_some() => Err(Unwritten::Unknown(reason)),
-                    _ => Err(Unwritten::Unanswered(reason)),
+                    _ => Err(Unwritten::Unknown(reason)),
                 }
             }
             Err(error) if error.code == ErrorCode::WriteUncertain => {
-                Err(Unwritten::Unanswered(error.code.as_str().into()))
+                Err(Unwritten::Unknown(error.code.as_str().into()))
             }
             Err(error) => Err(Unwritten::Unsent(error.code.as_str().into())),
         }
@@ -936,10 +947,8 @@ enum Unwritten {
     /// Refused before any send.
     Unsent(String),
     Rejected(String),
-    /// The Hub answered that it does not know.
+    /// It may be written still, also after a later write.
     Unknown(String),
-    /// No answer came: the Hub may still write it, also after a later write.
-    Unanswered(String),
 }
 
 fn error_code_of(reason: Option<&str>) -> i32 {
