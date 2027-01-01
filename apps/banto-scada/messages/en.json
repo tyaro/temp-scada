@@ -123,6 +123,7 @@
   "auto_issue_batch_waiting": "batches not sent",
   "auto_issue_other_hub": "another Hub",
   "auto_issue_stopped": "stopped",
+  "auto_issue_clearing": "cleanup being retried",
   "auto_issue_request_late": "request not cleared",
   "auto_issue_standing": "request not taken",
   "rec_signed_out": "Recording: sign-in required",

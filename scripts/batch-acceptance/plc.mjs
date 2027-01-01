@@ -35,6 +35,12 @@ export class Plc {
     this.server?.close();
   }
 
+  /** Ends every connection, and takes none until `gone` is set back. */
+  cut() {
+    this.gone = true;
+    for (const socket of this.sockets) socket.destroy();
+  }
+
   bit(address) {
     return this.bits.get(address) ?? false;
   }
@@ -90,6 +96,7 @@ export class Plc {
   }
 
   #serve(socket) {
+    if (this.gone) return void socket.destroy();
     this.sockets.add(socket);
     socket.on("close", () => this.sockets.delete(socket));
     socket.on("error", () => {});

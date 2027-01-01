@@ -54,6 +54,15 @@ pub const CLEAR_NOT_READ: &str = "not_read_back";
 const CLEAR_READ_LIMIT: Duration = Duration::from_secs(10);
 const CLEAR_READ_AGAIN: Duration = Duration::from_millis(250);
 
+/// The waits before a clean-up that the Hub or the PLC could not be reached
+/// for is tried again; the last one from then on.
+const CLEAR_AGAIN: [Duration; 4] = [
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(20),
+    Duration::from_secs(30),
+];
+
 /// The wait after a change of a row that could not be stored.
 const STORE_RETRY: Duration = Duration::from_secs(5);
 
@@ -151,6 +160,8 @@ pub(super) struct Open {
     wait: Option<Instant>,
     // Since when the request is only waited for to fall.
     waiting: Option<Instant>,
+    // The clean-ups in a row that are to be tried again.
+    clears: usize,
 }
 
 /// How a task of the engine ended.
@@ -162,7 +173,11 @@ pub(super) enum StepEnd {
     NotStored,
     /// `done`／`ng` were read back 0.
     Cleared,
+    /// Only a user tries it again.
     ClearFailed(String),
+    /// Not known to be cleared, as the Hub or the PLC was not reached: 0 is
+    /// written again after a wait.
+    ClearAgain(String),
     /// The Hub was lost meanwhile: the clean-up goes on once it is back.
     HubLost,
 }
@@ -203,6 +218,7 @@ impl Open {
             busy: false,
             wait: None,
             waiting: None,
+            clears: 0,
         }
     }
 
@@ -520,6 +536,7 @@ impl Engine {
             (Ok(Some(row)), Some(open)) => {
                 if row.state != open.row.state {
                     open.waiting = None;
+                    open.clears = 0;
                 }
                 open.row = row;
                 true
@@ -664,6 +681,17 @@ impl Engine {
                     return;
                 }
             }
+            Some(StepEnd::ClearAgain(reason)) => {
+                let wait = CLEAR_AGAIN[open.clears.min(CLEAR_AGAIN.len() - 1)];
+                open.clears += 1;
+                open.wait = Some(Instant::now() + wait);
+                let run = open.row.run_id.clone();
+                let ledger = self.shared.automation.lock();
+                // Only what the user is shown; the state stays `clearing`.
+                if let Err(error) = ledger.note_clear_again(request, &run, &reason) {
+                    eprintln!("scada-server: the clean-up of {request} was not noted: {error}");
+                }
+            }
         }
         self.reload(request);
     }
@@ -746,7 +774,9 @@ impl StepTask {
         stored.is_ok()
     }
 
-    /// Steps 4 and 5 of §4.9.
+    /// Steps 4 and 5 of §4.9. It is cleared only when a write of 0 was
+    /// accepted: one before it whose result is not known has then ended, and
+    /// cannot clear the next answer.
     async fn clear(self, bit: Option<String>) -> StepEnd {
         if let Some(bit) = bit {
             // Once per attempt: one after a restart or a retry is another.
@@ -757,11 +787,14 @@ impl StepTask {
             match written {
                 Ok(()) => {}
                 Err(Unwritten::Unsent(_)) if self.hub_lost() => return StepEnd::HubLost,
-                Err(
-                    Unwritten::Unsent(reason)
-                    | Unwritten::Rejected(reason)
-                    | Unwritten::Unknown(reason),
-                ) => return StepEnd::ClearFailed(reason),
+                Err(Unwritten::Unknown(reason)) => return StepEnd::ClearAgain(reason),
+                Err(Unwritten::Unsent(reason) | Unwritten::Rejected(reason)) => {
+                    return if NOT_REACHED.contains(&reason.as_str()) {
+                        StepEnd::ClearAgain(reason)
+                    } else {
+                        StepEnd::ClearFailed(reason)
+                    };
+                }
             }
         }
         let until = Instant::now() + CLEAR_READ_LIMIT;
@@ -774,11 +807,10 @@ impl StepTask {
                 return StepEnd::Cleared;
             }
             if Instant::now() >= until {
-                let reason = match on {
-                    Some(_) => CLEAR_STILL_ON,
-                    None => CLEAR_NOT_READ,
+                return match on {
+                    Some(_) => StepEnd::ClearFailed(CLEAR_STILL_ON.to_owned()),
+                    None => StepEnd::ClearAgain(CLEAR_NOT_READ.to_owned()),
                 };
-                return StepEnd::ClearFailed(reason.to_owned());
             }
             tokio::time::sleep(CLEAR_READ_AGAIN).await;
         }
@@ -849,6 +881,16 @@ impl StepTask {
         }
     }
 }
+
+/// The reasons of a write not made because the Hub or the PLC could not be
+/// reached, not because it was refused. The Hub answers `write_failed` while
+/// it has no session with the PLC.
+const NOT_REACHED: [&str; 4] = [
+    "write_failed",
+    "transport",
+    "hub_unavailable",
+    "section_timeout",
+];
 
 /// A write that was not accepted, with the reason.
 enum Unwritten {

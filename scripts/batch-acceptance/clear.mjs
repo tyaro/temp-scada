@@ -23,11 +23,17 @@ await accept("clear", 3, async (s) => {
     s.plc.hang = true;
     setTimeout(() => (s.plc.hang = false), 15_000);
   };
+  // The line is cut, and no connection is taken for 40 s.
+  const gone = () => {
+    s.plc.cut();
+    setTimeout(() => (s.plc.gone = false), 40_000);
+  };
   const die = () => void s.hub.kill().then(() => s.hub.start());
   let lot = 1;
   for (const [what, then] of [
     ["Hub が落ちる", die],
     ["PLC の応答が 15 秒途切れる", hang],
+    ["PLC との接続が 40 秒切れる", gone],
   ]) {
     for (const on of [true, false]) {
       lot++;
@@ -40,7 +46,7 @@ await accept("clear", 3, async (s) => {
       const free = () => !s.plc.bit(DONE) && !s.plc.bit(102);
       // Both off, and no execution left: what the next request waits for.
       for (
-        const end = Date.now() + 40_000;
+        const end = Date.now() + 90_000;
         Date.now() < end;
         await delay(250)
       ) {

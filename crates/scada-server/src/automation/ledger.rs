@@ -847,6 +847,24 @@ impl Ledger {
         )
     }
 
+    /// Why the clean-up is tried again; it stays `clearing`.
+    pub(crate) fn note_clear_again(
+        &self,
+        request: &str,
+        run_id: &str,
+        reason: &str,
+    ) -> Result<(), ServerError> {
+        transition(
+            self.conn()?,
+            (request, run_id),
+            &[ExecutionState::Clearing],
+            true,
+            ExecutionState::Clearing,
+            None,
+            Some(reason),
+        )
+    }
+
     /// Step 5 of §4.9: `done`／`ng` could not be cleared. Only from
     /// `clearing`.
     pub(crate) fn set_clear_failed(

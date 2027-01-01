@@ -173,6 +173,23 @@ describe("what to check", () => {
     expect(kinds(status({ openExecutions: [clearing] }))).toEqual([]);
   });
 
+  it("tells a clean-up that is still being retried 30 s after the request fell", () => {
+    const value = status({
+      openExecutions: [
+        open("a", {
+          state: "clearing",
+          requestFellAtMs: 1_000,
+          reason: "write_failed",
+        }),
+      ],
+    });
+    expect(automationIssues(value, 30_999)).toEqual([]);
+    const [issue] = automationIssues(value, 31_000);
+    expect(issue.kind).toBe("clearing");
+    expect(issue.text).toContain("Hub が PLC へ書けなかった");
+    expect(issue.action).toBeUndefined();
+  });
+
   it("says who stopped it, or the limit", () => {
     const texts = automationIssues(
       status({ stopped: [stopped("a"), stopped("b", { stoppedBy: "chief" })] }),

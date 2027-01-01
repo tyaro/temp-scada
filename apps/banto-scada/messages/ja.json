@@ -123,6 +123,7 @@
   "auto_issue_batch_waiting": "バッチ未送信",
   "auto_issue_other_hub": "別の Hub",
   "auto_issue_stopped": "止まった処理",
+  "auto_issue_clearing": "後始末のやり直し中",
   "auto_issue_request_late": "要求が落ちない",
   "auto_issue_standing": "受けていない要求",
   "rec_signed_out": "記録: ログインが必要",
