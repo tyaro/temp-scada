@@ -419,6 +419,42 @@ fn a_stop_of_a_ledger_without_ids_is_given_one_that_stays() {
     assert_eq!(dir.open().stopped().unwrap(), stopped);
 }
 
+/// A server before the column may have stopped while it wrote 0.
+#[test]
+fn a_clean_up_of_a_ledger_without_the_column_is_unsure_if_it_wrote() {
+    let dir = Dir::new();
+    let mut ledger = dir.open();
+    for (id, tag, outcome) in [
+        ("r1", "A", RunOutcome::Succeeded),
+        ("r2", "B", RunOutcome::Uncertain),
+        ("r3", "C", RunOutcome::Succeeded),
+    ] {
+        ledger
+            .begin_execution(&run(id, id, 1000), "hub-1", &tags(tag))
+            .unwrap();
+        ledger.finish_execution(tag, id, outcome, 1, None).unwrap();
+    }
+    drop(ledger);
+    let conn = Connection::open(dir.0.join(AUTOMATION_DB)).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE executions DROP COLUMN clear_unsure;
+         UPDATE executions SET result_write = 'accepted' WHERE request_tag <> 'B';
+         UPDATE executions SET state = 'clearing' WHERE request_tag <> 'C';",
+    )
+    .unwrap();
+    drop(conn);
+    let unsure = |ledger: &Ledger| {
+        ["A", "B", "C"].map(|tag| ledger.open_execution(tag).unwrap().unwrap().clear_unsure)
+    };
+    let ledger = dir.open();
+    assert_eq!(unsure(&ledger), [true, false, false]);
+    ledger.set_clear_unsure("A", "r1", false).unwrap();
+    assert!(ledger.set_clear_unsure("C", "r3", true).is_err());
+    drop(ledger);
+    // Once only.
+    assert_eq!(unsure(&dir.open()), [false; 3]);
+}
+
 #[test]
 fn a_timer_fires_once_per_scheduled_time_across_a_reopen() {
     let dir = Dir::new();
