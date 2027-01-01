@@ -62,15 +62,17 @@ function triggerOf(data: Fields): AutomationTrigger {
   }
 }
 
-function handshakeOf(data: Fields): AutomationHandshake {
+function handshakeOf(data: Fields, batch: boolean): AutomationHandshake {
   const label = "要求が落ちるのを待つ長さ（ms）";
   const timeout = integer(data, "requestOffTimeoutMs", label, 1000, 3_600_000);
   const ng = optionalTag(data, "ng");
   const errorCode = optionalTag(data, "errorCode");
+  const doneId = batch ? optionalTag(data, "doneId") : undefined;
   return {
     done: requiredTag(data, "done", "完了（done）のタグ"),
     ...(ng === undefined ? {} : { ng }),
     ...(errorCode === undefined ? {} : { errorCode }),
+    ...(doneId === undefined ? {} : { doneId }),
     requestOffTimeoutMs: required(timeout, label),
   };
 }
@@ -127,23 +129,17 @@ export function automationFormCommand(
   const handshake =
     trigger.kind === "risingEdge" && text(data, "handshake") === "yes";
   // 隠れている欄の誤りより先に、何を選ぶかを言う。
-  if (text(data, "action") === "batchRecord" && !handshake)
+  const batch = text(data, "action") === "batchRecord";
+  if (batch && !handshake)
     throw new Error(
       "バッチ記録では、合図を「bit の立ち上がり」にし、完了を PLC に「返す」にしてください",
     );
-  // 済んだ番号（doneId）の欄はまだ無い。あるものは、バッチ記録である限りそのまま残す。
-  const doneId = base.handshake?.doneId;
-  const keeps = doneId !== undefined && text(data, "action") === "batchRecord";
   const automation: Automation = {
     id: base.id,
     name,
     enabled: base.enabled,
     trigger,
-    ...(handshake
-      ? {
-          handshake: { ...handshakeOf(data), ...(keeps ? { doneId } : {}) },
-        }
-      : {}),
+    ...(handshake ? { handshake: handshakeOf(data, batch) } : {}),
     action: actionOf(data, base),
     ...(perMinute === undefined ? {} : { limit: { perMinute } }),
   };
@@ -173,6 +169,7 @@ export function automationFormValues(
     done: handshake?.done ?? "",
     ng: handshake?.ng ?? "",
     errorCode: handshake?.errorCode ?? "",
+    doneId: handshake?.doneId ?? "",
     requestOffTimeoutMs: String(handshake?.requestOffTimeoutMs ?? 10_000),
     action: action.kind,
     target: action.kind === "write" ? action.target : "",

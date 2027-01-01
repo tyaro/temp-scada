@@ -87,7 +87,7 @@ export function newAutomation(
 const PLACEHOLDER_TRIGGER = "TAG.TRIGGER";
 /** 追加・複製・テンプレートが入れる仮の名前か。 */
 export const isPlaceholderTag = (tag: string) =>
-  /^TAG\.(?:TRIGGER|TARGET|REQUEST|DONE|NG|ERROR_CODE|BATCH_ID|VALUE_1)\d*$/.test(
+  /^TAG\.(?:TRIGGER|TARGET|REQUEST|DONE|DONE_ID|NG|ERROR_CODE|BATCH_ID|VALUE_1)\d*$/.test(
     tag,
   );
 /**
@@ -111,6 +111,7 @@ export function newBatchHandshake(
       done: unusedTag(automations, "TAG.DONE"),
       ng: unusedTag(automations, "TAG.NG"),
       errorCode: unusedTag(automations, "TAG.ERROR_CODE"),
+      doneId: unusedTag(automations, "TAG.DONE_ID"),
       requestOffTimeoutMs: 10_000,
     },
     action: {
@@ -138,7 +139,7 @@ function unusedTag(automations: readonly Automation[], base: string): string {
 /**
  * 複製。有効なまま同じ書込みが 2 つ動かないように無効で作る。ハンドシェイクの要求・
  * 応答のタグは 2 つの処理で使えないので、合図を仮の名前に戻してハンドシェイクを外す。
- * バッチ記録はハンドシェイクが要るので、外さずに要求・完了を仮の名前にする。
+ * バッチ記録はハンドシェイクが要るので、外さずに要求・完了（元にあれば済んだ番号も）を仮の名前にする。
  */
 export function duplicateAutomation(
   automations: readonly Automation[],
@@ -161,6 +162,9 @@ export function duplicateAutomation(
     };
     copy.handshake = {
       done: unusedTag(automations, "TAG.DONE"),
+      ...(copy.handshake.doneId === undefined
+        ? {}
+        : { doneId: unusedTag(automations, "TAG.DONE_ID") }),
       requestOffTimeoutMs: copy.handshake.requestOffTimeoutMs,
     };
   } else if (copy.handshake) {
@@ -304,11 +308,32 @@ export function automationWarnings(
   return out;
 }
 
+/**
+ * 済んだ番号（doneId）の無いバッチ記録への警告（batch-done-id 設計 §7 の 2）。断らない。
+ * `tags` は Hub のタグ一覧（読めていなければ null）。
+ */
+export function missingDoneId(
+  automation: Automation,
+  tags: readonly { externalName: string; type: string }[] | null,
+): string | undefined {
+  const { action, handshake } = automation;
+  if (action.kind !== "batchRecord" || handshake?.doneId !== undefined) return;
+  const type = tags?.find((tag) => tag.externalName === action.batchId)?.type;
+  return (
+    "済んだ番号（doneId）がありません。遅れて届いた完了で、PLC が、まだ控えていないバッチを済みと読み違えることがあります。" +
+    (type === undefined || fitsDoneId(type)
+      ? ""
+      : "付けるには、バッチの識別を 16 bit か 32 bit の整数のタグにします。")
+  );
+}
+
 const NUMERIC_TYPES = ["i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"];
 const F32_MAX = 3.4028234663852886e38;
-/** 整数のタグに、正確に読み書きできる範囲。 */
 /** PLC が途中の値を読まずに比べられる見込みのある型。 */
-const DONE_ID_TYPES = ["i16", "u16", "i32", "u32"];
+const DONE_ID_TYPES: readonly string[] = ["i16", "u16", "i32", "u32"];
+/** 済んだ番号（doneId）に使える型か。 */
+export const fitsDoneId = (type: string) => DONE_ID_TYPES.includes(type);
+/** 整数のタグに、正確に読み書きできる範囲。 */
 export const INTEGER_RANGES: Readonly<
   Record<string, readonly [number, number]>
 > = {
@@ -386,7 +411,7 @@ export function validateAutomationTypes(
       const doneId = handshake?.doneId;
       if (
         doneId !== undefined &&
-        (lookup(doneId) !== dataType || !DONE_ID_TYPES.includes(dataType))
+        (lookup(doneId) !== dataType || !fitsDoneId(dataType))
       )
         throw new Error(
           "済んだ番号（doneId）には、バッチの識別と同じ型で i16〜u32 のタグを指定してください",

@@ -418,6 +418,7 @@ for (const theme of ["light", "dark"] as const)
       ["完了（done）のタグ", "L1.DONE"],
       ["失敗（ng）のタグ", "L1.NG"],
       ["失敗の番号（errorCode）のタグ", "L1.ERR"],
+      ["済んだ番号（doneId）のタグ", "L1.DONE_ID"],
       ["バッチの識別のタグ", "L1.LOT"],
     ])
       await field(name).fill(tag);
@@ -442,6 +443,7 @@ for (const theme of ["light", "dark"] as const)
       saved.handshake.done,
       saved.handshake.ng,
       saved.handshake.errorCode,
+      saved.handshake.doneId,
       saved.action.batchId,
       ...saved.action.values.map((value: { tag: string }) => value.tag),
     ])
@@ -458,6 +460,36 @@ for (const theme of ["light", "dark"] as const)
     expect(await readFile((await (await again).path())!, "utf8")).toContain(
       "| `L1.CODE` |",
     );
+
+    // Without the number that is done with, the list and the sheet say so.
+    const row = table(page).locator("tbody tr").nth(1);
+    await expect(row).not.toContainText("済んだ番号");
+    await field("済んだ番号（doneId）のタグ").fill("");
+    await details(page)
+      .getByRole("button", { name: "処理の変更を適用", exact: true })
+      .click();
+    await expect(row).toContainText("済んだ番号（doneId）がありません");
+    await field("済んだ番号（doneId）のタグ").scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: test.info().outputPath(`batch-no-number-${theme}.png`),
+    });
+    const without = page.waitForEvent("download");
+    await sheet.click();
+    expect(await readFile((await (await without).path())!, "utf8")).toContain(
+      "済んだ番号を使わないことの制約",
+    );
+    // Only a batch record has it.
+    await field("済んだ番号（doneId）のタグ").fill("L1.DONE_ID");
+    await field("すること").selectOption("write");
+    await expect(field("済んだ番号（doneId）のタグ")).toBeHidden();
+    await field("書込先のタグ").fill("L1.OUT");
+    await details(page)
+      .getByRole("button", { name: "処理の変更を適用", exact: true })
+      .click();
+    await save(page);
+    const written = await state<any>(page, "saved.automations[1]");
+    expect(written.action.kind).toBe("write");
+    expect(written.handshake.doneId).toBeUndefined();
   });
 
 for (const theme of ["light", "dark"] as const)

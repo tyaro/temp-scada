@@ -68,10 +68,13 @@ describe("テンプレート「バッチ記録（ハンドシェイク）」", (
       done: "TAG.DONE",
       ng: "TAG.NG",
       errorCode: "TAG.ERROR_CODE",
+      doneId: "TAG.DONE_ID",
     });
+    expect(second.handshake?.doneId).toBe("TAG.DONE_ID2");
     expect(second.name).not.toBe(first.name);
     expect(isBatchRecord(first) && isBatchRecord(second)).toBe(true);
     const copy = duplicateAutomation(project.automations!, first, id(3));
+    expect(copy.handshake?.doneId).toBe("TAG.DONE_ID3");
     // 入れた名前はどれも仮の名前と分かる。
     for (const row of [newAutomation([], id(4)), first, second, copy]) {
       const tags = JSON.stringify(row).match(/TAG\.[A-Z_0-9]+/g)!;
@@ -117,12 +120,17 @@ describe("PLC 向けの信号表", () => {
     }
     for (const sheet of [all, flag]) {
       expect(sheet).toContain("### 失敗が返ったとき");
-      expect(sheet).toContain("読出し位置も進めない");
+      // 遅れて届いた前の `ng` かもしれないので、未受付と決めず、値も変えさせない。
+      expect(sheet).toContain("受け取っていない証拠ではありません");
+      expect(sheet).not.toContain("このバッチを受け取っていません");
+      expect(sheet).toContain("読出し位置は、そのまま残す");
+      expect(sheet).toContain("3. **同じ番号・同じ値で**、もう一度要求する");
+      expect(sheet).toContain("受け取り済みなら、値を変えずに");
       expect(sheet).not.toContain("受け取れなかったときも、応答は返りません");
     }
-    expect(all).toContain("2・6 は、調べずに送り直さない");
+    expect(all).toContain("2・6 は、調べずにくり返し送り直さない");
     expect(all).toContain("`ng` も返らないので、待ち時間切れ");
-    expect(flag).toContain("理由を、SCADA の担当者に確かめる");
+    expect(flag).toContain("理由を SCADA の担当者に確かめる");
     expect(flag).not.toContain("5 章のとおり");
     for (const sheet of [code, none]) {
       expect(sheet).not.toContain("失敗が返ったとき");
@@ -149,6 +157,103 @@ describe("PLC 向けの信号表", () => {
     expect(sheetOf("u64")).toContain("0〜9007199254740991 に");
     expect(sheetOf("string")).toContain("番号は文字列なので");
     expect(sheetOf(null)).toContain("タグの型の範囲と、9007199254740991");
+  });
+
+  const withDoneId = (
+    type: string | null,
+    use: { ng?: string; errorCode?: string } = {
+      ng: "L1.NG",
+      errorCode: "L1.ERR",
+    },
+  ) =>
+    batchSignalSheet(
+      {
+        ...LINE,
+        handshake: {
+          done: "L1.DONE",
+          doneId: "L1.DONE_ID",
+          requestOffTimeoutMs: 15_000,
+          ...use,
+        },
+      },
+      type === null
+        ? null
+        : [
+            ...TAGS.filter((tag) => tag.externalName !== "L1.LOT"),
+            { externalName: "L1.LOT", type },
+            { externalName: "L1.DONE_ID", type },
+          ],
+    );
+
+  it("済んだ番号を使うと、番号が合うまで次へ進まないと書く", () => {
+    const sheet = withDoneId("u32");
+    expect(lineOf(sheet, "L1.DONE_ID")).toMatch(
+      /doneId.* SCADA → PLC \| 32 bit 整数（符号なし）/,
+    );
+    expect(sheet).not.toContain("渡す前に直すこと");
+    expect(sheet).toMatch(
+      /2\. SCADA: .*`doneId` に控えた番号を書く。\*\*その書込みが受理されてから\*\*、`done` を 1/,
+    );
+    expect(sheet).toContain("先に `errorCode` を読み、それから要求を 0 に");
+    expect(sheet).toContain("1. `errorCode` を読む。それから要求を 0 に");
+    // 番号の違う古い `done` を、応答と読ませない。
+    expect(sheet).not.toContain("応答を見たら");
+    expect(sheet).toContain("（または `ng` が 1 なら）、要求を 15 秒以内");
+    expect(sheet).toContain(
+      "**`done` が 1、`ng` が 0、`doneId` が自分の番号と同じ** の全部",
+    );
+    // 番号を見ないで進める書き方が残っていない。
+    expect(sheet).not.toContain("`done` を見たときだけ");
+    expect(sheet).not.toContain("`done` を見たら次のバッチへ進めます");
+    expect(sheet).not.toContain("`done` を見るまで");
+    expect(sheet).not.toContain("`done` を見てから");
+    expect(sheet).not.toContain("済んだ番号を使わないことの制約");
+    for (const text of [
+      "番号に 0 を使わない",
+      "番号の全部で、重ならない",
+      "同じ番号の値も、後から変えない",
+      "書込みの途中の値で読まれない",
+      "スケーリングを設定していない",
+      "一部でも重なっていない",
+      "・番号が 0",
+      "PLC に古いバックアップを戻しても",
+      "DB の行は 1 件だけ",
+      "0 に戻す",
+    ])
+      expect(sheet, text).toContain(text);
+    // `ng` を使わない処理では、条件にも出さない。
+    const only = withDoneId("u32", {});
+    expect(only).toContain("**`done` が 1、`doneId` が自分の番号と同じ**");
+    expect(only).not.toContain("`ng` が");
+    expect(only).not.toContain("失敗が返ったとき");
+  });
+
+  it("済んだ番号の範囲と世代は、型に入る形で書く", () => {
+    expect(withDoneId("u32")).toContain("1〜4294967295 に");
+    expect(withDoneId("u32")).toContain("世代は 1〜428）");
+    expect(withDoneId("i32")).toContain("世代は 1〜213）");
+    expect(213 * 10_000_000 + 9_999_999).toBeLessThanOrEqual(2 ** 31 - 1);
+    expect(428 * 10_000_000 + 9_999_999).toBeLessThanOrEqual(2 ** 32 - 1);
+    expect(withDoneId("u16")).toContain("約 65 日で使い切る");
+    expect(withDoneId("i16")).toContain("約 32 日で使い切る");
+    expect(withDoneId("i16")).not.toContain("2 ワード");
+    for (const type of ["i16", "u16", "i32", "u32", null])
+      expect(withDoneId(type)).not.toContain("2^32");
+    expect(withDoneId(null)).toContain("16 bit か 32 bit の整数にし");
+    for (const type of ["i64", "string"]) {
+      const sheet = withDoneId(type);
+      expect(sheet).toContain("型が合っていません");
+      expect(sheet).toContain("直すまで、番号の範囲は決まらない");
+      expect(sheet).toContain("直すまで、番号の形を決めない");
+      expect(sheet).not.toMatch(/2\^32|10,000,000|9007199254740991/);
+    }
+  });
+
+  it("済んだ番号を使わない処理には、残る取り違えを書く", () => {
+    const sheet = batchSignalSheet(LINE, TAGS);
+    expect(sheet).toContain("### 済んだ番号を使わないことの制約");
+    expect(sheet).toContain("**そのバッチは記録されない**");
+    expect(sheet).not.toContain("## 7.");
   });
 
   it("使わない応答の信号は、手順にも出さない", () => {
