@@ -621,6 +621,50 @@ async fn a_clean_up_that_did_not_reach_the_plc_is_tried_again() {
     }
 }
 
+/// The same for `done` and `ng`, whether the write whose answer was lost
+/// reached the PLC or not; a refusal after it is left to the user.
+#[tokio::test(start_paused = true)]
+async fn a_lost_answer_of_a_clean_up_says_nothing_of_the_bit() {
+    for (bit, off) in [("DONE", "DONE=0"), ("NG", "NG=0")] {
+        for reached in [true, false] {
+            let name = format!("{bit}, reached: {reached}");
+            let (profile, plant) = (TempProfile::new(), Plant::new());
+            let core = running(&profile, &plant).await;
+            if bit == "NG" {
+                plant.answer("T1", true, rejected());
+            }
+            plant.set("REQ", 1.0).await;
+            assert_eq!(plant.value(bit), 1.0, "{name}");
+            plant.writes();
+            plant.answer(bit, false, unknown());
+            if !reached {
+                plant.stuck.lock().unwrap().push(bit);
+            }
+            plant.set("REQ", 0.0).await;
+            assert_eq!(plant.writes(), [off], "{name}");
+            assert_eq!(plant.value(bit), f64::from(u8::from(!reached)), "{name}");
+            assert_eq!(open(&core).unwrap().state, ExecutionState::Clearing);
+
+            plant.answer(bit, false, rejected());
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            assert_eq!(plant.writes(), [off], "{name}");
+            let row = open(&core).unwrap();
+            assert_eq!(row.state, ExecutionState::ClearFailed, "{name}");
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            assert!(plant.writes().is_empty(), "{name}");
+
+            plant.answers.lock().unwrap().remove(&(bit, false));
+            plant.stuck.lock().unwrap().clear();
+            core.retry_automation_cleanup("REQ", &row.run_id).unwrap();
+            settle().await;
+            assert_eq!(plant.writes(), [off], "{name}");
+            assert_eq!(plant.value(bit), 0.0, "{name}");
+            assert_eq!(state(&core), None, "{name}");
+            assert_eq!(runs(&core).len(), 1, "{name}");
+        }
+    }
+}
+
 /// 0 was accepted, but the PLC cannot be read after it.
 #[tokio::test(start_paused = true)]
 async fn a_clean_up_that_cannot_be_read_back_is_tried_again() {

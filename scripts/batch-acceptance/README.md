@@ -13,13 +13,15 @@ Hub の実行ファイル（`banto-hub.exe`。インストーラは動かさな�
 
 ```sh
 cargo build --release -p scada-server --example batch_acceptance
-export BATCH_WORK=D:/…/b6            # 置き場。台本の名前のフォルダーを消して作り直す
+export BATCH_WORK=D:/…/b6            # 置き場
 export BATCH_HUB_EXE=D:/…/banto-hub.exe
 export BATCH_PG_BIN=D:/PostgreSQL/15/bin
 # v0.3.0-alpha.13 の次の Hub（書込みの可否をグループで決める）だけ
 # export BATCH_HUB_WRITES=group
 node scripts/batch-acceptance/record.mjs
 ```
+
+走らせるたびに、置き場の下へ新しいフォルダー（`record-<日時>-<プロセス番号>`）を作り、データ・ログ・結果（`results.json`）をそこだけに置く。今あるものは消さず、上書きもしない（`node --test scripts/batch-acceptance/work.test.mjs`）。1 回で数十〜数百 MB になるので、要らなくなったら手で消す。
 
 名前の違う台本は、同時に走らせてよい（3 つくらいまで）。1 つでも不合格なら終了コードは 1。
 
