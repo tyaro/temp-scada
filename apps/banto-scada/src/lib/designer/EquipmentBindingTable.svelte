@@ -26,6 +26,8 @@
   import {
     hubTagCsv,
     hubTagCsvFileName,
+    type HubTagCsvFormat,
+    type HubTagCsvGroup,
     type HubTagCsvSkip,
   } from "../hub-tag-csv";
   import {
@@ -213,9 +215,19 @@
   let writeTagsShown = $state(false);
   /** Names left out of the last Hub CSV because they cannot be split. */
   let skipped = $state<HubTagCsvSkip[]>([]);
+  let hubFormat = $state<HubTagCsvFormat>("tag");
+  /** Groups of the last Hub CSV, when the Hub permits writing by the group. */
+  let hubGroups = $state<HubTagCsvGroup[]>([]);
+  function groupAdvice(row: HubTagCsvGroup) {
+    if (!row.write) return "取り込む前に、書込みの許可を外す";
+    return row.read
+      ? "書くタグと読むだけのタグを、別のグループに分ける"
+      : "書込みを許可する";
+  }
   /** Exports saved bindings only, so unapplied cells must be applied first. */
   function exportHubCsv() {
     error = "";
+    hubGroups = [];
     if (changes.length) {
       skipped = [];
       message = "";
@@ -224,7 +236,7 @@
     }
     // Sample candidates are not the Hub's tag list: leave nothing out by them.
     const hubChecked = checking && catalogSelection !== sampleSelection;
-    const result = hubTagCsv(project, hubChecked ? index : null);
+    const result = hubTagCsv(project, hubChecked ? index : null, hubFormat);
     skipped = result.invalid;
     ioSkipped = [];
     const notes = [
@@ -248,6 +260,7 @@
     const fill = result.untyped
       ? `address 列と、dataType 列が空の${result.untyped}件（数値など）は dataType 列も埋めてから`
       : "address 列を埋めてから";
+    if (hubFormat === "group") hubGroups = result.groups;
     message = `Hub 登録用 CSV に${result.rows}件を書き出しました。${notes}${fill} Hub で取り込んでください。`;
   }
   let ioInput = $state<HTMLInputElement>();
@@ -453,6 +466,17 @@
             if (file) void readIoCsv(file);
           }}
         />
+        <label class="kind"
+          ><span>取り込む Hub</span><select
+            class="banto-field-control"
+            bind:value={hubFormat}
+            onchange={() => (hubGroups = [])}
+            ><option value="tag">v0.3.0-alpha.13 まで</option><option
+              value="group"
+              >alpha.13 より後（書込みの許可はグループごと）</option
+            ></select
+          ></label
+        >
         <button type="button" onclick={exportHubCsv}
           >Hub 登録用 CSV を書き出す</button
         >
@@ -548,6 +572,37 @@
             取り込まなかった行のうち先頭の{SKIPPED_SHOWN}行だけを示しています（ほか{ioSkipped.length -
               SKIPPED_SHOWN}行）。
           </p>{/if}
+      {/if}
+      {#if hubGroups.length}
+        <p class:warn={hubGroups.some((row) => row.read)}>
+          この Hub では、書込みの可否を CSV
+          でなくグループで決めます。新しいグループは「許可」から始まり、許可したグループでは、読むだけのタグもほかのアプリから書けます。取り込む前に、Hub
+          でグループの許可を下の表に合わせてください。グループを分けると外部名が変わるので、割付も直してください。
+        </p>
+        <div class="scroll skipped">
+          <table aria-label="グループの書込みの許可">
+            <thead
+              ><tr
+                ><th scope="col">接続</th><th scope="col">グループ</th><th
+                  scope="col">書くタグ</th
+                ><th scope="col">読むだけのタグ</th><th scope="col"
+                  >Hub ですること</th
+                ></tr
+              ></thead
+            >
+            <tbody>
+              {#each hubGroups as row (`${row.connection}.${row.group}`)}
+                <tr
+                  ><td>{row.connection}</td><td>{row.group}</td><td
+                    >{row.write}件</td
+                  ><td>{row.read}件</td><td class:warn={row.write && row.read}
+                    >{groupAdvice(row)}</td
+                  ></tr
+                >
+              {/each}
+            </tbody>
+          </table>
+        </div>
       {/if}
       {#if skipped.length}
         <div class="scroll skipped">

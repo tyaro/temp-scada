@@ -285,6 +285,21 @@ test("exports the saved names as a Hub tag CSV without checking them against sam
   // Without two dots the name has no connection and group.
   await expect(skipped).toContainText("P-102");
   await expect(skipped).toContainText("Pump02Current");
+  const groups = dialog.getByRole("table", { name: "グループの書込みの許可" });
+  await expect(groups).toHaveCount(0);
+
+  // After alpha.13 the Hub takes no writable column: the group decides.
+  await dialog.getByLabel("取り込む Hub").selectOption("group");
+  const next = page.waitForEvent("download");
+  await exportButton.click();
+  const grouped = await readFile((await (await next).path())!, "utf8");
+  expect(grouped).toBe(
+    csv.replace("writable,", "").replaceAll(",true,false,plc,", ",true,plc,"),
+  );
+  await expect(groups.getByRole("row")).toHaveCount(3);
+  await expect(groups.getByRole("row").nth(2)).toContainText(
+    "取り込む前に、書込みの許可を外す",
+  );
 });
 
 test("imports a vendor I/O list CSV after choosing its columns", async ({

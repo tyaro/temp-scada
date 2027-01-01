@@ -60,7 +60,7 @@ const catalog = (names: string[]): TagCatalog => ({
 describe("hub tag csv", () => {
   it("writes the exact Hub header after a BOM with CRLF line ends", () => {
     expect(HUB_TAG_CSV_COLUMNS.join(",")).toBe(HEADER);
-    const result = hubTagCsv(project([]), null);
+    const result = hubTagCsv(project([]), null, "tag");
     expect(result.csv).toBe(`\uFEFF${HEADER}\r\n`);
     expect(result.csv.charCodeAt(0)).toBe(0xfeff);
     expect(result.rows).toBe(0);
@@ -109,6 +109,7 @@ describe("hub tag csv", () => {
         ["P-2", "予備", [["run", null]]],
       ]),
       null,
+      "tag",
     );
     expect(result.checked).toBe(false);
     expect(result.rows).toBe(3);
@@ -134,6 +135,7 @@ describe("hub tag csv", () => {
         ],
       ]),
       catalogIndex(catalog(["PLC1.Pump1.Run"])),
+      "tag",
     );
     expect(result).toMatchObject({ rows: 1, registered: 1, checked: true });
     expect(result.invalid).toEqual([
@@ -160,6 +162,7 @@ describe("hub tag csv", () => {
         ],
       ]),
       null,
+      "tag",
     );
     expect(result.rows).toBe(1);
     // Different slot types leave the data type to the user.
@@ -180,6 +183,7 @@ describe("hub tag csv", () => {
         ],
       ]),
       null,
+      "tag",
     );
     expect(result.untyped).toBe(1);
     expect(lines(result.csv)[1]).toBe(
@@ -211,7 +215,9 @@ describe("writable column", () => {
       label: "運転指令",
       buttons: [{ label: "運転", value: true }],
     };
-    const lines = hubTagCsv(next, null).csv.replace("﻿", "").split("\r\n");
+    const lines = hubTagCsv(next, null, "tag")
+      .csv.replace("﻿", "")
+      .split("\r\n");
     const column = HUB_TAG_CSV_COLUMNS.indexOf("writable");
     const writable = new Map(
       lines
@@ -226,5 +232,43 @@ describe("writable column", () => {
         ["shared", "true"],
       ]),
     );
+  });
+});
+
+describe("permission by the group", () => {
+  it("leaves out the writable column and counts each group's names", () => {
+    const next = project([
+      [
+        "P-1",
+        "ポンプ1",
+        [
+          ["run", "A.mixed.run"],
+          ["flow", "A.mixed.flow"],
+        ],
+      ],
+      ["P-2", "ポンプ2", [["run", "A.write.run"]]],
+      ["P-3", "ポンプ3", [["flow", "A.read.flow"]]],
+      // Already in the Hub: no row, but it shares its group's permission.
+      ["P-4", "ポンプ4", [["run", "A.read.known"]]],
+      ["P-5", "ポンプ5", [["run", "A.old.known"]]],
+      ["P-6", "ポンプ6", [["run", "unsplit"]]],
+    ]);
+    next.equipmentTypes![0].slots[0].write = {
+      label: "運転指令",
+      buttons: [{ label: "運転", value: true }],
+    };
+    const index = catalogIndex(catalog(["A.read.known", "A.old.known"]));
+    const result = hubTagCsv(next, index, "group");
+    const [header, first] = lines(result.csv);
+    expect(header).toBe(HEADER.replace("writable,", ""));
+    expect(first).toBe(
+      "A,mixed,run,,bit,,,,,,,,,true,plc,,false,P-1 ポンプ1 / run",
+    );
+    expect(result.rows).toBe(4);
+    expect(result.groups).toEqual([
+      { connection: "A", group: "mixed", write: 1, read: 1 },
+      { connection: "A", group: "write", write: 1, read: 0 },
+      { connection: "A", group: "read", write: 1, read: 1 },
+    ]);
   });
 });

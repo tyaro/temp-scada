@@ -5,7 +5,8 @@ import type { Project } from "./project";
 /**
  * Columns of the Hub tag CSV import, in order. The Hub checks the header for an
  * exact match (banto-industrial apps/banto-hub/src/lib/banto/tagCsv.ts
- * `TAG_CSV_COLUMNS`, 19 columns as of 2026-11-12).
+ * `TAG_CSV_COLUMNS`): these 19 up to v0.3.0-alpha.13, and the same without
+ * `writable` after it. No file is accepted by both.
  */
 export const HUB_TAG_CSV_COLUMNS = [
   "connection",
@@ -29,6 +30,13 @@ export const HUB_TAG_CSV_COLUMNS = [
   "comment",
 ] as const;
 type Column = (typeof HUB_TAG_CSV_COLUMNS)[number];
+/** Where the Hub keeps the write permission: on each tag, or on the group. */
+export type HubTagCsvFormat = "tag" | "group";
+export function hubTagCsvColumns(format: HubTagCsvFormat): readonly Column[] {
+  return format === "tag"
+    ? HUB_TAG_CSV_COLUMNS
+    : HUB_TAG_CSV_COLUMNS.filter((column) => column !== "writable");
+}
 /** Hub limits: each name part is 100 chars at most, a comment 500. */
 const MAX_PART = 100;
 const MAX_COMMENT = 500;
@@ -100,6 +108,15 @@ export interface HubTagCsvSkip {
   externalName: string;
   reason: string;
 }
+/** A Hub group that gets new tags, with the Project's names in it. */
+export interface HubTagCsvGroup {
+  connection: string;
+  group: string;
+  /** Names an operated slot writes: the group must permit writing. */
+  write: number;
+  /** Names only read: writable by other clients once the group permits it. */
+  read: number;
+}
 export interface HubTagCsvExport {
   csv: string;
   /** Data rows written (one per distinct external name). */
@@ -112,14 +129,17 @@ export interface HubTagCsvExport {
   checked: boolean;
   /** Rows whose dataType is blank (number slots, mixed types): the user fills it. */
   untyped: number;
+  /**
+   * Groups of the written rows, for a permission kept on the group. Names the
+   * Hub already has count too: they share the permission.
+   */
+  groups: HubTagCsvGroup[];
 }
 interface Use {
   code: string;
   name: string;
   slotName: string;
   type: SlotType;
-  /** The slot has an operation (`write`), so the Hub tag must be writable. */
-  write: boolean;
 }
 
 /**
@@ -130,6 +150,7 @@ interface Use {
 export function hubTagCsv(
   project: Project,
   index: CatalogIndex | null,
+  format: HubTagCsvFormat,
 ): HubTagCsvExport {
   const types = new Map(
     (project.equipmentTypes ?? []).map((type) => [type.id, type]),
@@ -137,6 +158,7 @@ export function hubTagCsv(
   const uses = new Map<string, Use[]>();
   const invalid: HubTagCsvSkip[] = [];
   const registered = new Set<string>();
+  const written = new Map<string, boolean>();
   for (const item of project.equipment ?? []) {
     const slots = types.get(item.typeId)?.slots ?? [];
     for (const slot of slots) {
@@ -144,6 +166,8 @@ export function hubTagCsv(
         (row) => row.slotName === slot.name,
       )?.externalName;
       if (typeof name !== "string") continue;
+      // Writable when any slot sharing the name is operated (O1b).
+      written.set(name, written.get(name) || slot.write !== undefined);
       if (index?.get(name)?.length) {
         registered.add(name);
         continue;
@@ -163,19 +187,26 @@ export function hubTagCsv(
         name: item.name,
         slotName: slot.name,
         type: slot.type,
-        write: slot.write !== undefined,
       };
       const list = uses.get(name);
       if (list) list.push(use);
       else uses.set(name, [use]);
     }
   }
-  const rows: string[][] = [[...HUB_TAG_CSV_COLUMNS]];
+  const columns = hubTagCsvColumns(format);
+  const rows: string[][] = [[...columns]];
+  const groups = new Map<string, HubTagCsvGroup>();
   let untyped = 0;
   for (const [name, list] of uses) {
     const [connection, group, tag] = (
       splitHubName(name) as { parts: [string, string, string] }
     ).parts;
+    groups.set(`${connection}.${group}`, {
+      connection,
+      group,
+      write: 0,
+      read: 0,
+    });
     const first = list[0];
     const types = new Set(list.map((use) => hubDataType(use.type)));
     // Slots of different types sharing a name leave the choice to the user.
@@ -199,14 +230,19 @@ export function hubTagCsv(
       engLo: "",
       engHi: "",
       enabled: "true",
-      // Writable when any slot sharing the name is operated (O1b).
-      writable: String(list.some((use) => use.write)),
+      writable: String(written.get(name)),
       tagKind: "plc",
       expression: "",
       retain: "false",
       comment: Array.from(textCell(comment)).slice(0, MAX_COMMENT).join(""),
     };
-    rows.push(HUB_TAG_CSV_COLUMNS.map((column) => cells[column]));
+    rows.push(columns.map((column) => cells[column]));
+  }
+  for (const [name, write] of written) {
+    const split = splitHubName(name);
+    if ("reason" in split) continue;
+    const row = groups.get(`${split.parts[0]}.${split.parts[1]}`);
+    if (row) row[write ? "write" : "read"] += 1;
   }
   return {
     csv: serializeHubCsv(rows),
@@ -215,6 +251,7 @@ export function hubTagCsv(
     invalid,
     checked: index !== null,
     untyped,
+    groups: [...groups.values()],
   };
 }
 
