@@ -120,12 +120,17 @@ describe("PLC 向けの信号表", () => {
     }
     for (const sheet of [all, flag]) {
       expect(sheet).toContain("### 失敗が返ったとき");
-      expect(sheet).toContain("読出し位置も進めない");
+      // 遅れて届いた前の `ng` かもしれないので、未受付と決めず、値も変えさせない。
+      expect(sheet).toContain("受け取っていない証拠ではありません");
+      expect(sheet).not.toContain("このバッチを受け取っていません");
+      expect(sheet).toContain("読出し位置は、そのまま残す");
+      expect(sheet).toContain("3. **同じ番号・同じ値で**、もう一度要求する");
+      expect(sheet).toContain("受け取り済みなら、値を変えずに");
       expect(sheet).not.toContain("受け取れなかったときも、応答は返りません");
     }
-    expect(all).toContain("2・6 は、調べずに送り直さない");
+    expect(all).toContain("2・6 は、調べずにくり返し送り直さない");
     expect(all).toContain("`ng` も返らないので、待ち時間切れ");
-    expect(flag).toContain("理由を、SCADA の担当者に確かめる");
+    expect(flag).toContain("理由を SCADA の担当者に確かめる");
     expect(flag).not.toContain("5 章のとおり");
     for (const sheet of [code, none]) {
       expect(sheet).not.toContain("失敗が返ったとき");
