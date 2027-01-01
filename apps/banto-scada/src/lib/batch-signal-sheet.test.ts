@@ -187,8 +187,13 @@ describe("PLC 向けの信号表", () => {
     );
     expect(sheet).not.toContain("渡す前に直すこと");
     expect(sheet).toMatch(
-      /2\. SCADA: .*`doneId` に控えた番号を書く。\*\*続けて\*\* `done` を 1/,
+      /2\. SCADA: .*`doneId` に控えた番号を書く。\*\*その書込みが受理されてから\*\*、`done` を 1/,
     );
+    expect(sheet).toContain("先に `errorCode` を読み、それから要求を 0 に");
+    expect(sheet).toContain("1. `errorCode` を読む。それから要求を 0 に");
+    // 番号の違う古い `done` を、応答と読ませない。
+    expect(sheet).not.toContain("応答を見たら");
+    expect(sheet).toContain("（または `ng` が 1 なら）、要求を 15 秒以内");
     expect(sheet).toContain(
       "**`done` が 1、`ng` が 0、`doneId` が自分の番号と同じ** の全部",
     );
@@ -206,6 +211,8 @@ describe("PLC 向けの信号表", () => {
       "スケーリングを設定していない",
       "一部でも重なっていない",
       "・番号が 0",
+      "PLC に古いバックアップを戻しても",
+      "DB の行は 1 件だけ",
       "0 に戻す",
     ])
       expect(sheet, text).toContain(text);
@@ -213,6 +220,7 @@ describe("PLC 向けの信号表", () => {
     const only = withDoneId("u32", {});
     expect(only).toContain("**`done` が 1、`doneId` が自分の番号と同じ**");
     expect(only).not.toContain("`ng` が");
+    expect(only).not.toContain("失敗が返ったとき");
   });
 
   it("済んだ番号の範囲と世代は、型に入る形で書く", () => {
@@ -227,7 +235,13 @@ describe("PLC 向けの信号表", () => {
     for (const type of ["i16", "u16", "i32", "u32", null])
       expect(withDoneId(type)).not.toContain("2^32");
     expect(withDoneId(null)).toContain("16 bit か 32 bit の整数にし");
-    expect(withDoneId("i64")).toContain("型が合っていません");
+    for (const type of ["i64", "string"]) {
+      const sheet = withDoneId(type);
+      expect(sheet).toContain("型が合っていません");
+      expect(sheet).toContain("直すまで、番号の範囲は決まらない");
+      expect(sheet).toContain("直すまで、番号の形を決めない");
+      expect(sheet).not.toMatch(/2\^32|10,000,000|9007199254740991/);
+    }
   });
 
   it("済んだ番号を使わない処理には、残る取り違えを書く", () => {
