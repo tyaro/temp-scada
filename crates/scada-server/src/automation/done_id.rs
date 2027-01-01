@@ -6,7 +6,7 @@
 //! the Hub's tags may be changed in between, which its generation does not
 //! say. A change between the last look and the write is not seen.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use banto_tagclient::CatalogTag;
 use serde::{Deserialize, Serialize};
@@ -27,13 +27,9 @@ pub struct TagPlace {
     pub data_type: String,
 }
 
-/// The tags the PLC compares, as applied.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DoneIdPlaces {
-    pub batch_id: TagPlace,
-    pub done_id: TagPlace,
-}
+/// Where the tags of the handshake and of the PLC's number were when applied,
+/// by name.
+pub type TagPlaces = BTreeMap<String, TagPlace>;
 
 fn find<'a>(catalog: &'a [CatalogTag], name: &str) -> Option<&'a CatalogTag> {
     catalog.iter().find(|tag| tag.external_name == name)
@@ -100,14 +96,16 @@ fn apart(name: &str, automations: &[Automation], catalog: &[CatalogTag]) -> Resu
     }
 }
 
-fn places(automation: &Automation, done_id: &str, catalog: &[CatalogTag]) -> Option<DoneIdPlaces> {
+/// `None` if the Hub does not have one of them.
+fn places(automation: &Automation, catalog: &[CatalogTag]) -> Option<TagPlaces> {
+    let handshake = automation.handshake_tags()?;
     let Action::BatchRecord { batch_id, .. } = &automation.action else {
         return None;
     };
-    Some(DoneIdPlaces {
-        batch_id: place(catalog, batch_id)?,
-        done_id: place(catalog, done_id)?,
-    })
+    let names = handshake.all().chain([batch_id.as_str()]);
+    names
+        .map(|name| Some((name.to_owned(), place(catalog, name)?)))
+        .collect()
 }
 
 /// Checks each `doneId` of a definition to apply, and fixes where it is.
@@ -122,15 +120,15 @@ pub(super) fn fix(
         };
         apart(&done_id, automations, catalog)?;
         if let Some(target) = targets.get_mut(&automation.id) {
-            target.done_id = places(automation, &done_id, catalog);
+            target.places = places(automation, catalog);
         }
     }
     Ok(())
 }
 
 impl Definition {
-    /// Whether the number of this automation may be told with the Hub's tags as
-    /// they are now; true without a `doneId`.
+    /// Whether the Hub has the tags of this automation now where its number was
+    /// to be told when applied; true without a `doneId`.
     pub(super) fn done_id_stays(&self, automation: &str, catalog: &[CatalogTag]) -> bool {
         let Some(automation) = self.find(automation) else {
             return false;
@@ -139,9 +137,9 @@ impl Definition {
             return true;
         };
         let target = self.batch_targets.get(&automation.id);
-        let applied = target.and_then(|target| target.done_id.as_ref());
+        let applied = target.and_then(|target| target.places.as_ref());
         applied.is_some()
-            && applied == places(automation, &done_id, catalog).as_ref()
+            && applied == places(automation, catalog).as_ref()
             && apart(&done_id, &self.automations, catalog).is_ok()
     }
 }

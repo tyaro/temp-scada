@@ -30,6 +30,7 @@
 //! (`unsupported_action`) until stage D.
 
 pub(crate) mod handshake;
+mod leftover;
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -41,6 +42,7 @@ use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::Instant;
 
 use self::handshake::{Open, StepEnd, Watching};
+use self::leftover::Leftover;
 use super::batch::{self, BatchId, BatchPlan, BATCH_ID_ZERO};
 use super::batch_db::{
     BATCH_CONTRACT_CHANGED, BATCH_NO_KEY, BATCH_OTHER_VALUES, BATCH_QUEUE_FULL,
@@ -126,7 +128,7 @@ enum Next {
     /// A user resumed an automation or asked a clean-up again, or the Hub
     /// writer was set.
     Wake,
-    /// Something of an open execution is due.
+    /// Something of an open execution, or a bit left on, is due.
     Rows,
     Stop,
 }
@@ -142,6 +144,7 @@ struct Watched {
     // The request now on was refused: not asked again until it was off, or
     // the subscription was lost.
     tried: bool,
+    leftover: Leftover,
 }
 
 /// What a task of the engine does.
@@ -155,6 +158,8 @@ enum Task {
     },
     /// The answer to a request, or its clean-up.
     Step { request: String },
+    /// The clean-up of a bit left on.
+    Leftover { automation: String },
 }
 
 struct Engine {
@@ -204,7 +209,8 @@ impl Engine {
                 None => std::future::pending().await,
             }
         };
-        let rows_due = self.rows_due();
+        let rows_due = self.rows_due().into_iter().chain(self.leftovers_due());
+        let rows_due = rows_due.min();
         let rows = async {
             match rows_due {
                 Some(at) => tokio::time::sleep_until(at).await,
@@ -265,6 +271,9 @@ impl Engine {
         };
         let now = now_ms();
         let after = values::published(&self.shared);
+        for before in self.watched.values_mut() {
+            before.leftover.forget();
+        }
         let mut watched = HashMap::new();
         for automation in definition.iter().flat_map(|d| &d.automations) {
             if !automation.runs() {
@@ -296,6 +305,7 @@ impl Engine {
                     after,
                     timer: timer_of(&automation.trigger, now),
                     tried: false,
+                    leftover: Leftover::default(),
                 }),
             );
         }
@@ -319,6 +329,7 @@ impl Engine {
                 }
             }
         }
+        tags.extend(self.leftover_bits().into_iter().flat_map(|(_, bits)| bits));
         if tags.is_empty() {
             self.tap = None;
             self.source = None;
@@ -384,6 +395,7 @@ impl Engine {
             );
         }
         self.requests(view);
+        self.see_leftovers(view);
     }
 
     /// Takes every request that is on and has no open execution, in the
@@ -467,6 +479,7 @@ impl Engine {
         for watched in self.watched.values_mut() {
             watched.signal.forget();
             watched.tried = false;
+            watched.leftover.forget();
         }
         for open in self.open.values_mut() {
             open.forget();
@@ -605,6 +618,11 @@ impl Engine {
             Some(Task::Run { run, .. }) if end.is_none() => {
                 let reason = Some(RUN_INTERRUPTED);
                 finish(&self.shared, &run, None, RunOutcome::Uncertain, 0, reason);
+            }
+            Some(Task::Leftover { automation }) => {
+                if let Some(watched) = self.watched.get_mut(&automation) {
+                    watched.leftover.ended();
+                }
             }
             Some(Task::Run { .. }) | None => {}
         }

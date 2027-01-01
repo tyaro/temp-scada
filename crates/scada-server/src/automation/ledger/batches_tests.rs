@@ -323,7 +323,7 @@ pub(in crate::automation::ledger) fn applied_with(
         record_name: "line_a".into(),
         batch_id: fit(BatchType::Int32),
         values: vec![fit(BatchType::Float64), fit(BatchType::Float64)],
-        done_id: None,
+        places: None,
     };
     let targets = BatchTargets::from([("a1".into(), target)]);
     let automations = json!([
