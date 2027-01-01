@@ -16,7 +16,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { DONE, ERR, LOT, NG, Plc, REQ, VALUES } from "./plc.mjs";
+import { DONE, DONE_ID, ERR, LOT, NG, Plc, REQ, VALUES } from "./plc.mjs";
 import { HubRelay, PgRelay } from "./relays.mjs";
 import { newFolder } from "./work.mjs";
 
@@ -32,6 +32,8 @@ const HUB_EXE = resolve(need("BATCH_HUB_EXE"));
 const PG_BIN = resolve(need("BATCH_PG_BIN"));
 /** The Hub after v0.3.0-alpha.13 permits the writes by group only. */
 const BY_GROUP = process.env.BATCH_HUB_WRITES === "group";
+/** The PLC and the SCADA use the number that is done with (`doneId`). */
+const DONE_IDS = process.env.BATCH_DONE_ID === "1";
 const SERVER_EXE = join(REPO, "target/release/examples/batch_acceptance.exe");
 const clean = Object.fromEntries(
   Object.entries(process.env).filter(
@@ -388,9 +390,10 @@ const own = (name, column, role, dataType, more) => ({
 });
 
 export class Stack {
-  /** `columns`: how many values a batch has. */
-  constructor(name, columns = 20) {
-    Object.assign(this, { name, columns, dir: newFolder(WORK, name) });
+  /** `columns`: how many values a batch has. `doneId`: see `DONE_IDS`. */
+  constructor(name, columns = 20, { doneId = DONE_IDS } = {}) {
+    if (doneId) name += "-id";
+    Object.assign(this, { name, columns, doneId, dir: newFolder(WORK, name) });
     this.profile = join(this.dir, "server");
     this.numbers = join(this.dir, "numbers.json");
   }
@@ -439,6 +442,7 @@ export class Stack {
   async start() {
     const { dir } = this;
     this.plc = new Plc();
+    this.plc.compares = this.doneId;
     await this.plc.start();
     this.pg = new Pg(join(dir, "pg"), await freePort());
     this.pg.create();
@@ -498,8 +502,9 @@ export class Stack {
       enabled: true,
       ...(BY_GROUP ? { writable: true } : { defaultWritable: true }),
     });
-    const tag = (name, address, dataType, writable = false) =>
-      hub.api("POST", "/api/tags", {
+    this.tags = {};
+    const tag = async (name, address, dataType, writable = false) => {
+      const input = {
         name,
         collectionGroupId: group.id,
         address,
@@ -508,12 +513,16 @@ export class Stack {
         enabled: true,
         tagKind: "plc",
         ...(BY_GROUP ? {} : { writable }),
-      });
+      };
+      const { id } = await hub.api("POST", "/api/tags", input);
+      this.tags[name] = { id, input };
+    };
     await tag("req", `M${REQ}`, "bit");
     await tag("done", `M${DONE}`, "bit", true);
     await tag("ng", `M${NG}`, "bit", true);
     await tag("err", `D${ERR}`, "i16", true);
     await tag("lot", `D${LOT}`, "i32");
+    await tag("doneid", `D${DONE_ID}`, "i32", true);
     for (let i = 0; i < this.columns; i++)
       await tag(`v${i}`, `D${VALUES + i}`, "i16");
     await hub.api("POST", "/api/collection/start", {});
@@ -530,6 +539,26 @@ export class Stack {
     await this.startServer();
     await this.apply();
     return this;
+  }
+
+  /** The administrator of the Hub gives a tag another address. */
+  async moveTag(name, address) {
+    const { id, input } = this.tags[name];
+    input.address = address;
+    const made = await this.hub.api("PUT", `/api/tags/${id}`, input);
+    // While it collects, the Hub keeps a change until it is applied.
+    if (made.queued)
+      await this.hub.api(
+        "POST",
+        `/api/pending-changes/${made.pending.id}/apply`,
+        {},
+      );
+    const tags = await this.hub.api("GET", "/api/tags");
+    const now = (tags.items ?? tags).find((tag) => tag.id === id);
+    if (now?.address !== address)
+      throw Error(`${name} is still at ${now?.address}`);
+    // The server reads the list of the tags again.
+    await delay(2000);
   }
 
   /** A key of the database for what there is now. */
@@ -563,12 +592,14 @@ export class Stack {
       {
         id: AUTOMATION,
         name: "記録",
-        enabled: true,
+        enabled: this.enabled ?? true,
+        ...(this.perMinute ? { limit: { perMinute: this.perMinute } } : {}),
         trigger: { kind: "risingEdge", tag: tag("req") },
         handshake: {
           done: tag("done"),
           ng: tag("ng"),
           errorCode: tag("err"),
+          ...(this.doneId ? { doneId: tag("doneid") } : {}),
           requestOffTimeoutMs: 30_000,
         },
         action: {
@@ -634,6 +665,15 @@ export class Stack {
     }
   }
 
+  /** No execution is open: the next request is taken. */
+  free(ms = 120_000) {
+    return until(
+      "no execution open",
+      async () => (await this.server.do("status")).openExecutions.length === 0,
+      ms,
+    );
+  }
+
   /** The batches in the table, in the order they were put in. */
   lots(table = "batch") {
     const lots = this.pg.sql(`select batch_id from p.${table} order by seq`);
@@ -691,8 +731,9 @@ export class Stack {
 }
 
 /** Runs `test` with a stack of its own, and leaves what it found in a file. */
-export async function accept(name, columns, test) {
-  const stack = new Stack(name, columns);
+export async function accept(name, columns, test, options) {
+  const stack = new Stack(name, columns, options);
+  ({ name } = stack);
   const from = Date.now();
   let ending = false;
   const end = async () => {
