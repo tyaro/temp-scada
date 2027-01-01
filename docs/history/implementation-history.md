@@ -4,6 +4,10 @@
 
 開発計画から日付付き記録を移した。元ファイルには従来の見出しanchorと、折りたたみ式の移動先案内を残している。
 
+## Hub 登録用 CSV を Hub の版で分ける（2027-01-01）
+
+alpha.13 の次の Hub は、書込みの可否をグループごとに決め、タグの CSV の `writable` の列を断る。割付の一覧表で取り込む Hub の版を選べるようにし、次の版では、グループごとに、割付に要る書込みの許可と、取り込む前に Hub で確かめることを出す（[設計](../design/equipment/equipment-register-design.md)）。次の版の Hub での取込みは、まだ試していない。
+
 ## バッチ記録の一覧と CSV の画面（S10b B5b、2026-12-31）
 
 server の端末の Runtime の「自動の処理」の窓に「DB の記録」を足した。Hub の Dataset を選び、条件と並べ方を付けて 100 件ずつ見て、全部を CSV に保存できる。見るのにログインは要らず、CSV に保存できるのは管理者だけ（[設計](../design/runtime/batch-record-list.md) §5）。模擬の Hub とブラウザで試験した。実 Hub と PostgreSQL では未確認。

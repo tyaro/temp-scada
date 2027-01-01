@@ -285,6 +285,32 @@ test("exports the saved names as a Hub tag CSV without checking them against sam
   // Without two dots the name has no connection and group.
   await expect(skipped).toContainText("P-102");
   await expect(skipped).toContainText("Pump02Current");
+  const groups = dialog.getByRole("table", { name: "グループの書込みの許可" });
+  await expect(groups).toHaveCount(0);
+
+  // After alpha.13 the Hub takes no writable column: the group decides.
+  await dialog.getByLabel("取り込む Hub").selectOption("group");
+  await expect(dialog).toContainText("取り込む前に Hub で確かめることを");
+  const next = page.waitForEvent("download");
+  await exportButton.click();
+  const second = await next;
+  expect(second.suggestedFilename()).toBe(
+    "hub-tags-共有Symbol _ 読取slotの状態確認-after-alpha13.csv",
+  );
+  const grouped = await readFile((await second.path())!, "utf8");
+  expect(grouped).toBe(
+    csv.replace("writable,", "").replaceAll(",true,false,plc,", ",true,plc,"),
+  );
+  await expect(groups.getByRole("row")).toHaveCount(3);
+  await expect(groups.getByRole("row").nth(2)).toContainText(
+    "不明（Hub で確かめる）",
+  );
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await dialog.getByRole("button", { name: "手順と表をコピー" }).click();
+  await expect(dialog).toContainText("手順と表をコピーしました。");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
+    "Demo\tWater\t0件\t2件\t不明",
+  );
 });
 
 test("imports a vendor I/O list CSV after choosing its columns", async ({

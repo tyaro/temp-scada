@@ -26,8 +26,11 @@
   import {
     hubTagCsv,
     hubTagCsvFileName,
+    type HubTagCsvFormat,
+    type HubTagCsvGroup,
     type HubTagCsvSkip,
   } from "../hub-tag-csv";
+  import HubGroupGuide from "./HubGroupGuide.svelte";
   import {
     decodeIoCsv,
     guessIoCsvColumns,
@@ -213,9 +216,13 @@
   let writeTagsShown = $state(false);
   /** Names left out of the last Hub CSV because they cannot be split. */
   let skipped = $state<HubTagCsvSkip[]>([]);
+  let hubFormat = $state<HubTagCsvFormat>("tag");
+  /** Groups of the last Hub CSV, when the Hub permits writing by the group. */
+  let hubGroups = $state<HubTagCsvGroup[]>([]);
   /** Exports saved bindings only, so unapplied cells must be applied first. */
   function exportHubCsv() {
     error = "";
+    hubGroups = [];
     if (changes.length) {
       skipped = [];
       message = "";
@@ -224,7 +231,7 @@
     }
     // Sample candidates are not the Hub's tag list: leave nothing out by them.
     const hubChecked = checking && catalogSelection !== sampleSelection;
-    const result = hubTagCsv(project, hubChecked ? index : null);
+    const result = hubTagCsv(project, hubChecked ? index : null, hubFormat);
     skipped = result.invalid;
     ioSkipped = [];
     const notes = [
@@ -243,11 +250,12 @@
     }
     downloadBlob(
       new Blob([result.csv], { type: "text/csv;charset=utf-8" }),
-      hubTagCsvFileName(project.manifest.name),
+      hubTagCsvFileName(project.manifest.name, hubFormat),
     );
     const fill = result.untyped
       ? `address 列と、dataType 列が空の${result.untyped}件（数値など）は dataType 列も埋めてから`
       : "address 列を埋めてから";
+    if (hubFormat === "group") hubGroups = result.groups;
     message = `Hub 登録用 CSV に${result.rows}件を書き出しました。${notes}${fill} Hub で取り込んでください。`;
   }
   let ioInput = $state<HTMLInputElement>();
@@ -453,6 +461,17 @@
             if (file) void readIoCsv(file);
           }}
         />
+        <label class="kind"
+          ><span>取り込む Hub</span><select
+            class="banto-field-control"
+            bind:value={hubFormat}
+            onchange={() => (hubGroups = [])}
+            ><option value="tag">v0.3.0-alpha.13 まで</option><option
+              value="group"
+              >alpha.13 より後（書込みの許可はグループごと）</option
+            ></select
+          ></label
+        >
         <button type="button" onclick={exportHubCsv}
           >Hub 登録用 CSV を書き出す</button
         >
@@ -548,6 +567,18 @@
             取り込まなかった行のうち先頭の{SKIPPED_SHOWN}行だけを示しています（ほか{ioSkipped.length -
               SKIPPED_SHOWN}行）。
           </p>{/if}
+      {/if}
+      {#if hubGroups.length}
+        <HubGroupGuide
+          groups={hubGroups}
+          fileName={hubTagCsvFileName(project.manifest.name, hubFormat)}
+        />
+      {:else if hubFormat === "group"}
+        <p class="warn">
+          この Hub では、書込みの可否を CSV
+          でなくグループごとに決めます。書き出すと、取り込む前に Hub
+          で確かめることをグループごとに示します。
+        </p>
       {/if}
       {#if skipped.length}
         <div class="scroll skipped">
