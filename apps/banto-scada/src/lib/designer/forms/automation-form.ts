@@ -131,12 +131,19 @@ export function automationFormCommand(
     throw new Error(
       "バッチ記録では、合図を「bit の立ち上がり」にし、完了を PLC に「返す」にしてください",
     );
+  // 済んだ番号（doneId）の欄はまだ無い。あるものは、バッチ記録である限りそのまま残す。
+  const doneId = base.handshake?.doneId;
+  const keeps = doneId !== undefined && text(data, "action") === "batchRecord";
   const automation: Automation = {
     id: base.id,
     name,
     enabled: base.enabled,
     trigger,
-    ...(handshake ? { handshake: handshakeOf(data) } : {}),
+    ...(handshake
+      ? {
+          handshake: { ...handshakeOf(data), ...(keeps ? { doneId } : {}) },
+        }
+      : {}),
     action: actionOf(data, base),
     ...(perMinute === undefined ? {} : { limit: { perMinute } }),
   };

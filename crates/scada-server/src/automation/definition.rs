@@ -42,6 +42,7 @@ pub(crate) struct Handshake {
     done: String,
     ng: Option<String>,
     error_code: Option<String>,
+    done_id: Option<String>,
     request_off_timeout_ms: f64,
 }
 
@@ -145,6 +146,7 @@ impl Automation {
             done: handshake.done.clone(),
             ng: handshake.ng.clone(),
             error_code: handshake.error_code.clone(),
+            done_id: handshake.done_id.clone(),
         })
     }
 
@@ -238,6 +240,7 @@ mod tests {
                     assert_eq!(Some(tags.done.as_str()), tag("done"));
                     assert_eq!(tags.ng.as_deref(), tag("ng"));
                     assert_eq!(tags.error_code.as_deref(), tag("errorCode"));
+                    assert_eq!(tags.done_id.as_deref(), tag("doneId"));
                 }
                 let limit = json["limit"]["perMinute"].as_f64().unwrap_or(60.0);
                 assert_eq!(f64::from(automation.per_minute()), limit);

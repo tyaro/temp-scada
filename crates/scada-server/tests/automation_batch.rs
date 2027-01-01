@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use banto_tagclient::{
-    DbBatchId, DbCommandRequest, DbCommandSchema,
+    CatalogTag, DbBatchId, DbCommandRequest, DbCommandSchema,
     DbDuplicateContent::{self, Match, Mismatch, NotReported, Unverified},
     DbExecuteOutcome, DbNotSentReason, DbResendPolicy, DbUnknownReason, DbValue, ErrorKind,
     ReadValue, TagClientConnectionState,
@@ -19,12 +19,13 @@ use scada_server::{
     AutomationApplyError, BatchFuture, BatchRecorder, BatchRow, BatchSending, BatchState,
     BatchesMoved, ErrorCode, ExecutionLease, ExecutionState, HubAnswer, HubIdFuture, HubWrite,
     HubWriteFuture, HubWriter, LedgerNumber, LedgerNumberStore, MaySend, MemoryLedgerNumbers,
-    ReadTogetherError, ResendConfirmed, RunOutcome, RunRecord, SameDestination, SendingStop,
-    SendingStopReason, ServerCore, ServerError, ServiceId, WriteValue, AUTOMATION_DB,
+    ReadTogetherError, ResendConfirmed, ResultWrite, RunOutcome, RunRecord, SameDestination,
+    SendingStop, SendingStopReason, ServerCore, ServerError, ServiceId, WriteValue, AUTOMATION_DB,
     BATCH_ANSWER_LOST, BATCH_CONTRACT_CHANGED, BATCH_DUPLICATE, BATCH_DUPLICATE_DIFFERS,
-    BATCH_DUPLICATE_UNVERIFIED, BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT, BATCH_KEPT_BEFORE,
-    BATCH_NO_KEY, BATCH_OTHER_VALUES, BATCH_QUEUE_FULL, BATCH_RESTORE_MARKER, BATCH_RESULT_UNKNOWN,
-    BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT, HUB_SETTINGS_CHANGED, RUN_INTERRUPTED,
+    BATCH_DUPLICATE_UNVERIFIED, BATCH_ID_CHANGED, BATCH_ID_NOT_EXACT, BATCH_ID_ZERO,
+    BATCH_KEPT_BEFORE, BATCH_NO_KEY, BATCH_OTHER_VALUES, BATCH_QUEUE_FULL, BATCH_RESTORE_MARKER,
+    BATCH_RESULT_UNKNOWN, BATCH_TAG_MOVED, BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT,
+    HUB_SETTINGS_CHANGED, RUN_INTERRUPTED,
 };
 use serde_json::{json, Value};
 use support::reader::{catalog_json, status_json, MockReader};
@@ -60,6 +61,8 @@ struct Plant {
     /// The writes of 0 still to come that do not reach the PLC now, and whose
     /// answer is lost.
     late: Arc<Mutex<usize>>,
+    /// The writes that do not reach the PLC either, each once.
+    lost: Arc<Mutex<Vec<&'static str>>>,
 }
 
 fn good(tag: &str) -> ReadValue {
@@ -84,6 +87,7 @@ impl Plant {
         let values: Vec<String> = (0..COLUMNS).map(|i| format!("V{i}")).collect();
         let mut names = vec!["REQ", "DONE", "NG", "ERR", "LOT"];
         names.extend(values.iter().map(String::as_str));
+        names.push("DONE_ID");
         let mut catalog = catalog_json(&names);
         for i in 0..3 {
             catalog["tags"][i]["data_type"] = json!("bit");
@@ -91,6 +95,9 @@ impl Plant {
         for i in 3..5 {
             catalog["tags"][i]["data_type"] = json!("i32");
         }
+        let done_id = &mut catalog["tags"][names.len() - 1];
+        done_id["data_type"] = json!("i32");
+        done_id["address"] = json!("D200");
         reader.script().catalog = serde_json::from_value(catalog).unwrap();
         let plant = Self {
             hub,
@@ -102,6 +109,7 @@ impl Plant {
             hold: Arc::default(),
             connect: Arc::default(),
             late: Arc::default(),
+            lost: Arc::default(),
         };
         plant.read_as(|_, _, tags| all_good(tags));
         for bit in ["REQ", "DONE", "NG"] {
@@ -206,13 +214,14 @@ impl HubWriter for Plant {
             WriteValue::Num(v) => v,
             WriteValue::Text(_) => panic!("no automation writes a text"),
         };
-        self.writes
-            .lock()
-            .unwrap()
-            .push(format!("{}={v}", write.target));
+        let written = format!("{}={v}", write.target);
+        let mut lost = self.lost.lock().unwrap();
+        let is_lost = lost.iter().position(|lost| *lost == written);
+        let is_lost = is_lost.map(|at| lost.remove(at)).is_some();
+        self.writes.lock().unwrap().push(written);
         let mut late = self.late.lock().unwrap();
-        if v == 0.0 && *late > 0 {
-            *late -= 1;
+        if is_lost || v == 0.0 && *late > 0 {
+            *late -= usize::from(!is_lost);
             let reason = "write_uncertain".into();
             return Box::pin(async {
                 HubAnswer::Uncertain {
@@ -1736,4 +1745,326 @@ async fn a_trial_tells_all_that_differs_from_the_command() {
     plant.reader.script().catalog = catalog;
     let missing = core.try_automation_batch(project(), A1.into()).await;
     assert!(matches!(missing, Err(AutomationApplyError::Types { .. })));
+}
+
+/// [`project`] with the number told before `done`.
+fn with_done_id() -> Value {
+    let mut project: Value = serde_json::from_str(&project()).unwrap();
+    project["automations"][0]["handshake"]["doneId"] = json!("DONE_ID");
+    project
+}
+
+async fn running_with_done_id(plant: &Plant, profile: &TempProfile) -> ServerCore {
+    plant.put("DONE_ID", 0.0);
+    let core = plant.start(profile);
+    core.apply_automations(&with_done_id().to_string(), "sha256:1", "管理者")
+        .await
+        .expect("applied");
+    resubscribed().await;
+    core
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_number_kept_is_told_before_done() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = running_with_done_id(&plant, &profile).await;
+    // Also when it was kept before.
+    for _ in 0..2 {
+        assert_eq!(plant.ask(7).await, ["DONE_ID=7", "DONE=1"]);
+    }
+    assert_eq!(last(&core).0.reason.as_deref(), Some(BATCH_KEPT_BEFORE));
+    // Not when it is not kept: other values, and the number the PLC starts with.
+    plant.read_as(|_, _, tags| {
+        let read = |tag: &String| match tag.as_str() {
+            "LOT" => ReadValue::Num(7.0),
+            "V1" => ReadValue::Num(0.5),
+            tag => good(tag),
+        };
+        Ok(tags.iter().map(read).collect())
+    });
+    plant.set("REQ", 1.0).await;
+    assert_eq!(plant.writes(), ["ERR=6", "NG=1"]);
+    plant.set("REQ", 0.0).await;
+    plant.writes();
+    assert_eq!(plant.ask(0).await, ["ERR=2", "NG=1"]);
+    assert_eq!(last(&core).0.reason.as_deref(), Some(BATCH_ID_ZERO));
+}
+
+/// What the ladder of the signal sheet sees: its batch is done with. With the
+/// number compared, it must be so; `bits` is what one without it would see.
+struct Ladder<'a> {
+    plant: &'a Plant,
+    db: rusqlite::Connection,
+    lot: i16,
+    bits: bool,
+}
+
+impl Ladder<'_> {
+    fn look(&mut self, at: &str) {
+        let on = |tag: &str| self.plant.reader.script().read_values[tag];
+        let kept: bool = self
+            .db
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM batch_ids WHERE batch_id = ?1)",
+                [self.lot.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let bits = on("REQ") == 1.0 && on("DONE") == 1.0 && on("NG") == 0.0;
+        assert!(
+            !bits || on("DONE_ID") != f64::from(self.lot) || kept,
+            "{at}"
+        );
+        self.bits |= bits && !kept;
+    }
+
+    async fn set(&mut self, tag: &str, v: f64, at: &str) {
+        self.plant.put(tag, v);
+        self.look(at);
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            self.look(at);
+        }
+    }
+}
+
+/// Each write of a batch gets lost and reaches the PLC at any later step: a
+/// batch that was not kept is never taken for done.
+#[tokio::test(start_paused = true)]
+async fn a_late_write_never_tells_of_a_batch_that_was_not_kept() {
+    let mut without_the_number = 0;
+    for (lost, tag, v) in [
+        ("DONE_ID=7", "DONE_ID", 7.0),
+        ("DONE=1", "DONE", 1.0),
+        ("DONE=0", "DONE", 0.0),
+    ] {
+        for arrives in 0..6 {
+            let at = format!("{lost} at {arrives}");
+            let (profile, plant) = (TempProfile::new(), Plant::new());
+            let core = running_with_done_id(&plant, &profile).await;
+            let db = rusqlite::Connection::open(profile.path().join(AUTOMATION_DB)).unwrap();
+            let mut plc = Ladder {
+                plant: &plant,
+                db,
+                lot: 7,
+                bits: false,
+            };
+            plant.lost.lock().unwrap().push(lost);
+            plant.lot(7);
+            plc.set("REQ", 1.0, &at).await;
+            plc.set("REQ", 0.0, &at).await;
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            assert_eq!(state(&core), None, "{at}");
+            assert!(plant.lost.lock().unwrap().is_empty(), "{at}");
+            // Again, as if the PLC had seen nothing.
+            plc.set("REQ", 1.0, &at).await;
+            assert_eq!(plant.reader.script().read_values["DONE"], 1.0, "{at}");
+            plc.set("REQ", 0.0, &at).await;
+
+            // The next is refused at first, then kept; the late one comes.
+            plc.lot = 8;
+            plant.read_as(|_, _, tags| {
+                let read = |tag: &String| match tag.as_str() {
+                    "LOT" => ReadValue::Num(8.5),
+                    tag => good(tag),
+                };
+                Ok(tags.iter().map(read).collect())
+            });
+            for step in 0..6 {
+                if step == arrives {
+                    plc.set(tag, v, &at).await;
+                }
+                match step {
+                    0 | 3 => plant.put("REQ", 1.0),
+                    1 | 4 => settle().await,
+                    _ => {
+                        plc.set("REQ", 0.0, &at).await;
+                        plant.lot(8);
+                    }
+                }
+                plc.look(&at);
+            }
+            without_the_number += usize::from(plc.bits);
+            core.stop();
+        }
+    }
+    // The steps do reach what the number is for.
+    assert!(without_the_number > 0);
+}
+
+/// A number that did not arrive for certain is not followed by `done`: the PLC
+/// asks again.
+#[tokio::test(start_paused = true)]
+async fn done_waits_for_its_number() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = running_with_done_id(&plant, &profile).await;
+    plant.lost.lock().unwrap().push("DONE_ID=7");
+    assert_eq!(plant.ask(7).await, ["DONE_ID=7"]);
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    plant.writes();
+    assert_eq!(state(&core), None);
+    assert_eq!(plant.ask(7).await, ["DONE_ID=7", "DONE=1"]);
+    assert_eq!(plant.entries().len(), 1);
+}
+
+/// The server stops after the batch was kept, and the PLC has the next one
+/// when it goes on: the number is that of the batch kept.
+#[tokio::test(start_paused = true)]
+async fn the_next_server_tells_the_number_that_was_kept() {
+    for (left, told) in [
+        ("unsent", &["DONE_ID=7", "DONE=1"][..]),
+        ("sending", &[]),
+        ("accepted", &[]),
+    ] {
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        let core = running_with_done_id(&plant, &profile).await;
+        plant.lot(7);
+        plant.set("REQ", 1.0).await;
+        plant.writes();
+        core.stop();
+        let db = rusqlite::Connection::open(profile.path().join(AUTOMATION_DB)).unwrap();
+        // Put off once: the relay takes each correlation id once.
+        db.execute(
+            "UPDATE executions SET result_write = ?1, put_off = 1",
+            [left],
+        )
+        .unwrap();
+        for tag in ["DONE", "DONE_ID"] {
+            plant.put(tag, 0.0);
+        }
+        plant.lot(8);
+        let core = plant.start(&profile);
+        resubscribed().await;
+        assert_eq!(plant.writes(), told, "{left}");
+        // The PLC sees another number, gives up and asks again.
+        plant.set("REQ", 0.0).await;
+        plant.writes();
+        assert_eq!(plant.ask(8).await, ["DONE_ID=8", "DONE=1"], "{left}");
+        assert_eq!(state(&core), None, "{left}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_done_id_the_server_does_not_have_alone_is_refused() {
+    for (change, said) in [("writable", "書込みを許可"), ("address", "同じ番地")] {
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        {
+            let mut script = plant.reader.script();
+            let tags = &mut script.catalog.tags;
+            let lot = tags.iter().find(|t| t.external_name == "LOT").unwrap();
+            let (connection, address) = (lot.connection.clone(), lot.address.clone());
+            let done_id = tags.iter_mut().find(|t| t.external_name == "DONE_ID");
+            let done_id = done_id.unwrap();
+            if change == "writable" {
+                done_id.writable = false;
+            } else {
+                (done_id.connection, done_id.address) = (connection, address);
+            }
+        }
+        let core = plant.start(&profile);
+        let project = with_done_id().to_string();
+        let refused = core.apply_automations(&project, "sha256:1", "管理者").await;
+        let refused = refused.unwrap_err();
+        let AutomationApplyError::Invalid { message } = &refused else {
+            panic!("{refused:?}");
+        };
+        assert!(message.contains(said), "{message}");
+    }
+}
+
+/// The Hub, still the same one, gets its tags changed after the apply.
+fn change_tag(plant: &Plant, name: &str, change: impl FnOnce(&mut CatalogTag)) {
+    let mut script = plant.reader.script();
+    let mut tags = script.catalog.tags.iter_mut();
+    change(tags.find(|t| t.external_name == name).unwrap());
+}
+
+/// No number is told where the PLC may not look for it, or keeps its own: not
+/// of a batch asked for after the change, nor of one kept before it.
+#[tokio::test(start_paused = true)]
+async fn a_number_is_not_told_once_the_hub_has_its_tags_elsewhere() {
+    type Change = fn(&Plant);
+    let changes: [(&str, Change); 5] = [
+        ("the address of the number", |p| {
+            change_tag(p, "DONE_ID", |t| t.address = "D100".into())
+        }),
+        ("another address", |p| {
+            change_tag(p, "DONE_ID", |t| t.address = "D300".into())
+        }),
+        ("another type", |p| {
+            change_tag(p, "DONE_ID", |t| t.data_type = "i16".into())
+        }),
+        ("not writable", |p| {
+            change_tag(p, "DONE_ID", |t| t.writable = false)
+        }),
+        ("the number moved", |p| {
+            change_tag(p, "LOT", |t| t.address = "D400".into())
+        }),
+    ];
+    for (name, change) in changes {
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        let core = running_with_done_id(&plant, &profile).await;
+        plant.lot(7);
+        plant.set("REQ", 1.0).await;
+        plant.writes();
+        put_off_once(core, &profile, &plant, "done_id");
+        change(&plant);
+        let core = plant.start(&profile);
+        resubscribed().await;
+        assert!(plant.writes().is_empty(), "{name}");
+        let row = core.open_automation_executions().unwrap().pop().unwrap();
+        assert_eq!(row.result_write, Some(ResultWrite::Rejected), "{name}");
+        assert_eq!(row.reason.as_deref(), Some(BATCH_TAG_MOVED), "{name}");
+        // The PLC gives up; the next one is not kept.
+        plant.set("REQ", 0.0).await;
+        assert!(plant.writes().is_empty(), "{name}");
+        assert_eq!(plant.ask(8).await, ["ERR=3", "NG=1"], "{name}");
+        assert_eq!(last(&core).0.reason.as_deref(), Some(BATCH_TAG_MOVED));
+    }
+}
+
+/// A ledger that lost the number does not tell `done` alone.
+#[tokio::test(start_paused = true)]
+async fn done_is_not_told_without_its_number() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = running_with_done_id(&plant, &profile).await;
+    plant.lot(7);
+    plant.set("REQ", 1.0).await;
+    plant.writes();
+    put_off_once(core, &profile, &plant, "NULL");
+    let core = plant.start(&profile);
+    resubscribed().await;
+    assert!(plant.writes().is_empty());
+    plant.set("REQ", 0.0).await;
+    assert_eq!(plant.ask(7).await, ["DONE_ID=7", "DONE=1"]);
+    assert_eq!(state(&core), None);
+}
+
+/// The names of things are not tags, also when the Hub has a tag of that name
+/// at the address of `doneId`.
+#[tokio::test(start_paused = true)]
+async fn only_tags_are_compared_with_the_address_of_done_id() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    for (at, name) in ["記録", "batch_log", "c0"].into_iter().enumerate() {
+        let mut script = plant.reader.script();
+        let mut tag = script.catalog.tags.last().unwrap().clone();
+        tag.external_name = name.into();
+        tag.tag_key = format!("c.g.other{at}");
+        script.catalog.tags.push(tag);
+    }
+    let core = running_with_done_id(&plant, &profile).await;
+    assert_eq!(plant.ask(7).await, ["DONE_ID=7", "DONE=1"]);
+    assert_eq!(state(&core), None);
+}
+
+/// Stops the server with the result of its open execution put off once: the
+/// relay takes each correlation id once. `done_id` is what is left of it.
+fn put_off_once(core: ServerCore, profile: &TempProfile, plant: &Plant, done_id: &str) {
+    core.stop();
+    plant.put("DONE", 0.0);
+    plant.put("DONE_ID", 0.0);
+    let db = rusqlite::Connection::open(profile.path().join(AUTOMATION_DB)).unwrap();
+    let sql =
+        format!("UPDATE executions SET result_write = 'unsent', put_off = 1, done_id = {done_id}");
+    db.execute(&sql, []).unwrap();
 }

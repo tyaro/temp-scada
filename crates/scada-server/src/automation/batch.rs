@@ -32,6 +32,9 @@ pub(super) const MAX_EXACT: f64 = 9_007_199_254_740_991.0;
 pub const BATCH_ID_CHANGED: &str = "batch_id_changed";
 /// The reason of a batch whose identity is not an exact integer nor a text.
 pub const BATCH_ID_NOT_EXACT: &str = "batch_id_not_exact";
+/// The reason of a batch of the number 0 when `doneId` is used: the PLC has 0
+/// there before anything was told.
+pub const BATCH_ID_ZERO: &str = "batch_id_zero";
 /// The reason of a batch during whose reads the Hub's settings changed.
 pub const HUB_SETTINGS_CHANGED: &str = "hub_settings_changed";
 
@@ -221,6 +224,7 @@ pub(super) fn is_of_the_values(reason: &str) -> bool {
     [
         BATCH_ID_CHANGED,
         BATCH_ID_NOT_EXACT,
+        BATCH_ID_ZERO,
         BATCH_TAG_TYPE_CHANGED,
         BATCH_VALUE_NOT_FIT,
     ]

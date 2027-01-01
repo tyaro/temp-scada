@@ -41,12 +41,13 @@ use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::Instant;
 
 use self::handshake::{Open, StepEnd, Watching};
-use super::batch::{self, BatchPlan};
+use super::batch::{self, BatchId, BatchPlan, BATCH_ID_ZERO};
 use super::batch_db::{
     BATCH_CONTRACT_CHANGED, BATCH_NO_KEY, BATCH_OTHER_VALUES, BATCH_QUEUE_FULL,
     BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT,
 };
 use super::definition::{Action, Automation, BatchColumn, Constant, Definition, Source, Trigger};
+use super::done_id::BATCH_TAG_MOVED;
 use super::ledger::batches::{Kept, OPEN_BATCHES};
 use super::ledger::{
     now_ms, NewRun, OpenExecution, RunOutcome, StoppedAutomation, RUN_INTERRUPTED,
@@ -865,6 +866,12 @@ impl Run {
     /// Reads a batch's tags in groups and keeps the record to be sent (§4.5),
     /// which ends the run too. Nothing is kept unless every group was read of
     /// one batch, with one setting of the Hub, and the request is still on.
+    fn tells_done_id(&self) -> bool {
+        let tags = self.definition.find(&self.automation);
+        let tags = tags.and_then(|a| a.handshake_tags());
+        tags.is_some_and(|tags| tags.done_id.is_some())
+    }
+
     async fn record_batch(
         &self,
         command: &str,
@@ -910,7 +917,15 @@ impl Run {
         if !target.has_types(batch_id, columns, &read.types) {
             return Err(BATCH_TAG_TYPE_CHANGED.into());
         }
+        if !self.definition.done_id_stays(&self.automation, &read.tags) {
+            return Err(BATCH_TAG_MOVED.into());
+        }
         let (batch_id, values) = plan.take(&read.values)?;
+        let done_id = match batch_id {
+            BatchId::Int(0) if self.tells_done_id() => return Err(BATCH_ID_ZERO.into()),
+            BatchId::Int(id) => Some(id),
+            BatchId::Text(_) => None,
+        };
         let request = target.request(&self.id, &batch_id, self.triggered_at_ms, &values);
         let request = request.map_err(|column| {
             eprintln!(
@@ -933,9 +948,13 @@ impl Run {
         if !side.may_execute() {
             return Err(NOT_EXECUTING.into());
         }
-        let kept = side
-            .lock()
-            .keep_batch(asked, &self.definition.hub_id, &entry, OPEN_BATCHES);
+        let kept = side.lock().keep_batch(
+            asked,
+            &self.definition.hub_id,
+            &entry,
+            done_id,
+            OPEN_BATCHES,
+        );
         match kept {
             Ok(Kept::Stored) => {
                 side.batches.notify_one();

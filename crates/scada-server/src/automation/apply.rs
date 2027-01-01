@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use super::batch_db::{self, BatchRecorder, BatchTargets};
 use super::definition::Definition;
+use super::done_id;
 use super::engine::on_hub;
 use super::ledger::{NewDefinition, OpenExecution};
 use crate::api::{HubLink, HubLinkState};
@@ -60,6 +61,7 @@ pub enum TagRole {
     Done,
     Ng,
     ErrorCode,
+    DoneId,
     WriteTarget,
 }
 
@@ -236,9 +238,10 @@ pub(crate) async fn prepare(
     let batch_targets = match &recorder {
         Some(recorder) => {
             let read = Definition::read(&automations).map_err(|error| invalid(error.message))?;
-            batch_db::targets(&**recorder, &catalog.hub_id, &read, &types)
-                .await
-                .map_err(invalid)?
+            let targets = batch_db::targets(&**recorder, &catalog.hub_id, &read, &types);
+            let mut targets = targets.await.map_err(invalid)?;
+            done_id::fix(&mut targets, &read, &catalog.catalog.tags).map_err(invalid)?;
+            targets
         }
         None => BatchTargets::new(),
     };
@@ -366,9 +369,9 @@ pub(super) fn field(name: &str, value: &str) -> Result<(), String> {
 }
 
 /// The tags of the new definition that open executions reserve (§4.9):
-/// used as a request, `done`, `ng`, `errorCode` or write target. An
+/// used as a request, `done`, `ng`, `errorCode`, `doneId` or write target. An
 /// automation whose handshake is the execution's own (the same request,
-/// `done`, `ng` and `errorCode`) does not break the reservation: the
+/// `done`, `ng`, `errorCode` and `doneId`) does not break the reservation: the
 /// execution is closed with the same tags the new definition then uses.
 /// In the order of the definition, then of the executions.
 pub(crate) fn reservations(automations: &Value, open: &[OpenExecution]) -> Vec<ReservedTag> {
@@ -400,11 +403,11 @@ pub(crate) fn reservations(automations: &Value, open: &[OpenExecution]) -> Vec<R
     out
 }
 
-/// The request, `done`, `ng`, `errorCode` and write target of an
+/// The request, `done`, `ng`, `errorCode`, `doneId` and write target of an
 /// automation, those present. The third field is true for the trigger tag
 /// of an automation without a handshake: it only reads the tag, so it
 /// conflicts with an execution's request (A1 keeps a handshake's request
-/// to one automation) but not with its `done`, `ng` or `errorCode`.
+/// to one automation) but not with its other tags.
 fn uses(automation: &Value) -> Vec<(TagRole, &str, bool)> {
     let mut out = Vec::new();
     let handshake = automation.get("handshake");
@@ -416,6 +419,7 @@ fn uses(automation: &Value) -> Vec<(TagRole, &str, bool)> {
             (TagRole::Done, "done"),
             (TagRole::Ng, "ng"),
             (TagRole::ErrorCode, "errorCode"),
+            (TagRole::DoneId, "doneId"),
         ] {
             if let Some(tag) = handshake[key].as_str() {
                 out.push((role, tag, false));
@@ -440,6 +444,7 @@ fn same_handshake(automation: &Value, execution: &OpenExecution) -> bool {
         && handshake["done"].as_str() == Some(tags.done.as_str())
         && handshake["ng"].as_str() == tags.ng.as_deref()
         && handshake["errorCode"].as_str() == tags.error_code.as_deref()
+        && handshake["doneId"].as_str() == tags.done_id.as_deref()
 }
 
 /// The code a refusal maps to, for a host that answers one code.

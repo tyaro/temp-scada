@@ -34,6 +34,7 @@ use crate::api::{HubLink, HubLinkState};
 use crate::automation::batch::{is_of_the_values, HUB_SETTINGS_CHANGED};
 use crate::automation::batch_db::{BATCH_NO_KEY, BATCH_OTHER_VALUES, BATCH_QUEUE_FULL};
 use crate::automation::definition::{Action, Definition};
+use crate::automation::done_id::BATCH_TAG_MOVED;
 use crate::automation::ledger::{
     now_ms, CloseNote, ExecutionState, OpenExecution, ResultWrite, RunOutcome, RUN_INTERRUPTED,
 };
@@ -41,7 +42,9 @@ use crate::automation::signal::Signal;
 use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
 use crate::hub_read::HubReadRequest;
-use crate::relay::{AutomationWrite, GivenUp, RelayOutcome, WriteValue, GIVEN_UP_LIMIT};
+use crate::relay::{
+    same_hub_id, AutomationWrite, GivenUp, RelayOutcome, WriteValue, GIVEN_UP_LIMIT,
+};
 use crate::values::{self, TapView};
 
 /// The reason of a clean-up whose bit was still on when read back.
@@ -589,12 +592,18 @@ impl Engine {
             return;
         };
         let done = open.row.state == ExecutionState::Done;
-        let (outcome, code) = if done {
-            (RunOutcome::Succeeded, None)
+        let (tags, number) = (&open.row.tags, open.row.done_id);
+        let (outcome, before) = if done {
+            (RunOutcome::Succeeded, tags.done_id.as_ref().zip(number))
         } else {
-            let code = open.row.tags.error_code.clone();
-            (RunOutcome::Failed, code.filter(|_| !open.row.code_accepted))
+            let code = error_code_of(open.row.reason.as_deref());
+            (
+                RunOutcome::Failed,
+                tags.error_code.as_ref().map(|tag| (tag, code.into())),
+            )
         };
+        let before = before.filter(|_| !open.row.code_accepted);
+        let before = before.map(|(tag, number)| (tag.clone(), number as f64));
         let bit = open.bit(outcome).map(str::to_owned);
         let task = self.step_task(open, link);
         let (seen, shared) = (Arc::clone(&open.seen), Arc::clone(&self.shared));
@@ -603,7 +612,7 @@ impl Engine {
             let (seen, shared, read) = (Arc::clone(&seen), Arc::clone(&shared), read.clone());
             Box::pin(async move { seen.given_up(&shared, read).await })
         });
-        self.spawn(request, task.answer(code, bit, given_up));
+        self.spawn(request, task.answer(before, bit, given_up));
     }
 
     /// Steps 4 and 5: clears the bit that may be on and reads both back, in
@@ -759,29 +768,42 @@ struct StepTask {
 }
 
 impl StepTask {
-    /// Step 2 of §4.9: `sending` is stored, then `errorCode` and the bit are
-    /// written, each once, then the answer is stored. A code that was not
-    /// accepted is not followed by `ng`: the PLC would read another one. While
-    /// the request is not known to be on, what is left is put off.
-    async fn answer(self, code: Option<String>, bit: Option<String>, given_up: GivenUp) -> StepEnd {
+    /// Step 2 of §4.9: `sending` is stored, then the number (`errorCode`, or
+    /// `doneId`) and the bit are written, each once, then the answer is stored.
+    /// A number that was not accepted is not followed by its bit: the PLC would
+    /// read another one. While the request is not known to be on, what is left
+    /// is put off.
+    async fn answer(
+        self,
+        before: Option<(String, f64)>,
+        bit: Option<String>,
+        given_up: GivenUp,
+    ) -> StepEnd {
         if !self.store(ResultWrite::Sending, None) {
             return StepEnd::NotStored;
         }
+        if let Some(reason) = self.not_to_be_told().await {
+            self.store(ResultWrite::Rejected, Some(&reason));
+            return StepEnd::Stored;
+        }
         let run = &self.row.run_id;
-        let number = WriteValue::Num(error_code_of(self.row.reason.as_deref()).into());
         // The relay takes a correlation id once, also of a write put off.
         let again = match self.row.put_off {
             0 => String::new(),
             n => format!("-{n}"),
         };
+        let number = before.map(|(tag, number)| (tag, WriteValue::Num(number)));
+        let bit = bit.map(|tag| (tag, WriteValue::Bool(true)));
         let writes = [
-            (code, number, format!("{run}:2{again}")),
-            (bit, WriteValue::Bool(true), format!("{run}:3{again}")),
+            (number, format!("{run}:2{again}")),
+            (bit, format!("{run}:3{again}")),
         ];
         let mut code_accepted = self.row.code_accepted;
         let mut answer = (ResultWrite::Accepted, None);
-        for (target, value, correlation_id) in writes {
-            let Some(target) = target else { continue };
+        for (write, correlation_id) in writes {
+            let Some((target, value)) = write else {
+                continue;
+            };
             let is_code = matches!(value, WriteValue::Num(_));
             let given_up = Some(Arc::clone(&given_up));
             answer = match self.write(target, value, correlation_id, given_up).await {
@@ -802,6 +824,30 @@ impl StepTask {
         // Left `sending` when it is not stored: the PLC may have it.
         self.store(answer.0, answer.1.as_deref());
         StepEnd::Stored
+    }
+
+    /// Why `done` is not told although the batch was kept: its number is not
+    /// known, or the Hub has the tags the PLC compares elsewhere by now. The
+    /// PLC asks again.
+    async fn not_to_be_told(&self) -> Option<String> {
+        if self.row.state != ExecutionState::Done || self.row.tags.done_id.is_none() {
+            return None;
+        }
+        if self.row.done_id.is_none() {
+            return Some(ErrorCode::Internal.as_str().into());
+        }
+        let hub = match self.shared.hub_catalog().await {
+            Ok(hub) => hub,
+            Err(error) => return Some(error.code.as_str().into()),
+        };
+        if !same_hub_id(&hub.hub_id, &self.row.hub_id) || hub.hub_generation != self.link.generation
+        {
+            return Some(ErrorCode::HubChanged.as_str().into());
+        }
+        let stays = self
+            .origin
+            .done_id_stays(&self.row.automation_id, &hub.catalog.tags);
+        (!stays).then(|| BATCH_TAG_MOVED.into())
     }
 
     fn put_off(&self, code_accepted: bool) -> StepEnd {

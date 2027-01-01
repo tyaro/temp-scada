@@ -25,6 +25,9 @@ pub struct AutomationWarning {
     pub triggered_automation_id: String,
 }
 
+/// PLC が途中の値を読まずに比べられる見込みのある型。
+const DONE_ID_TYPES: [&str; 4] = ["i16", "u16", "i32", "u32"];
+
 fn list(project: &Value) -> &[Value] {
     project["automations"]
         .as_array()
@@ -37,7 +40,7 @@ fn handshake_tags(automation: &Value) -> Vec<&str> {
         return Vec::new();
     };
     let mut tags = vec![automation["trigger"]["tag"].as_str().unwrap()];
-    for key in ["done", "ng", "errorCode"] {
+    for key in ["done", "ng", "errorCode", "doneId"] {
         if let Some(tag) = handshake[key].as_str() {
             tags.push(tag);
         }
@@ -48,6 +51,16 @@ fn handshake_tags(automation: &Value) -> Vec<&str> {
 fn write_target(automation: &Value) -> Option<&str> {
     let action = &automation["action"];
     (action["kind"] == "write").then(|| action["target"].as_str().unwrap())
+}
+
+fn batch_tags(automation: &Value) -> Vec<&str> {
+    let action = &automation["action"];
+    if action["kind"] != "batchRecord" {
+        return Vec::new();
+    }
+    let values = action["values"].as_array().unwrap();
+    let values = values.iter().map(|value| value["tag"].as_str().unwrap());
+    values.chain(action["batchId"].as_str()).collect()
 }
 
 fn trigger_tag(automation: &Value) -> Option<&str> {
@@ -81,7 +94,8 @@ pub(crate) fn validate(project: &Value) -> Result<(), String> {
             let distinct: HashSet<&str> = tags.iter().copied().collect();
             if distinct.len() != tags.len() {
                 return Err(
-                    "ハンドシェイクの要求・done・ng・errorCode は別々のタグにしてください".into(),
+                    "ハンドシェイクの要求・done・ng・errorCode・doneId は別々のタグにしてください"
+                        .into(),
                 );
             }
         }
@@ -100,6 +114,17 @@ pub(crate) fn validate(project: &Value) -> Result<(), String> {
         let action = &automation["action"];
         if action["kind"] == "showScreen" && automation.get("handshake").is_some() {
             return Err("画面の切替の処理にはハンドシェイクを付けられません".into());
+        }
+        if let Some(done_id) = automation["handshake"]["doneId"].as_str() {
+            if action["kind"] != "batchRecord" {
+                return Err("済んだ番号（doneId）はバッチ記録の処理にだけ付けられます".into());
+            }
+            // PLC が自分の書いた番号と比べると、いつも一致してしまう
+            if automations.iter().any(|a| batch_tags(a).contains(&done_id)) {
+                return Err(
+                    "済んだ番号（doneId）に、バッチの識別や記録する値のタグは使えません".into(),
+                );
+            }
         }
         if action["kind"] == "showScreen" && !screens.contains(action["screenId"].as_str().unwrap())
         {
@@ -138,7 +163,8 @@ pub(crate) fn validate(project: &Value) -> Result<(), String> {
                 .any(|tag| other_tags.contains(tag))
             {
                 return Err(
-                    "ハンドシェイクの done・ng・errorCode を処理の間で共有しています".into(),
+                    "ハンドシェイクの done・ng・errorCode・doneId を処理の間で共有しています"
+                        .into(),
                 );
             }
         }
@@ -148,7 +174,8 @@ pub(crate) fn validate(project: &Value) -> Result<(), String> {
                 .any(|other| handshake_tags(other).contains(&target))
             {
                 return Err(
-                    "書込先にハンドシェイクの要求・done・ng・errorCode のタグは使えません".into(),
+                    "書込先にハンドシェイクの要求・done・ng・errorCode・doneId のタグは使えません"
+                        .into(),
                 );
             }
         }
@@ -286,6 +313,15 @@ pub fn validate_types(project: &Value, catalog: &HashMap<String, String>) -> Res
                 return Err(
                     "バッチの識別には整数型（i16〜u64）か文字列のタグを指定してください".into(),
                 );
+            }
+            if let Some(tag) = automation["handshake"]["doneId"].as_str() {
+                let done_id = lookup(tag)?;
+                if done_id != data_type || !DONE_ID_TYPES.contains(&done_id) {
+                    return Err(
+                        "済んだ番号（doneId）には、バッチの識別と同じ型で i16〜u32 のタグを指定してください"
+                            .into(),
+                    );
+                }
             }
             for value in action["values"].as_array().unwrap() {
                 lookup(value["tag"].as_str().unwrap())?;

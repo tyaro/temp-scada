@@ -138,7 +138,11 @@ describe("automation form", () => {
       values: [{ column: "speed", tag: "PLC.IN" }],
     },
   };
-  rows.unshift(batch);
+  const told: Automation = {
+    ...batch,
+    handshake: { ...batch.handshake!, doneId: "PLC.DONE_ID" },
+  };
+  rows.unshift(batch, told);
   it("holds 256 values in a batch record", () => {
     const parse = (length: number) => {
       const values = Array.from({ length }, (_, n) => ({
@@ -212,6 +216,9 @@ describe("automation form", () => {
     expect(back).toMatchObject({
       automation: { action: { kind: "write", target: "PLC.OUT" } },
     });
+
+    // Only a batch record tells a number.
+    expect(change({ action: "write", target: "PLC.OUT" }, told)).toEqual(back);
 
     // The signal it needs is said before anything of the hidden fields.
     for (const [key, value] of [

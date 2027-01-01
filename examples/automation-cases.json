@@ -758,7 +758,7 @@
           }
         }
       ],
-      "error": "書込先にハンドシェイクの要求・done・ng・errorCode のタグは使えません"
+      "error": "書込先にハンドシェイクの要求・done・ng・errorCode・doneId のタグは使えません"
     },
     {
       "name": "recipeWrite is not built yet",
@@ -1254,7 +1254,7 @@
           }
         }
       ],
-      "error": "ハンドシェイクの要求・done・ng・errorCode は別々のタグにしてください"
+      "error": "ハンドシェイクの要求・done・ng・errorCode・doneId は別々のタグにしてください"
     },
     {
       "name": "ng equals done",
@@ -1282,7 +1282,7 @@
           }
         }
       ],
-      "error": "ハンドシェイクの要求・done・ng・errorCode は別々のタグにしてください"
+      "error": "ハンドシェイクの要求・done・ng・errorCode・doneId は別々のタグにしてください"
     },
     {
       "name": "errorCode equals ng",
@@ -1311,7 +1311,7 @@
           }
         }
       ],
-      "error": "ハンドシェイクの要求・done・ng・errorCode は別々のタグにしてください"
+      "error": "ハンドシェイクの要求・done・ng・errorCode・doneId は別々のタグにしてください"
     },
     {
       "name": "timer over the default limit",
@@ -1690,7 +1690,7 @@
           }
         }
       ],
-      "error": "ハンドシェイクの done・ng・errorCode を処理の間で共有しています"
+      "error": "ハンドシェイクの done・ng・errorCode・doneId を処理の間で共有しています"
     },
     {
       "name": "errorCode shared between automations",
@@ -1739,7 +1739,7 @@
           }
         }
       ],
-      "error": "ハンドシェイクの done・ng・errorCode を処理の間で共有しています"
+      "error": "ハンドシェイクの done・ng・errorCode・doneId を処理の間で共有しています"
     },
     {
       "name": "done is another automation's request",
@@ -1786,7 +1786,7 @@
           }
         }
       ],
-      "error": "ハンドシェイクの done・ng・errorCode を処理の間で共有しています"
+      "error": "ハンドシェイクの done・ng・errorCode・doneId を処理の間で共有しています"
     },
     {
       "name": "write to its own done",
@@ -1813,7 +1813,7 @@
           }
         }
       ],
-      "error": "書込先にハンドシェイクの要求・done・ng・errorCode のタグは使えません"
+      "error": "書込先にハンドシェイクの要求・done・ng・errorCode・doneId のタグは使えません"
     },
     {
       "name": "write to its own request",
@@ -1840,7 +1840,7 @@
           }
         }
       ],
-      "error": "書込先にハンドシェイクの要求・done・ng・errorCode のタグは使えません"
+      "error": "書込先にハンドシェイクの要求・done・ng・errorCode・doneId のタグは使えません"
     },
     {
       "name": "write to another automation's request",
@@ -1883,7 +1883,7 @@
           }
         }
       ],
-      "error": "書込先にハンドシェイクの要求・done・ng・errorCode のタグは使えません"
+      "error": "書込先にハンドシェイクの要求・done・ng・errorCode・doneId のタグは使えません"
     },
     {
       "name": "write to another automation's errorCode",
@@ -1928,7 +1928,255 @@
           }
         }
       ],
-      "error": "書込先にハンドシェイクの要求・done・ng・errorCode のタグは使えません"
+      "error": "書込先にハンドシェイクの要求・done・ng・errorCode・doneId のタグは使えません"
+    },
+    {
+      "name": "batch record with the done id",
+      "expect": "valid",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR",
+            "doneId": "PLC.DONE_ID"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "done id on a write",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR",
+            "doneId": "PLC.DONE_ID"
+          },
+          "action": {
+            "kind": "write",
+            "target": "PLC.X",
+            "value": {
+              "constant": true
+            }
+          }
+        }
+      ],
+      "error": "済んだ番号（doneId）はバッチ記録の処理にだけ付けられます"
+    },
+    {
+      "name": "done id is the batch id",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR",
+            "doneId": "PLC.LOT"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": "済んだ番号（doneId）に、バッチの識別や記録する値のタグは使えません"
+    },
+    {
+      "name": "done id is a recorded value",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR",
+            "doneId": "PLC.A"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": "済んだ番号（doneId）に、バッチの識別や記録する値のタグは使えません"
+    },
+    {
+      "name": "done id is another automation's batch id",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        },
+        {
+          "id": "0199f900-0000-7000-8000-000000000002",
+          "name": "処理2",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ2"
+          },
+          "handshake": {
+            "done": "PLC.DONE2",
+            "requestOffTimeoutMs": 30000,
+            "doneId": "PLC.LOT"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT2",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": "済んだ番号（doneId）に、バッチの識別や記録する値のタグは使えません"
+    },
+    {
+      "name": "done id is done",
+      "expect": "error",
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR",
+            "doneId": "PLC.DONE"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": "ハンドシェイクの要求・done・ng・errorCode・doneId は別々のタグにしてください"
     }
   ],
   "types": [
@@ -3158,6 +3406,287 @@
         }
       ],
       "error": "カタログにタグがありません: PLC.B"
+    },
+    {
+      "name": "done id i32",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.LOT": "i32",
+        "PLC.A": "f32",
+        "PLC.B": "string",
+        "PLC.DONE_ID": "i32"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR",
+            "doneId": "PLC.DONE_ID"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": null
+    },
+    {
+      "name": "done id u16",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.LOT": "u16",
+        "PLC.A": "f32",
+        "PLC.B": "string",
+        "PLC.DONE_ID": "u16"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR",
+            "doneId": "PLC.DONE_ID"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": null
+    },
+    {
+      "name": "done id of another type",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.LOT": "i32",
+        "PLC.A": "f32",
+        "PLC.B": "string",
+        "PLC.DONE_ID": "u32"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR",
+            "doneId": "PLC.DONE_ID"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": "済んだ番号（doneId）には、バッチの識別と同じ型で i16〜u32 のタグを指定してください"
+    },
+    {
+      "name": "done id i64",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.LOT": "i64",
+        "PLC.A": "f32",
+        "PLC.B": "string",
+        "PLC.DONE_ID": "i64"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR",
+            "doneId": "PLC.DONE_ID"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": "済んだ番号（doneId）には、バッチの識別と同じ型で i16〜u32 のタグを指定してください"
+    },
+    {
+      "name": "done id text",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.LOT": "string",
+        "PLC.A": "f32",
+        "PLC.B": "string",
+        "PLC.DONE_ID": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR",
+            "doneId": "PLC.DONE_ID"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": "済んだ番号（doneId）には、バッチの識別と同じ型で i16〜u32 のタグを指定してください"
+    },
+    {
+      "name": "done id not in the catalog",
+      "catalog": {
+        "PLC.REQ": "bit",
+        "PLC.DONE": "bit",
+        "PLC.NG": "bit",
+        "PLC.ERR": "u16",
+        "PLC.LOT": "i32",
+        "PLC.A": "f32",
+        "PLC.B": "string"
+      },
+      "automations": [
+        {
+          "id": "0199f900-0000-7000-8000-000000000001",
+          "name": "処理1",
+          "enabled": true,
+          "trigger": {
+            "kind": "risingEdge",
+            "tag": "PLC.REQ"
+          },
+          "handshake": {
+            "done": "PLC.DONE",
+            "requestOffTimeoutMs": 30000,
+            "ng": "PLC.NG",
+            "errorCode": "PLC.ERR",
+            "doneId": "PLC.DONE_ID"
+          },
+          "action": {
+            "kind": "batchRecord",
+            "command": "batch_log",
+            "batchId": "PLC.LOT",
+            "values": [
+              {
+                "column": "speed",
+                "tag": "PLC.A"
+              },
+              {
+                "column": "product_name",
+                "tag": "PLC.B"
+              }
+            ]
+          }
+        }
+      ],
+      "error": "カタログにタグがありません: PLC.DONE_ID"
     }
   ]
 }

@@ -323,6 +323,7 @@ fn open_execution(core: &ServerCore, request: &str, done: &str, ng: Option<&str>
                 done: done.into(),
                 ng: ng.map(str::to_owned),
                 error_code: None,
+                done_id: None,
             },
         )
         .unwrap();

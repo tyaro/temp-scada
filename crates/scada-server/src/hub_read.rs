@@ -37,8 +37,9 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use banto_tagclient::{
-    BindingRequest, CatalogSnapshot, ErrorKind, GenerationSnapshot, HubStatus, ReadValue,
-    RestClient, TagClientConnectionState, TagClientHandle, TagClientState, ValuesSnapshot,
+    BindingRequest, CatalogSnapshot, CatalogTag, ErrorKind, GenerationSnapshot, HubStatus,
+    ReadValue, RestClient, TagClientConnectionState, TagClientHandle, TagClientState,
+    ValuesSnapshot,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -856,6 +857,8 @@ pub(crate) struct GroupsRead<T = Vec<ReadValue>> {
     pub values: Vec<T>,
     /// The types of the catalog's tags while they were read, by name.
     pub types: HashMap<String, String>,
+    /// The catalog then.
+    pub tags: Vec<CatalogTag>,
 }
 
 /// Why [`read_groups`] answered nothing.
@@ -902,6 +905,7 @@ pub(crate) async fn read_groups(
         generation: read.generation,
         values: values.map_err(GroupsFailed::Group)?,
         types: read.types,
+        tags: read.tags,
     })
 }
 
@@ -967,9 +971,10 @@ pub(crate) async fn read_each_group(
         values,
         types: settings_after
             .tags
-            .into_iter()
-            .map(|tag| (tag.external_name, tag.data_type))
+            .iter()
+            .map(|tag| (tag.external_name.clone(), tag.data_type.clone()))
             .collect(),
+        tags: settings_after.tags,
     })
 }
 

@@ -176,16 +176,20 @@ pub struct HandshakeTags {
     pub ng: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
+    /// Where the number of the batch kept is told before `done`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_id: Option<String>,
 }
 
 impl HandshakeTags {
-    /// The request, `done`, `ng` and `errorCode`, those present.
+    /// The request, `done`, `ng`, `errorCode` and `doneId`, those present.
     pub fn all(&self) -> impl Iterator<Item = &str> {
         [
             Some(&self.request),
             Some(&self.done),
             self.ng.as_ref(),
             self.error_code.as_ref(),
+            self.done_id.as_ref(),
         ]
         .into_iter()
         .flatten()
@@ -224,12 +228,17 @@ pub struct OpenExecution {
     /// may be another one, so the result is not given any more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_lost_at_ms: Option<u64>,
-    /// `errorCode` was accepted and `ng` put off.
+    /// The number before the bit (`errorCode` or `doneId`) was accepted and the
+    /// bit put off.
     #[serde(default)]
     pub code_accepted: bool,
     /// How often the result was put off before it was sent.
     #[serde(default)]
     pub put_off: u32,
+    /// The number of the batch its run kept, stored with that: only this is
+    /// told as `doneId`, never what the PLC has now.
+    #[serde(skip)]
+    pub done_id: Option<i64>,
     /// A write of 0 was begun whose result is not known: it may reach the PLC
     /// after a later one.
     #[serde(skip)]
@@ -613,8 +622,8 @@ impl Ledger {
         tx.execute(
             "INSERT INTO executions (request_tag, run_id, automation_id, automation_name, \
              revision, hub_id, done_tag, ng_tag, error_code_tag, state, result_write, \
-             started_at_ms, updated_at_ms, reason) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'running', NULL, ?10, ?10, NULL)",
+             started_at_ms, updated_at_ms, reason, done_id_tag) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'running', NULL, ?10, ?10, NULL, ?11)",
             params![
                 tags.request,
                 run.id,
@@ -625,7 +634,8 @@ impl Ledger {
                 tags.done,
                 tags.ng,
                 tags.error_code,
-                ms(now)
+                ms(now),
+                tags.done_id,
             ],
         )
         .map_err(|e| record_failed(&e))?;
@@ -647,6 +657,7 @@ impl Ledger {
             request_lost_at_ms: None,
             code_accepted: false,
             put_off: 0,
+            done_id: None,
             clear_unsure: false,
             batch_sent: None,
         })
@@ -1236,7 +1247,7 @@ const EXECUTION_COLUMNS: &str = "SELECT request_tag, run_id, automation_id, auto
     revision, hub_id, done_tag, ng_tag, error_code_tag, state, result_write, started_at_ms, \
     updated_at_ms, reason, request_late_at_ms, request_fell_at_ms, code_accepted, put_off, request_lost_at_ms, \
     (SELECT sent_at_ms IS NOT NULL FROM batches WHERE batches.run_id = executions.run_id), \
-    clear_unsure FROM executions";
+    clear_unsure, done_id_tag, done_id FROM executions";
 
 fn execution_of(row: &Row<'_>) -> rusqlite::Result<Result<OpenExecution, ServerError>> {
     let state: String = row.get(9)?;
@@ -1253,6 +1264,7 @@ fn execution_of(row: &Row<'_>) -> rusqlite::Result<Result<OpenExecution, ServerE
             done: row.get(6)?,
             ng: row.get(7)?,
             error_code: row.get(8)?,
+            done_id: row.get(21)?,
         },
         run_id: row.get(1)?,
         automation_id: row.get(2)?,
@@ -1271,6 +1283,7 @@ fn execution_of(row: &Row<'_>) -> rusqlite::Result<Result<OpenExecution, ServerE
         request_lost_at_ms: row.get::<_, Option<i64>>(18)?.map(unsigned),
         batch_sent: row.get(19)?,
         clear_unsure: row.get(20)?,
+        done_id: row.get(22)?,
     }))
 }
 
@@ -1507,6 +1520,9 @@ fn open_conn(dir: &Path) -> Result<Connection, ServerError> {
     }
     give_stop_ids(&conn).map_err(|e| record_failed(&e))?;
     add_clear_unsure(&conn).map_err(|e| record_failed(&e))?;
+    for (name, form) in [("done_id_tag", "TEXT"), ("done_id", "INTEGER")] {
+        add_column(&conn, "executions", name, form).map_err(|e| record_failed(&e))?;
+    }
     Ok(conn)
 }
 
@@ -1727,7 +1743,9 @@ fn create_schema(conn: &Connection) -> Result<(), ServerError> {
              request_lost_at_ms INTEGER,
              code_accepted INTEGER NOT NULL DEFAULT 0,
              put_off INTEGER NOT NULL DEFAULT 0,
-             clear_unsure INTEGER NOT NULL DEFAULT 0
+             clear_unsure INTEGER NOT NULL DEFAULT 0,
+             done_id_tag TEXT,
+             done_id INTEGER
          );
          CREATE TABLE runs (
              seq INTEGER PRIMARY KEY AUTOINCREMENT,
