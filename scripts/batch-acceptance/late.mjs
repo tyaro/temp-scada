@@ -13,17 +13,50 @@ await accept(
     const bit = (address, on) => (device, at, value) =>
       device === "M" && at === address && value === on;
     const word = (address) => (device, at) => device === "D" && at === address;
-    /** `then` at the moment `done` is written on. */
-    const atDone = (then) => {
+    /**
+     * At the moment `done` is written on, what was held back arrives. What the
+     * PLC had then, what arrived, and what it had after that.
+     */
+    const overDone = () => {
+      const seen = {};
+      const now = () => ({
+        doneId: plc.long(DONE_ID),
+        done: plc.bit(DONE),
+        ng: plc.bit(NG),
+      });
       plc.onWrite = (address, on) => {
         if (address !== DONE || !on) return false;
         plc.onWrite = null;
-        then();
+        seen.before = now();
+        seen.arrived = plc.late().map(({ writes }) => writes);
+        seen.after = now();
         return false;
       };
+      return seen;
     };
-    const arrived = (what, count = 1) =>
-      ok(`（${what}が 1 つ、後から届いた）`, plc.late() === count);
+    /** The answer to `lot` was there, and just the one old write came over it. */
+    const landed = (seen, lot, write, after) =>
+      same(seen.before, { doneId: lot, done: true, ng: false }) &&
+      same(seen.arrived, [write]) &&
+      same(seen.after, { ...seen.before, ...after });
+    const ID = (lot) => [
+      ["D", DONE_ID, lot],
+      ["D", DONE_ID + 1, 0],
+    ];
+    /** Just this write is held back: it was sent, and did not arrive. */
+    const held = (write) =>
+      same(
+        plc.kept.map(({ writes }) => writes),
+        [write],
+      );
+    const arrived = (what, write) =>
+      ok(
+        `（${what}が 1 つ、後から届いた）`,
+        same(
+          plc.late().map(({ writes }) => writes),
+          [write],
+        ),
+      );
     const once = async (...lots) => {
       for (const lot of lots) await s.recorded(lot, 60_000);
       return same(s.wrong(lots), []);
@@ -34,13 +67,13 @@ await accept(
     plc.holdBack(bit(DONE, true));
     ok(
       "done が届かなければ、応答は無い",
-      (await s.ask(2, NONE)).answer === "none",
+      (await s.ask(2, NONE)).answer === "none" && held([["M", DONE, true]]),
     );
     await s.insist(2);
     await s.free();
     await s.server.kill();
     plc.raise(3, s.values(3));
-    arrived("2 の done＝1");
+    arrived("2 の done＝1", [["M", DONE, true]]);
     ok(
       "番号を見ない PLC なら、控えていない 3 を済みと読む（遅れを再現できている）",
       plc.bit(DONE) && !plc.bit(NG) && !s.lots().includes(3),
@@ -62,7 +95,7 @@ await accept(
     await s.insist(4);
     await s.free();
     plc.raise(5, s.values(5));
-    plc.late();
+    arrived("4 の done＝1", [["M", DONE, true]]);
     const answer = await plc.answer(20_000);
     const had = await s.batch(5);
     ok(
@@ -79,16 +112,30 @@ await accept(
     const without = await s.ask(6, NONE);
     ok(
       "doneId が受理されなければ、done を書かない",
-      without.answer === "none" && plc.times(DONE) === told,
+      without.answer === "none" && plc.times(DONE) === told && held(ID(6)),
     );
     await s.insist(6);
     await s.free();
-    atDone(() => plc.late());
+    // Without an answer to 7 the PLC sees the same, and it must not count.
+    await s.server.kill();
+    const nothing = overDone();
+    const silent = await s.ask(7, NONE);
+    plc.onWrite = null;
+    ok(
+      "（応答そのものが無いときは、上書きを確かめたことにならない）",
+      silent.answer === "none" &&
+        plc.long(DONE_ID) === 6 &&
+        !landed(nothing, 7, ID(6), { doneId: 6 }) &&
+        held(ID(6)),
+      nothing,
+    );
+    await s.serverAgain();
+    const id = overDone();
     const over = await s.ask(7, NONE);
     ok(
-      "古い doneId が上書きすると、7 を済みにしない",
-      over.answer === "none" && plc.long(DONE_ID) === 6,
-      { answer: over.answer, doneId: plc.long(DONE_ID) },
+      "7 の done が立った瞬間に古い doneId が上書きすると、7 を済みにしない",
+      over.answer === "none" && landed(id, 7, ID(6), { doneId: 6 }),
+      { answer: over.answer, ...id },
     );
     await s.insist(7);
     ok("要求し直して 7 も 1 行", await once(6, 7));
@@ -97,12 +144,14 @@ await accept(
     plc.holdBack(bit(NG, true));
     await plc.ask(7, s.values(8), NONE);
     await s.free();
-    atDone(() => plc.late());
+    const ng = overDone();
     const old = await s.ask(8);
     ok(
       "前の ng が、控えた後の 8 に届く: PLC は失敗と読むが、SCADA は控えてある",
-      old.answer === "ng 6" && (await s.batch(8)) !== null,
-      old,
+      old.answer === "ng 6" &&
+        landed(ng, 8, [["M", NG, true]], { ng: true }) &&
+        (await s.batch(8)) !== null,
+      { ...old, ...ng },
     );
     ok(
       "立てていない ng も SCADA が落とし、同じ番号・同じ値の要求し直しで done",
@@ -111,10 +160,13 @@ await accept(
     plc.holdBack(word(ERR));
     const failed = plc.times(NG);
     await plc.ask(8, s.values(9), NONE);
-    ok("errorCode が受理されなければ、ng を書かない", plc.times(NG) === failed);
+    ok(
+      "errorCode が受理されなければ、ng を書かない",
+      plc.times(NG) === failed && held([["D", ERR, 6]]),
+    );
     await s.free();
     plc.raise(9, s.values(9));
-    arrived("前の errorCode");
+    arrived("前の errorCode", [["D", ERR, 6]]);
     ok(
       "古い errorCode だけが届いても、9 は done",
       (await plc.answer(20_000)) === "done",
@@ -126,9 +178,14 @@ await accept(
     plc.holdBack(bit(DONE, false));
     await s.ask(10);
     await s.free();
-    atDone(() => plc.late());
+    const off = overDone();
     const gone = await s.ask(11, NONE);
-    ok("古い 0 が 11 の done を消すと、応答は無い", gone.answer === "none");
+    ok(
+      "11 の done が立った瞬間に古い 0 が届いて消すと、応答は無い",
+      gone.answer === "none" &&
+        landed(off, 11, [["M", DONE, false]], { done: false }),
+      { answer: gone.answer, ...off },
+    );
     await s.insist(11);
     ok("要求し直して 11 も 1 行", await once(10, 11));
 
@@ -144,7 +201,7 @@ await accept(
       if (!other) await s.insist(lot);
       await s.free();
       const from = Date.now();
-      plc.late();
+      arrived(`${what}＝1`, [["M", address, true]]);
       await plc.clear(90_000);
       ok(
         `要求の無いときに届いた ${what}＝1 を、人の操作なしに落とす`,

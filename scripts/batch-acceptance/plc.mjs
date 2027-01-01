@@ -73,19 +73,22 @@ export class Plc {
   /**
    * The next write for which `which(device, address, value)` is true does not
    * arrive, and is not answered: the Hub runs out of time. `late` delivers it,
-   * after whatever was written since. `device` is "M" or "D".
+   * after whatever was written since. `device` is "M" or "D". `then` is given
+   * what was held back, at that moment.
    */
-  holdBack(which) {
+  holdBack(which, then) {
     this.keeps = which;
+    this.keptThen = then;
   }
 
-  /** What was held back arrives now. How many writes. */
-  late() {
-    const writes = this.kept.splice(0);
+  /** What was held back, or one of it, arrives now: `{ writes, ms }` of each. */
+  late(only) {
+    const now = this.kept.filter((one) => !only || one === only);
+    this.kept = this.kept.filter((one) => !now.includes(one));
     const { silent } = this;
-    for (const write of writes) write();
+    for (const { arrive } of now) arrive();
     this.silent = silent;
-    return writes.length;
+    return now.map(({ writes, at }) => ({ writes, ms: Date.now() - at }));
   }
 
   times(address) {
@@ -246,7 +249,9 @@ export class Plc {
     if (this.keeps && writes.some((write) => this.keeps(...write))) {
       this.keeps = null;
       this.silent = true;
-      this.kept.push(arrive);
+      const one = { writes, arrive, at: Date.now() };
+      this.kept.push(one);
+      this.keptThen?.(one);
     } else arrive();
   }
 

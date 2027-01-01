@@ -42,7 +42,8 @@ await accept("chaos", 20, async (s) => {
     }
   })();
   const broken = {};
-  let arrived = 0;
+  /** How late each write was; `early`: of those not waited for at the end. */
+  const delays = [];
   const breaks = {
     // At any moment of a request: every one takes about a second.
     server: async () => {
@@ -61,14 +62,16 @@ await accept("chaos", 20, async (s) => {
     answer: async () => void s.relay.lose++,
     commit: async () => void s.pgRelay.loseCommits++,
     cut: async () => s.pgRelay.cut(),
-    // The next write of an answer, whichever: 3 to 30 s late.
-    late: async () => {
-      s.plc.holdBack(() => true);
-      setTimeout(
-        () => (arrived += s.plc.late()),
-        3000 + Math.random() * 27_000,
-      );
-    },
+    // The next write of an answer, whichever: each 3 to 30 s after it was sent.
+    late: async () =>
+      s.plc.holdBack(
+        () => true,
+        (one) =>
+          setTimeout(
+            () => delays.push(...s.plc.late(one).map(({ ms }) => ms)),
+            3000 + Math.random() * 27_000,
+          ),
+      ),
   };
   const kinds = [
     "server",
@@ -94,7 +97,7 @@ await accept("chaos", 20, async (s) => {
   s.relay.lose = 0;
   s.pgRelay.loseCommits = 0;
   s.plc.holdBack(null);
-  arrived += s.plc.late();
+  const early = s.plc.late().map(({ ms }) => ms);
   last = true;
   await plc;
   going = false;
@@ -102,8 +105,14 @@ await accept("chaos", 20, async (s) => {
   ok(
     `${SECONDS} 秒の間、どこを落としても、PLC は done まで進む`,
     lots.length > 5,
-    { lots: lots.length, broken, arrived, stale: s.plc.stale, tries },
+    { lots: lots.length, broken, stale: s.plc.stale, tries },
   );
+  if (s.doneId)
+    ok(
+      "遅らせた書込みは、1 つずつ 3〜31 秒の後に届いた（終わりに届けた分を除く）",
+      delays.length > 0 && delays.every((ms) => ms >= 2990 && ms < 31_000),
+      { late: delays.length, ms: delays.toSorted((a, b) => a - b), early },
+    );
   const empty = async () =>
     (await s.queue().catch(() => null))?.lines.every((l) => !l.waiting);
   await until("nothing waits", empty, 180_000);
