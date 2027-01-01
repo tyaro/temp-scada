@@ -2366,3 +2366,40 @@ async fn a_waiting_clear_of_a_bit_left_on_is_given_up_for_good() {
         assert_eq!(plant.writes(), again, "{change}");
     }
 }
+
+/// The Hub gets the second signal elsewhere while the first is with it: the
+/// second is not sent, and the PLC asks again.
+#[tokio::test(start_paused = true)]
+async fn the_second_signal_of_a_result_is_not_sent_where_the_hub_has_it_now() {
+    for (lot, first, second, moved) in [
+        (7, "DONE_ID=7", "DONE=1", "DONE"),
+        // The number the PLC compares with.
+        (7, "DONE_ID=7", "DONE=1", "LOT"),
+        (0, "ERR=2", "NG=1", "NG"),
+    ] {
+        for moves in [true, false] {
+            let (profile, plant) = (TempProfile::new(), Plant::new());
+            let core = running_with_done_id(&plant, &profile).await;
+            let slow = Arc::new(Semaphore::new(0));
+            *plant.slow.lock().unwrap() = Some(Arc::clone(&slow));
+            plant.lot(lot);
+            plant.set("REQ", 1.0).await;
+            assert_eq!(plant.writes(), [first], "{moved}");
+            if moves {
+                change_tag(&plant, moved, |t| t.address = "M500".into());
+            }
+            slow.add_permits(1);
+            settle().await;
+            let row = core.open_automation_executions().unwrap().pop().unwrap();
+            if moves {
+                assert!(plant.writes().is_empty(), "{moved}");
+                assert_eq!(row.result_write, Some(ResultWrite::Rejected), "{moved}");
+                assert_eq!(row.reason.as_deref(), Some(BATCH_TAG_MOVED), "{moved}");
+            } else {
+                assert_eq!(plant.writes(), [second], "{moved}");
+            }
+            plant.set("REQ", 0.0).await;
+            assert_eq!(state(&core), None, "{moved}");
+        }
+    }
+}

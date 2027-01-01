@@ -798,12 +798,6 @@ impl StepTask {
         if !self.store(ResultWrite::Sending, None) {
             return StepEnd::NotStored;
         }
-        let signals = [before.as_ref().map(|(tag, _)| tag), bit.as_ref()];
-        let signals: Vec<&str> = signals.into_iter().flatten().map(String::as_str).collect();
-        if let Some(reason) = self.not_to_be_told(&signals).await {
-            self.store(ResultWrite::Rejected, Some(&reason));
-            return StepEnd::Stored;
-        }
         let run = &self.row.run_id;
         // The relay takes a correlation id once, also of a write put off.
         let again = match self.row.put_off {
@@ -818,10 +812,21 @@ impl StepTask {
         ];
         let mut code_accepted = self.row.code_accepted;
         let mut answer = (ResultWrite::Accepted, None);
+        let signals: Vec<String> = (writes.iter())
+            .filter_map(|(write, _)| Some(write.as_ref()?.0.clone()))
+            .collect();
+        let mut left: Vec<&str> = signals.iter().map(String::as_str).collect();
         for (write, correlation_id) in writes {
             let Some((target, value)) = write else {
                 continue;
             };
+            // Before each: the Hub may get them elsewhere while the one before
+            // is waited for.
+            if let Some(reason) = self.not_to_be_told(&left).await {
+                answer = (ResultWrite::Rejected, Some(reason));
+                break;
+            }
+            left.remove(0);
             let is_code = matches!(value, WriteValue::Num(_));
             let given_up = Some(Arc::clone(&given_up));
             answer = match self.write(target, value, correlation_id, given_up).await {
