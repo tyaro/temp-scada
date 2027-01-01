@@ -309,6 +309,10 @@ const reasonTexts: Record<string, string> = {
   not_read_back: "0 になったことを読み直せない",
   tagged_out: "操作禁止の札が掛かっている",
   tag_unknown: "札を確かめられない",
+  write_failed: "Hub が PLC へ書けなかった",
+  write_uncertain: "書けたか分からない",
+  transport: "Hub との通信が切れた",
+  section_timeout: "書込みの順番待ちか Hub の答えが時間切れ",
   request_withdrawn: "送る前に要求が落ちた",
   request_unknown: "要求が立っているか分からない",
   hub_mismatch: "Hub が変わった",
@@ -371,6 +375,7 @@ export type IssueKind =
   | "batchWaiting"
   | "otherHub"
   | "stopped"
+  | "clearing"
   | "requestLate"
   | "standing";
 
@@ -395,6 +400,7 @@ const ISSUE_KINDS: readonly {
   },
   { kind: "otherHub", label: m.auto_issue_other_hub, variant: "warning" },
   { kind: "stopped", label: m.auto_issue_stopped, variant: "warning" },
+  { kind: "clearing", label: m.auto_issue_clearing, variant: "warning" },
   { kind: "requestLate", label: m.auto_issue_request_late, variant: "warning" },
   { kind: "standing", label: m.auto_issue_standing, variant: "warning" },
 ];
@@ -492,6 +498,9 @@ function uncertainText(sent: boolean | undefined, reason?: string): string {
 }
 
 /** 人が確かめることの一覧。重い順、その中は server の順。 */
+/** 要求が落ちてからこれだけ経っても後始末が終わらなければ知らせる。 */
+const CLEARING_LONG_MS = 30_000;
+
 export function automationIssues(
   status: AutomationStatus,
   now = Date.now(),
@@ -514,6 +523,18 @@ export function automationIssues(
           runId: open.runId,
           name,
         },
+      });
+    if (
+      open.state === "clearing" &&
+      open.requestFellAtMs !== undefined &&
+      now - open.requestFellAtMs >= CLEARING_LONG_MS
+    )
+      out.push({
+        key: `clearing:${open.runId}`,
+        kind: "clearing",
+        name,
+        text: `${withReason("PLC へ返した完了の bit を、まだ落とせていません", open.reason)}。自動でやり直しています。落とすまで ${request} の次の要求を受けません。Hub と PLC の通信を確かめてください。`,
+        atMs: open.requestFellAtMs,
       });
     if (open.state === "uncertain" || resultNotGiven(open)) {
       uncertainOpen.add(open.runId);

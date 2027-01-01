@@ -54,6 +54,15 @@ pub const CLEAR_NOT_READ: &str = "not_read_back";
 const CLEAR_READ_LIMIT: Duration = Duration::from_secs(10);
 const CLEAR_READ_AGAIN: Duration = Duration::from_millis(250);
 
+/// The waits before a clean-up that the Hub or the PLC could not be reached
+/// for is tried again; the last one from then on.
+const CLEAR_AGAIN: [Duration; 4] = [
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(20),
+    Duration::from_secs(30),
+];
+
 /// The wait after a change of a row that could not be stored.
 const STORE_RETRY: Duration = Duration::from_secs(5);
 
@@ -151,6 +160,10 @@ pub(super) struct Open {
     wait: Option<Instant>,
     // Since when the request is only waited for to fall.
     waiting: Option<Instant>,
+    // The clean-ups in a row that are to be tried again.
+    clears: usize,
+    // A write of 0 had no answer, and may still be on its way.
+    unanswered: bool,
 }
 
 /// How a task of the engine ended.
@@ -162,7 +175,14 @@ pub(super) enum StepEnd {
     NotStored,
     /// `done`／`ng` were read back 0.
     Cleared,
+    /// Only a user tries it again.
     ClearFailed(String),
+    /// Not known to be cleared, as the Hub or the PLC was not reached: 0 is
+    /// written again after a wait.
+    ClearAgain(String),
+    /// The same, but no answer came: that 0 may reach the PLC after a later
+    /// one and clear the next answer.
+    ClearUnanswered(String),
     /// The Hub was lost meanwhile: the clean-up goes on once it is back.
     HubLost,
 }
@@ -203,6 +223,8 @@ impl Open {
             busy: false,
             wait: None,
             waiting: None,
+            clears: 0,
+            unanswered: false,
         }
     }
 
@@ -520,6 +542,8 @@ impl Engine {
             (Ok(Some(row)), Some(open)) => {
                 if row.state != open.row.state {
                     open.waiting = None;
+                    open.clears = 0;
+                    open.unanswered = false;
                 }
                 open.row = row;
                 true
@@ -633,6 +657,20 @@ impl Engine {
             return;
         };
         open.busy = false;
+        // Looked at each time: a definition applied meanwhile is the one that
+        // takes the next request.
+        open.unanswered |= matches!(end, Some(StepEnd::ClearUnanswered(_)));
+        let safe = !open.unanswered || asks_again_safely(self.definition.as_deref(), &open.row);
+        let end = match end {
+            Some(StepEnd::Cleared) if !safe => {
+                let reason = ErrorCode::WriteUncertain.as_str().to_owned();
+                Some(StepEnd::ClearFailed(reason))
+            }
+            Some(StepEnd::ClearAgain(reason) | StepEnd::ClearUnanswered(reason)) if !safe => {
+                Some(StepEnd::ClearFailed(reason))
+            }
+            end => end,
+        };
         match end {
             Some(StepEnd::Stored | StepEnd::HubLost) => {}
             // Not again at once.
@@ -662,6 +700,17 @@ impl Engine {
                 if let Err(error) = stored {
                     self.not_stored(request, &error);
                     return;
+                }
+            }
+            Some(StepEnd::ClearAgain(reason) | StepEnd::ClearUnanswered(reason)) => {
+                let wait = CLEAR_AGAIN[open.clears.min(CLEAR_AGAIN.len() - 1)];
+                open.clears += 1;
+                open.wait = Some(Instant::now() + wait);
+                let run = open.row.run_id.clone();
+                let ledger = self.shared.automation.lock();
+                // Only what the user is shown; the state stays `clearing`.
+                if let Err(error) = ledger.note_clear_again(request, &run, &reason) {
+                    eprintln!("scada-server: the clean-up of {request} was not noted: {error}");
                 }
             }
         }
@@ -714,7 +763,9 @@ impl StepTask {
                 Err(Unwritten::Unsent(reason) | Unwritten::Rejected(reason)) => {
                     (ResultWrite::Rejected, Some(reason))
                 }
-                Err(Unwritten::Unknown(reason)) => (ResultWrite::Unknown, Some(reason)),
+                Err(Unwritten::Unknown(reason) | Unwritten::Unanswered(reason)) => {
+                    (ResultWrite::Unknown, Some(reason))
+                }
             };
             break;
         }
@@ -746,7 +797,10 @@ impl StepTask {
         stored.is_ok()
     }
 
-    /// Steps 4 and 5 of §4.9.
+    /// Steps 4 and 5 of §4.9. It is cleared only when a write of 0 was
+    /// accepted. One the Hub answered as uncertain has ended in the Hub, and
+    /// goes before the next. One without an answer may still be on its way
+    /// and clear the next answer, whatever is accepted after it.
     async fn clear(self, bit: Option<String>) -> StepEnd {
         if let Some(bit) = bit {
             // Once per attempt: one after a restart or a retry is another.
@@ -757,11 +811,15 @@ impl StepTask {
             match written {
                 Ok(()) => {}
                 Err(Unwritten::Unsent(_)) if self.hub_lost() => return StepEnd::HubLost,
-                Err(
-                    Unwritten::Unsent(reason)
-                    | Unwritten::Rejected(reason)
-                    | Unwritten::Unknown(reason),
-                ) => return StepEnd::ClearFailed(reason),
+                Err(Unwritten::Unanswered(reason)) => return StepEnd::ClearUnanswered(reason),
+                Err(Unwritten::Unknown(reason)) => return StepEnd::ClearAgain(reason),
+                Err(Unwritten::Unsent(reason) | Unwritten::Rejected(reason)) => {
+                    return if NOT_REACHED.contains(&reason.as_str()) {
+                        StepEnd::ClearAgain(reason)
+                    } else {
+                        StepEnd::ClearFailed(reason)
+                    };
+                }
             }
         }
         let until = Instant::now() + CLEAR_READ_LIMIT;
@@ -774,11 +832,10 @@ impl StepTask {
                 return StepEnd::Cleared;
             }
             if Instant::now() >= until {
-                let reason = match on {
-                    Some(_) => CLEAR_STILL_ON,
-                    None => CLEAR_NOT_READ,
+                return match on {
+                    Some(_) => StepEnd::ClearFailed(CLEAR_STILL_ON.to_owned()),
+                    None => StepEnd::ClearAgain(CLEAR_NOT_READ.to_owned()),
                 };
-                return StepEnd::ClearFailed(reason.to_owned());
             }
             tokio::time::sleep(CLEAR_READ_AGAIN).await;
         }
@@ -839,15 +896,39 @@ impl StepTask {
                 match result.outcome {
                     RelayOutcome::Accepted => Ok(()),
                     RelayOutcome::Rejected => Err(Unwritten::Rejected(reason)),
-                    _ => Err(Unwritten::Unknown(reason)),
+                    // Only an answer of the Hub names its audit row.
+                    _ if result.audit_id.is_some() => Err(Unwritten::Unknown(reason)),
+                    _ => Err(Unwritten::Unanswered(reason)),
                 }
             }
             Err(error) if error.code == ErrorCode::WriteUncertain => {
-                Err(Unwritten::Unknown(error.code.as_str().into()))
+                Err(Unwritten::Unanswered(error.code.as_str().into()))
             }
             Err(error) => Err(Unwritten::Unsent(error.code.as_str().into())),
         }
     }
+}
+
+/// The reasons of a write not made because the Hub or the PLC could not be
+/// reached, not because it was refused. The Hub answers `write_failed` while
+/// it has no session with the PLC.
+const NOT_REACHED: [&str; 4] = [
+    "write_failed",
+    "transport",
+    "hub_unavailable",
+    "section_timeout",
+];
+
+/// Whether the PLC may ask for the same again when it missed an answer to the
+/// next request: a batch already kept is only answered again, another action
+/// runs twice. Of what takes that request now, not of what ran.
+fn asks_again_safely(now: Option<&Definition>, row: &OpenExecution) -> bool {
+    now.is_some_and(|now| {
+        now.automations.iter().any(|a| {
+            a.handshake_tags().as_ref() == Some(&row.tags)
+                && matches!(a.action, Action::BatchRecord { .. })
+        })
+    })
 }
 
 /// A write that was not accepted, with the reason.
@@ -855,7 +936,10 @@ enum Unwritten {
     /// Refused before any send.
     Unsent(String),
     Rejected(String),
+    /// The Hub answered that it does not know.
     Unknown(String),
+    /// No answer came: the Hub may still write it, also after a later write.
+    Unanswered(String),
 }
 
 fn error_code_of(reason: Option<&str>) -> i32 {

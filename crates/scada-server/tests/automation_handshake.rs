@@ -14,7 +14,7 @@ use banto_tagclient::TagClientConnectionState;
 use scada_server::{
     Caller, CloseNote, ExecutionLease, ExecutionState, HubAnswer, HubIdFuture, HubWrite,
     HubWriteFuture, HubWriter, OpenExecution, PlaceTag, ResultWrite, RunOutcome, RunRecord,
-    ServerCore, StandingReason, TagUser, WriteValue, AUTOMATION_DB, CLEAR_STILL_ON,
+    ServerCore, StandingReason, TagUser, WriteValue, AUTOMATION_DB, CLEAR_NOT_READ, CLEAR_STILL_ON,
     RUN_INTERRUPTED,
 };
 use serde_json::{json, Value};
@@ -177,6 +177,14 @@ fn unknown() -> HubAnswer {
     HubAnswer::Uncertain {
         reason: "transport".into(),
         audit_id: None,
+    }
+}
+
+/// The Hub's own answer that it does not know, which names its audit row.
+fn told_unknown() -> HubAnswer {
+    HubAnswer::Uncertain {
+        reason: "write_uncertain".into(),
+        audit_id: Some(1),
     }
 }
 
@@ -577,6 +585,134 @@ async fn a_failed_clean_up_is_left_to_the_user_across_a_restart() {
     settle().await;
     assert_eq!(plant.writes(), ["DONE=0", "T1=3", "DONE=1"]);
     assert_eq!(runs(&core).len(), 2);
+}
+
+/// The Hub or the PLC is not reached while the bit is cleared: 0 is written
+/// again until it is accepted, without a user.
+#[tokio::test(start_paused = true)]
+async fn a_clean_up_that_did_not_reach_the_plc_is_tried_again() {
+    let not_sent = |reason: &str| HubAnswer::Rejected {
+        reason: reason.into(),
+        audit_id: None,
+    };
+    for answer in [
+        told_unknown(),
+        not_sent("write_failed"),
+        not_sent("transport"),
+    ] {
+        let (profile, plant) = (TempProfile::new(), Plant::new());
+        let core = running(&profile, &plant).await;
+        plant.set("REQ", 1.0).await;
+        plant.writes();
+        let reason = match &answer {
+            HubAnswer::Rejected { reason, .. } | HubAnswer::Uncertain { reason, .. } => {
+                reason.clone()
+            }
+            HubAnswer::Accepted { .. } => unreachable!(),
+        };
+        plant.answer("DONE", false, answer);
+        plant.set("REQ", 0.0).await;
+        // Not closed on a bit read 0 alone: that write may still be on its way.
+        assert_eq!(plant.writes(), ["DONE=0"], "{reason}");
+        let row = open(&core).unwrap();
+        assert_eq!(row.state, ExecutionState::Clearing, "{reason}");
+        assert_eq!(row.reason.as_deref(), Some(reason.as_str()));
+        // The next request waits, and the waits get longer: 5, 10, 20, 30, 30.
+        plant.set("REQ", 1.0).await;
+        for wait in [5, 10, 20, 30, 30] {
+            tokio::time::sleep(Duration::from_secs(wait - 1)).await;
+            assert!(plant.writes().is_empty(), "{reason}, before {wait} s");
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert_eq!(plant.writes(), ["DONE=0"], "{reason}, after {wait} s");
+        }
+        plant.answers.lock().unwrap().clear();
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        assert_eq!(plant.writes(), ["DONE=0", "T1=3", "DONE=1"], "{reason}");
+        assert_eq!(runs(&core).len(), 2);
+        assert_eq!(runs(&core)[0].close_note, Some(CloseNote::Cleared));
+    }
+}
+
+/// The same for `done` and `ng`, whether the write the Hub does not know of
+/// reached the PLC or not; a refusal after it is left to the user.
+#[tokio::test(start_paused = true)]
+async fn an_unknown_clean_up_says_nothing_of_the_bit() {
+    for (bit, off) in [("DONE", "DONE=0"), ("NG", "NG=0")] {
+        for reached in [true, false] {
+            let name = format!("{bit}, reached: {reached}");
+            let (profile, plant) = (TempProfile::new(), Plant::new());
+            let core = running(&profile, &plant).await;
+            if bit == "NG" {
+                plant.answer("T1", true, rejected());
+            }
+            plant.set("REQ", 1.0).await;
+            assert_eq!(plant.value(bit), 1.0, "{name}");
+            plant.writes();
+            plant.answer(bit, false, told_unknown());
+            if !reached {
+                plant.stuck.lock().unwrap().push(bit);
+            }
+            plant.set("REQ", 0.0).await;
+            assert_eq!(plant.writes(), [off], "{name}");
+            assert_eq!(plant.value(bit), f64::from(u8::from(!reached)), "{name}");
+            assert_eq!(open(&core).unwrap().state, ExecutionState::Clearing);
+
+            plant.answer(bit, false, rejected());
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            assert_eq!(plant.writes(), [off], "{name}");
+            let row = open(&core).unwrap();
+            assert_eq!(row.state, ExecutionState::ClearFailed, "{name}");
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            assert!(plant.writes().is_empty(), "{name}");
+
+            plant.answers.lock().unwrap().remove(&(bit, false));
+            plant.stuck.lock().unwrap().clear();
+            core.retry_automation_cleanup("REQ", &row.run_id).unwrap();
+            settle().await;
+            assert_eq!(plant.writes(), [off], "{name}");
+            assert_eq!(plant.value(bit), 0.0, "{name}");
+            assert_eq!(state(&core), None, "{name}");
+            assert_eq!(runs(&core).len(), 1, "{name}");
+        }
+    }
+}
+
+/// No answer came at all: that 0 may still reach the PLC and clear the next
+/// answer, and the PLC would have the action run twice. It is left to the user.
+#[tokio::test(start_paused = true)]
+async fn a_clean_up_without_an_answer_is_left_to_the_user() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = running(&profile, &plant).await;
+    plant.set("REQ", 1.0).await;
+    plant.writes();
+    plant.answer("DONE", false, unknown());
+    plant.set("REQ", 0.0).await;
+    plant.set("REQ", 1.0).await;
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(plant.writes(), ["DONE=0"]);
+    let row = open(&core).unwrap();
+    assert_eq!(row.state, ExecutionState::ClearFailed);
+    assert_eq!(runs(&core).len(), 1);
+}
+
+/// 0 was accepted, but the PLC cannot be read after it.
+#[tokio::test(start_paused = true)]
+async fn a_clean_up_that_cannot_be_read_back_is_tried_again() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = running(&profile, &plant).await;
+    plant.set("REQ", 1.0).await;
+    plant.writes();
+    plant.reader.set_bad("DONE", true);
+    plant.set("REQ", 0.0).await;
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    assert_eq!(plant.writes(), ["DONE=0"]);
+    let row = open(&core).unwrap();
+    assert_eq!(row.state, ExecutionState::Clearing);
+    assert_eq!(row.reason.as_deref(), Some(CLEAR_NOT_READ));
+    plant.reader.set_bad("DONE", false);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(plant.writes(), ["DONE=0"]);
+    assert_eq!(state(&core), None);
 }
 
 /// The server stops in the middle of each write.

@@ -400,6 +400,7 @@ impl HubReader for MockReader {
 
     fn values(&self, tags: Vec<String>) -> HubReadFuture<ValuesSnapshot> {
         let mut script = self.script();
+        let bad = script.feeds.lock().unwrap().bad.clone();
         script.value_reads.push(tags.clone());
         let answer = match &script.status {
             Ok(_) => {
@@ -407,6 +408,9 @@ impl HubReader for MockReader {
                 for row in data["values"].as_array_mut().unwrap() {
                     if let Some(value) = script.read_values.get(row["tag"].as_str().unwrap()) {
                         row["v"] = json!(value);
+                    }
+                    if bad.contains(row["tag"].as_str().unwrap()) {
+                        row["q"] = json!("bad");
                     }
                 }
                 Ok(serde_json::from_value(data).unwrap())
