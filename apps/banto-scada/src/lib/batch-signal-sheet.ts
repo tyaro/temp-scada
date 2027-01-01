@@ -1,5 +1,6 @@
 import {
   DEFAULT_PER_MINUTE,
+  fitsDoneId,
   INTEGER_RANGES,
   isPlaceholderTag,
   type Automation,
@@ -34,8 +35,8 @@ const TYPES: Readonly<Record<string, string>> = {
   string: "文字列",
 };
 
-/** errorCode の値（設計 §3.5）。 */
-const ERROR_CODES = [
+/** errorCode の値（設計 §3.5）。`told` は済んだ番号（doneId）を使うとき。 */
+const errorCodes = (told: boolean) => [
   [
     "1",
     "SCADA の内部の失敗",
@@ -43,12 +44,15 @@ const ERROR_CODES = [
   ],
   [
     "2",
-    "値を読めない・番号がそろわない・値が記録先の型に入らない",
+    "値を読めない・番号がそろわない・値が記録先の型に入らない" +
+      (told ? "・番号が 0" : ""),
     "そのまま送り直さない。値・番号・型を調べ、直してから要求し直す",
   ],
   [
     "3",
-    "記録先の設定が変わった",
+    told
+      ? "記録先か、番号・応答のタグの設定が変わった"
+      : "記録先の設定が変わった",
     "人が直すまで直らない。SCADA の担当者へ知らせる",
   ],
   ["4", "操作禁止の札が掛かっている", "札が外れてから要求し直す"],
@@ -67,7 +71,27 @@ const ERROR_CODES = [
     "SCADA の控えが満杯",
     "間を空けて要求し直す。続くときは SCADA の担当者へ知らせる",
   ],
-] as const;
+];
+
+/** 1 日に 1,000 件のとき、16 bit の番号を 1 から使って何日もつか。 */
+const PER_DAY = 1000;
+/** 32 bit の番号で、通番に使う桁（世代 × これ ＋ 通番）。 */
+const SERIALS = 10_000_000;
+const number = (value: number) => value.toLocaleString("en-US");
+
+/** 番号に「世代」を付ける形。番号のタグの型で、入る桁が違う。 */
+function generations(type: string | undefined, told: boolean): string {
+  const range = type === "i32" || type === "u32" ? INTEGER_RANGES[type] : null;
+  const wide = "1 つの 64 bit 整数なら、世代 × 2^32 ＋ 通番（2^53 − 1 まで）。";
+  const narrow = (max: number) =>
+    `世代 × ${number(SERIALS)} ＋ 通番（通番は 1〜${number(SERIALS - 1)}、世代は 1〜${Math.floor(max / SERIALS) - 1}）`;
+  if (range)
+    return `32 bit の整数なら、たとえば ${narrow(range[1])}。世代も通番も、使い切る前に続け方を決める。`;
+  if (type === "i16" || type === "u16")
+    return "16 bit の整数には、世代を付ける桁が無い。初期化で通番が戻ったら、そのまま続けず、新しい信号を割り付ける。";
+  if (type !== undefined || !told) return wide;
+  return `32 bit の整数なら、たとえば ${narrow(INTEGER_RANGES.i32[1])}。16 bit の整数には、世代を付ける桁が無い。`;
+}
 
 /** 文の中の名前。Markdown の記号と HTML として読まれないようにする。 */
 const plain = (text: string) => text.replace(/[\\`*_[\]#|<>~&]/g, "\\$&");
@@ -95,7 +119,8 @@ export function batchSignalSheet(
 ): string {
   const { handshake, action, trigger } = row;
   const request = "tag" in trigger ? trigger.tag : "";
-  const { done, ng, errorCode } = handshake;
+  const { done, ng, errorCode, doneId } = handshake;
+  const told = doneId !== undefined;
   const types = new Map(tags?.map((tag) => [tag.externalName, tag.type]));
   const typeOf = (tag: string) => {
     const type = types.get(tag);
@@ -116,7 +141,22 @@ export function batchSignalSheet(
     ...(errorCode === undefined
       ? []
       : [["`errorCode`", errorCode, "SCADA → PLC", "失敗の番号（5 章）"]]),
-    ["番号", action.batchId, "PLC → SCADA", "バッチの識別。整数か文字列"],
+    ...(told
+      ? [
+          [
+            "`doneId`（済んだ番号）",
+            doneId,
+            "SCADA → PLC",
+            "SCADA が控えたバッチの番号。`done` より先に書く。0 に戻さない",
+          ],
+        ]
+      : []),
+    [
+      "番号",
+      action.batchId,
+      "PLC → SCADA",
+      told ? "バッチの識別。整数（0 を除く）" : "バッチの識別。整数か文字列",
+    ],
   ];
   const used = [
     ...signals.map(([, tag]) => tag),
@@ -128,12 +168,25 @@ export function batchSignalSheet(
         (tag) => !placeholders.includes(tag),
       )
     : [];
+  const [idType, doneIdType] = [action.batchId, doneId ?? ""].map((tag) =>
+    types.get(tag),
+  );
+  const unlike =
+    told &&
+    idType !== undefined &&
+    doneIdType !== undefined &&
+    (idType !== doneIdType || !fitsDoneId(idType));
   const untilDone = [
     ...(placeholders.length
       ? [`仮の名前のままのタグがあります: ${placeholders.map(code).join("、")}`]
       : []),
     ...(missing.length
       ? [`Hub のタグ一覧に無いタグがあります: ${missing.map(code).join("、")}`]
+      : []),
+    ...(unlike
+      ? [
+          "`doneId` と番号のタグの型が合っていません。同じ型で、16 bit か 32 bit の整数にしてください。",
+        ]
       : []),
     ...(tags
       ? []
@@ -151,7 +204,6 @@ export function batchSignalSheet(
   const offSeconds = handshake.requestOffTimeoutMs / 1000;
   const perMinute = row.limit?.perMinute ?? DEFAULT_PER_MINUTE;
 
-  const idType = types.get(action.batchId);
   const range = Object.hasOwn(INTEGER_RANGES, idType ?? "")
     ? INTEGER_RANGES[idType!]
     : undefined;
@@ -159,8 +211,22 @@ export function batchSignalSheet(
     idType === "string"
       ? "番号は文字列なので、DB の列に入る長さにする。"
       : range
-        ? `番号のタグは ${TYPES[idType!]}なので、${range[0]}〜${range[1]} に収める。使い切る前に、続け方を決める。`
-        : "番号が整数なら、タグの型の範囲と、9007199254740991（2^53 − 1）までの両方に収める（16 bit 符号なしなら 65535、32 bit 符号なしなら 4294967295 まで）。";
+        ? `番号のタグは ${TYPES[idType!]}なので、${told ? 1 : range[0]}〜${range[1]} に収める。使い切る前に、続け方を決める。` +
+          (told && (idType === "i16" || idType === "u16")
+            ? `1 日 ${number(PER_DAY)} 件なら約 ${Math.floor(range[1] / PER_DAY)} 日で使い切る。使い切ったら、1 へ戻さずに新しい信号を割り付ける。`
+            : "")
+        : told
+          ? "番号は 16 bit か 32 bit の整数にし、1 からタグの型の上限までに収める（16 bit は符号ありで 32767・符号なしで 65535、32 bit は符号ありで 2147483647・符号なしで 4294967295）。使い切る前に、続け方を決める。"
+          : "番号が整数なら、タグの型の範囲と、9007199254740991（2^53 − 1）までの両方に収める（16 bit 符号なしなら 65535、32 bit 符号なしなら 4294967295 まで）。";
+
+  // PLC が次のバッチへ進める条件。
+  const taken = told
+    ? [
+        "`done` が 1",
+        ...(ng === undefined ? [] : ["`ng` が 0"]),
+        "`doneId` が自分の番号と同じ",
+      ].join("、")
+    : "";
 
   const parts = [
     `# バッチ記録の信号表: ${plain(row.name)}`,
@@ -205,9 +271,17 @@ export function batchSignalSheet(
     "## 3. 手順",
     [
       `1. PLC: ${zero} なのを確かめ、番号と値を全部置く。**最後に**要求を 1 にする。`,
-      "2. SCADA: 番号と値を読んで控え、`done` を 1 にする。" +
-        (failing ? `受け取れないときは、${failing}。` : ""),
-      `3. PLC: ${answers} が 1 になったら、要求を 0 にする。` +
+      (told
+        ? "2. SCADA: 番号と値を読んで控え、`doneId` に控えた番号を書く。**続けて** `done` を 1 にする。"
+        : "2. SCADA: 番号と値を読んで控え、`done` を 1 にする。") +
+        (failing
+          ? `受け取れないときは、${failing}。${told ? "`doneId` は書かない。" : ""}`
+          : ""),
+      (told
+        ? `3. PLC: **${taken}** の全部がそろったら、このバッチを済みにして、要求を 0 にする。` +
+          "`done` が 1 でも `doneId` が違うなら、済みにせずに待つ（下の「応答が返らないとき」）。" +
+          (ng === undefined ? "" : "`ng` が 1 なら、要求を 0 にする。")
+        : `3. PLC: ${answers} が 1 になったら、要求を 0 にする。`) +
         (ng === undefined
           ? ""
           : errorCode === undefined
@@ -215,15 +289,28 @@ export function batchSignalSheet(
             : "`ng` なら、要求を落とす前に `errorCode` を読む。次のバッチへ進まず、下の「失敗が返ったとき」へ。"),
       `4. SCADA: ${both} を 0 に戻す。`,
       `5. PLC: ${zero} になってから、次の要求を立てる。` +
-        "**次のバッチへ進むのは、`done` を見たときだけ。**",
+        (told
+          ? "**次のバッチへ進むのは、手順 3 の条件が全部そろったときだけ。**"
+          : "**次のバッチへ進むのは、`done` を見たときだけ。**"),
     ].join("\n"),
     "## 4. 守ること",
     [
-      `- 要求を立ててから ${answers} が 1 になるまで、番号と値を変えない。`,
+      told
+        ? "- 要求を立ててから手順 3 の条件が全部そろうまで、番号と値を変えない。失敗した値を直すときは、先に要求を 0 にする。"
+        : `- 要求を立ててから ${answers} が 1 になるまで、番号と値を変えない。`,
       "- 要求の 1 と 0 は、どちらも Hub の収集周期より長く保つ。短いと SCADA が気付かない。",
       `- 応答を見たら、要求を ${offSeconds} 秒以内に 0 にする。過ぎると SCADA の側に警告が出る。応答は、要求が 0 になるまで 1 のまま。`,
       "- **番号を使い回さない。** 日付が変わっても、PLC を交換・初期化しても、前に使った番号に戻さない。",
       `- ${idRange}`,
+      ...(told
+        ? [
+            "- **番号に 0 を使わない。** PLC を初期化すると `doneId` は 0 になるので、0 は「まだ返していない」を表す。",
+            "- **この `doneId` に返す番号の全部で、重ならないようにする。** 記録先や処理を変えても同じ。同じ番号の値も、後から変えない。",
+            `- ${ng === undefined ? "`done` と `doneId`" : "`done`・`ng`・`doneId`"} は、PLC の側から書かない。要求が無いのに ${answers} が 10 秒ほど 1 のままなら、SCADA が 0 に戻す。`,
+            "- 要求・応答・番号のタグと番地は、使うのをやめた後も、別の処理に使わない。古い書込みが遅れて届くことがある。",
+            "- 要求・応答・番号のタグの設定（番地・型）を Hub で変えるときは、先に SCADA の担当者に処理を止めてもらい、受付中の実行が終わってから変える。変えた後は、SCADA で適用し直してから再開する。",
+          ]
+        : []),
       `- 要求は 1 分に ${perMinute} 回まで。超えると SCADA がこの処理を止め、人が再開するまで応答しない。`,
       ...(errorCode === undefined
         ? []
@@ -234,7 +321,10 @@ export function batchSignalSheet(
           ]),
     ].join("\n"),
     "### `done` の意味",
-    "`done` は SCADA が受け取ったことだけを表します。PLC は、`done` を見たら次のバッチへ進めます。DB へは SCADA が後から送るので、DB に行があることまでは約束しません。SCADA の管理者が送るのをやめたとき、SCADA の PC のディスクが壊れたとき、SCADA を控えから戻したときは、`done` を返したバッチが DB に無いことがあります。DB に残ったかは、SCADA の画面か DB で確かめます。SCADA を控えから戻した後は、PLC の側の生産の記録と DB を突き合わせます。",
+    (told
+      ? "`done` は SCADA が受け取ったことだけを表します。どのバッチを受け取ったかは、`doneId` の番号で見ます。`done` だけを見て次へ進まないでください。前の要求への `done` が、次の要求の途中に遅れて届くことがあります。"
+      : "`done` は SCADA が受け取ったことだけを表します。PLC は、`done` を見たら次のバッチへ進めます。") +
+      "DB へは SCADA が後から送るので、DB に行があることまでは約束しません。SCADA の管理者が送るのをやめたとき、SCADA の PC のディスクが壊れたとき、SCADA を控えから戻したときは、`done` を返したバッチが DB に無いことがあります。DB に残ったかは、SCADA の画面か DB で確かめます。SCADA を控えから戻した後は、PLC の側の生産の記録と DB を突き合わせます。",
     ...(ng === undefined
       ? []
       : [
@@ -254,6 +344,9 @@ export function batchSignalSheet(
     "### 応答が返らないとき",
     [
       `要求を立ててから ${ANSWER_WAIT_SECONDS} 秒を目安に待ちます（実機で測って決めてください）。SCADA・Hub・通信が止まっている間は、応答は返りません。` +
+        (told
+          ? "`done` が 1 でも `doneId` が自分の番号と違う間は、返っていないものとして扱います。"
+          : "") +
         (ng === undefined
           ? "この処理は `ng` を使わないので、**受け取れなかったときも、応答は返りません**。" +
             (errorCode === undefined
@@ -265,15 +358,33 @@ export function batchSignalSheet(
       "",
       `1. 要求を 0 にし、${zero} なのを確かめる。`,
       "2. **同じ番号・同じ値で**、もう一度要求する。",
-      "3. `done` を見るまで、次のバッチへ進まない。",
+      told
+        ? "3. 手順 3 の条件が全部そろうまで、次のバッチへ進まない。"
+        : "3. `done` を見るまで、次のバッチへ進まない。",
       "",
-      "SCADA が前の要求で受け取り済みでも、番号と値が同じなら 2 行にはならず、`done` を返します。何度か要求しても返らないときは、SCADA の担当者へ知らせます。先に次のバッチへ進むと、まだ受け取っていないバッチを済みと読み違えることがあります。",
+      "SCADA が前の要求で受け取り済みでも、番号と値が同じなら 2 行にはならず、`done` を返します。何度か要求しても返らないときは、SCADA の担当者へ知らせます。" +
+        (told
+          ? "`doneId` が自分の番号と同じになるまで進まなければ、前の要求への応答が遅れて届いても、取り違えません。"
+          : "先に次のバッチへ進むと、まだ受け取っていないバッチを済みと読み違えることがあります。"),
     ].join("\n"),
+    ...(told
+      ? []
+      : [
+          "### 済んだ番号を使わないことの制約",
+          [
+            "この処理には、どの番号を受け取ったかを返す信号（`doneId`）がありません。次の 2 つが残ります。",
+            "",
+            "- 通信が切れて戻ったときなどに、前の要求への `done` が、次のバッチの要求の途中に遅れて届くことがある。PLC は受け取り済みと読み違え、**そのバッチは記録されない**。まれだが、SCADA からは分からない。PLC の側の生産の記録と DB を、定期に突き合わせる。",
+            `- 要求が無いのに ${ng === undefined ? "`done` が" : "`done` か `ng` が"} 1 のまま残っても、SCADA は 0 に戻さない。次の要求を立てずに、SCADA の担当者へ知らせる。`,
+            "",
+            "避けるには、SCADA の担当者に `doneId` を足してもらいます（番号は 16 bit か 32 bit の整数にします）。",
+          ].join("\n"),
+        ]),
     "## 5. 失敗の番号（`errorCode`）",
     ...(errorCode === undefined
       ? ["この処理では使いません。失敗の理由は、SCADA の画面で見ます。"]
       : [
-          table(["値", "意味", "PLC の側ですること"], ERROR_CODES),
+          table(["値", "意味", "PLC の側ですること"], errorCodes(told)),
           "DB が止まっているだけなら失敗になりません。SCADA が控え、戻ってから記録します。",
           "要求し直すときも、同じバッチなら番号を変えません。",
           ...(ng === undefined
@@ -285,11 +396,31 @@ export function batchSignalSheet(
     "## 6. PLC に溜める場合",
     "SCADA・Hub・通信が止まっている間のバッチも残したいときだけ、PLC にバッファを作ります。要らなければ、この章は読み飛ばしてください。",
     [
-      "- 停電保持の領域に、中身を全部書いてから書込み位置を進める。`done` を見てから、読出し位置だけを進めて消す。",
-      "- 通番だけの番号は、PLC の交換・初期化で 1 に戻って重なる。初期化のたびに変わる「世代」を頭に付ける。1 つの 64 bit 整数なら、世代 × 2^32 ＋ 通番（2^53 − 1 まで）。",
+      "- 停電保持の領域に、中身を全部書いてから書込み位置を進める。" +
+        (told ? "手順 3 の条件が全部そろってから" : "`done` を見てから") +
+        "、読出し位置だけを進めて消す。",
+      "- 通番だけの番号は、PLC の交換・初期化で 1 に戻って重なる。初期化のたびに変わる「世代」を頭に付ける。" +
+        generations(idType, told),
       "- 溜めた分は、SCADA が付ける時刻が実際より遅くなる。完成した時刻を、記録する値に入れる（年月日と時分秒の整数 2 つなど）。並べ替えには通番を使う。",
       "- 満杯のときに、次のバッチを止めるか、どちらを捨てて何件捨てたかを残すかを、先に決める。",
     ].join("\n"),
+    ...(told
+      ? [
+          "## 7. 使い始める前に確かめること",
+          "番号の照合は、次の全部が成り立つときだけ、取り違えを防ぎます。SCADA は自動では確かめられないので、PLC と SCADA の担当者で確かめて印を付けてください。",
+          [
+            "- [ ] 番号と `doneId` のタグに、Hub でスケーリングを設定していない。",
+            "- [ ] `doneId` の番地が、番号やほかの信号の番地と、一部でも重なっていない。",
+            ...(idType === "i16" || idType === "u16"
+              ? []
+              : [
+                  "- [ ] 番号が 32 bit（2 ワード）なら、**書込みの途中の値で読まれない**。PLC が `doneId` を比べるときと、SCADA が番号を読むときの両方で、2 つのワードが別々の番号のものにならないことを、実機で確かめる。確かめられなければ、番号の照合で守れているとは扱わない。",
+                ]),
+            "- [ ] 番号の決め方が、0 を使わず、PLC の交換・初期化の後も前に使った番号に戻らない。",
+            "- [ ] 要求を立てたまま通信を切って戻し、同じ番号で要求し直すと、`doneId` と `done` が返る。",
+          ].join("\n"),
+        ]
+      : []),
   ];
   return `${parts.join("\n\n")}\n`;
 }

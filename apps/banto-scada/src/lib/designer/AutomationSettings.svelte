@@ -2,6 +2,7 @@
   import {
     automationWarnings,
     MAX_AUTOMATIONS,
+    missingDoneId,
     newAutomation,
     newBatchHandshake,
     type Automation,
@@ -50,8 +51,8 @@
   );
   const full = $derived(automations.length >= MAX_AUTOMATIONS);
   const listId = `automation-tags-${Math.random().toString(36).slice(2)}`;
-  /** 書込先が、ある処理の合図になっているときの知らせ（書く処理の id ごと）。 */
-  const chains = $derived.by(() => {
+  /** 一覧に出す知らせ（処理の id ごと）: 書込先がある処理の合図・済んだ番号の無いバッチ記録。 */
+  const warnings = $derived.by(() => {
     const names = new Map(automations.map((row) => [row.id, row.name]));
     const out = new Map<string, string[]>();
     for (const row of automationWarnings(automations)) {
@@ -63,6 +64,10 @@
         ...(out.get(row.automationId) ?? []),
         `${row.tag} に書くと、${to}の合図になります。`,
       ]);
+    }
+    for (const row of automations) {
+      const text = missingDoneId(row, hubTags);
+      if (text) out.set(row.id, [...(out.get(row.id) ?? []), text]);
     }
     return out;
   });
@@ -220,7 +225,7 @@
                 <td
                   >{triggerText(row.trigger)}{row.handshake
                     ? "（完了を返す）"
-                    : ""}{#each chains.get(row.id) ?? [] as text (text)}<span
+                    : ""}{#each warnings.get(row.id) ?? [] as text (text)}<span
                       class="warning">{text}</span
                     >{/each}</td
                 >
@@ -380,6 +385,30 @@
                   {disabled}
                 /></label
               >
+
+              <div class="when-batch">
+                <label class="banto-field banto-field--stacked"
+                  ><span class="banto-field-label"
+                    >済んだ番号（doneId）のタグ</span
+                  ><input
+                    class="banto-field-control"
+                    name="doneId"
+                    list={listId}
+                    data-explicit-apply
+                    maxlength="1024"
+                    spellcheck="false"
+                    placeholder="使わない"
+                    {disabled}
+                  /></label
+                >
+                <p class="hint">
+                  server が、控えたバッチの番号を done の前に書きます。PLC
+                  は、done が 1
+                  でも番号が自分のものと違う間は要求を立てたまま待ち、同じになったら次へ進みます。これで、遅れて届いた
+                  done で取り違えません。バッチの識別と同じ型で、16 bit か 32
+                  bit の整数のタグにします。番号の 0 は使えません。
+                </p>
+              </div>
 
               <label class="banto-field banto-field--stacked"
                 ><span class="banto-field-label"

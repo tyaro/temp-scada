@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import sample from "../../../../examples/read-presentation.project.json";
 import {
   duplicateAutomation,
+  missingDoneId,
   newAutomation,
   type Automation,
 } from "./automations";
@@ -143,6 +144,19 @@ describe("automation form", () => {
     handshake: { ...batch.handshake!, doneId: "PLC.DONE_ID" },
   };
   rows.unshift(batch, told);
+  it("warns of a batch record without the number that is done with", () => {
+    const tagsOf = (type: string) => [{ externalName: "PLC.BATCH", type }];
+    expect(missingDoneId(told, tagsOf("i32"))).toBeUndefined();
+    expect(missingDoneId(plain({}), null)).toBeUndefined();
+    for (const tags of [null, [], tagsOf("u16")])
+      expect(missingDoneId(batch, tags)).toMatch(
+        /済みと読み違えることがあります。$/,
+      );
+    for (const type of ["i64", "string"])
+      expect(missingDoneId(batch, tagsOf(type))).toContain(
+        "16 bit か 32 bit の整数のタグにします",
+      );
+  });
   it("holds 256 values in a batch record", () => {
     const parse = (length: number) => {
       const values = Array.from({ length }, (_, n) => ({
