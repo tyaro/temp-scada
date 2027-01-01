@@ -609,9 +609,25 @@ impl Engine {
     /// Steps 4 and 5: clears the bit that may be on and reads both back, in
     /// its own task.
     fn clear(&mut self, request: &str, link: &HubLink) {
+        // As the ledger has it: the mark of a 0 before may not have been read
+        // since, and is not to be taken off by what comes of this one.
+        if !self.reload(request) {
+            return;
+        }
         let Some(open) = self.open.get(request) else {
             return;
         };
+        if !self.may_clear(&open.row) {
+            let ledger = self.shared.automation.lock();
+            let reason = ErrorCode::WriteUncertain.as_str();
+            let stored = ledger.set_clear_failed(request, &open.row.run_id, reason);
+            drop(ledger);
+            match stored {
+                Ok(()) => drop(self.reload(request)),
+                Err(error) => self.not_stored(request, &error),
+            }
+            return;
+        }
         let may_be_on = matches!(
             open.row.result_write,
             Some(ResultWrite::Sending | ResultWrite::Accepted | ResultWrite::Unknown)
@@ -640,6 +656,12 @@ impl Engine {
         self.spawn(request, task.clear(bit));
     }
 
+    /// Whether the clean-up goes on without a user: no 0 before may come late,
+    /// or it does no harm.
+    fn may_clear(&self, row: &OpenExecution) -> bool {
+        !row.clear_unsure || asks_again_safely(self.definition.as_deref(), row)
+    }
+
     fn spawn(
         &mut self,
         request: &str,
@@ -664,13 +686,15 @@ impl Engine {
         if cleared && !self.reload(request) {
             return;
         }
+        // Looked at again: a definition applied meanwhile is the one that
+        // takes the next request.
+        let safe = self
+            .open
+            .get(request)
+            .is_some_and(|open| self.may_clear(&open.row));
         let Some(open) = self.open.get_mut(request) else {
             return;
         };
-        // Looked at each time: a definition applied meanwhile is the one that
-        // takes the next request.
-        let safe =
-            !open.row.clear_unsure || asks_again_safely(self.definition.as_deref(), &open.row);
         let end = match end {
             Some(StepEnd::Cleared) if !safe => {
                 let reason = ErrorCode::WriteUncertain.as_str().to_owned();

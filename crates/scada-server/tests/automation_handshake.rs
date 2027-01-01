@@ -687,7 +687,7 @@ async fn a_clean_up_of_an_unknown_result_is_left_to_the_user() {
 }
 
 /// The server stops while 0 is written: the next one knows that it was, and
-/// does not take the next request after a 0 of its own was accepted.
+/// writes nothing before the user says so.
 #[tokio::test(start_paused = true)]
 async fn a_clean_up_the_server_stopped_in_is_left_to_the_user() {
     let (profile, plant) = (TempProfile::new(), Plant::new());
@@ -701,13 +701,44 @@ async fn a_clean_up_the_server_stopped_in_is_left_to_the_user() {
     let core = restart(core, &profile, &plant).await;
     plant.set("REQ", 1.0).await;
     tokio::time::sleep(Duration::from_secs(60)).await;
-    assert_eq!(plant.writes(), ["DONE=0"]);
+    assert!(plant.writes().is_empty());
     let row = open(&core).unwrap();
     assert_eq!(row.state, ExecutionState::ClearFailed);
     assert_eq!(row.reason.as_deref(), Some("write_uncertain"));
     core.retry_automation_cleanup("REQ", &row.run_id).unwrap();
     settle().await;
     assert_eq!(plant.writes(), ["DONE=0", "T1=3", "DONE=1"]);
+}
+
+/// The ledger cannot be read when the result of a 0 is not known: the mark of
+/// it is not forgotten, and no other 0 takes it off.
+#[tokio::test(start_paused = true)]
+async fn an_unknown_clean_up_is_not_forgotten_when_the_ledger_cannot_be_read() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = running(&profile, &plant).await;
+    plant.set("REQ", 1.0).await;
+    plant.writes();
+    plant.answer("DONE", false, unknown());
+    let held = plant.hold("DONE", false);
+    plant.set("REQ", 0.0).await;
+    assert_eq!(plant.writes(), ["DONE=0"]);
+    let db = rusqlite::Connection::open(profile.path().join(AUTOMATION_DB)).unwrap();
+    db.execute_batch("ALTER TABLE executions RENAME TO away;")
+        .unwrap();
+    *plant.hold.lock().unwrap() = None;
+    held.add_permits(1);
+    settle().await;
+    db.execute_batch("ALTER TABLE away RENAME TO executions;")
+        .unwrap();
+    assert_eq!(state(&core).unwrap().0, ExecutionState::Clearing);
+
+    // The next would be accepted.
+    plant.answers.lock().unwrap().clear();
+    plant.set("REQ", 1.0).await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(plant.writes().is_empty());
+    assert_eq!(state(&core).unwrap().0, ExecutionState::ClearFailed);
+    assert_eq!(runs(&core).len(), 1);
 }
 
 /// 0 was accepted, but the PLC cannot be read after it.

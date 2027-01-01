@@ -626,13 +626,18 @@ async fn a_late_clear_of_done_costs_no_batch() {
 /// cleared: its second run would do harm, so the clean-up is left to the user.
 #[tokio::test(start_paused = true)]
 async fn a_late_clear_is_left_to_the_user_once_the_automation_is_another() {
-    for answered_before in [false, true] {
+    for in_the_middle in [false, true] {
         let (profile, plant) = (TempProfile::new(), Plant::new());
         let core = plant.running(&profile).await;
-        // The first 0 has no answer; the one after the change has or has not.
-        *plant.late.lock().unwrap() = if answered_before { 1 } else { 2 };
+        *plant.late.lock().unwrap() = 1;
         assert_eq!(plant.ask(7).await, ["DONE=1"]);
         assert_eq!(state(&core), Some(ExecutionState::Clearing));
+        if in_the_middle {
+            // The next 0 is accepted, and not read back before the change.
+            plant.reader.set_bad("DONE", true);
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            assert_eq!(plant.writes(), ["DONE=0"]);
+        }
 
         let mut project: Value = serde_json::from_str(&project()).unwrap();
         project["automations"][0]["action"] =
@@ -640,14 +645,14 @@ async fn a_late_clear_is_left_to_the_user_once_the_automation_is_another() {
         core.apply_automations(&project.to_string(), "sha256:2", "管理者")
             .await
             .expect("applied");
+        plant.reader.set_bad("DONE", false);
         plant.set("REQ", 1.0).await;
         tokio::time::sleep(Duration::from_secs(120)).await;
-        assert_eq!(plant.writes(), ["DONE=0"]);
+        assert!(plant.writes().is_empty());
         assert_eq!(state(&core), Some(ExecutionState::ClearFailed));
         assert_eq!(runs(&core), 1);
 
         // The user goes on.
-        *plant.late.lock().unwrap() = 0;
         plant.set("REQ", 0.0).await;
         let run = last(&core).0.id;
         core.retry_automation_cleanup("REQ", &run).unwrap();
