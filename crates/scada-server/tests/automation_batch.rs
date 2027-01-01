@@ -57,6 +57,9 @@ struct Plant {
     hold: Arc<Mutex<Option<Arc<Semaphore>>>>,
     /// What changes while the next record waits for its connection.
     connect: Arc<Mutex<Option<Change>>>,
+    /// The writes of 0 still to come that do not reach the PLC now, and whose
+    /// answer is lost.
+    late: Arc<Mutex<usize>>,
 }
 
 fn good(tag: &str) -> ReadValue {
@@ -98,6 +101,7 @@ impl Plant {
             answer: Arc::new(Mutex::new(DbExecuteOutcome::Success)),
             hold: Arc::default(),
             connect: Arc::default(),
+            late: Arc::default(),
         };
         plant.read_as(|_, _, tags| all_good(tags));
         for bit in ["REQ", "DONE", "NG"] {
@@ -206,6 +210,17 @@ impl HubWriter for Plant {
             .lock()
             .unwrap()
             .push(format!("{}={v}", write.target));
+        let mut late = self.late.lock().unwrap();
+        if v == 0.0 && *late > 0 {
+            *late -= 1;
+            let reason = "write_uncertain".into();
+            return Box::pin(async {
+                HubAnswer::Uncertain {
+                    reason,
+                    audit_id: None,
+                }
+            });
+        }
         self.put(&write.target, v);
         Box::pin(async { HubAnswer::Accepted { audit_id: None } })
     }
@@ -572,6 +587,37 @@ async fn the_same_batch_is_answered_again_and_another_of_its_number_is_not() {
         plant.writes();
         assert!(plant.entries().is_empty());
     }
+}
+
+/// The write that clears `done` gets no answer, and reaches the PLC only when
+/// the next batch is answered: the PLC asks for that one again, and it is kept
+/// once.
+#[tokio::test(start_paused = true)]
+async fn a_late_clear_of_done_costs_no_batch() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = plant.running(&profile).await;
+    *plant.late.lock().unwrap() = 1;
+    assert_eq!(plant.ask(7).await, ["DONE=1"]);
+    assert_eq!(state(&core), Some(ExecutionState::Clearing));
+    // Without a user.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(plant.writes(), ["DONE=0"]);
+    assert_eq!(state(&core), None);
+
+    plant.lot(8);
+    plant.set("REQ", 1.0).await;
+    assert_eq!(plant.writes(), ["DONE=1"]);
+    plant.set("DONE", 0.0).await;
+    assert!(plant.writes().is_empty());
+    // The PLC did not see `done`, gives up and asks again.
+    plant.set("REQ", 0.0).await;
+    plant.writes();
+    assert_eq!(plant.ask(8).await, ["DONE=1"]);
+    assert_eq!(last(&core).0.reason.as_deref(), Some(BATCH_KEPT_BEFORE));
+    assert_eq!(state(&core), None);
+    let entries = plant.entries();
+    assert_eq!(entries.len(), 2);
+    assert!(is_lot(&entries[0], 7) && is_lot(&entries[1], 8));
 }
 
 #[tokio::test(start_paused = true)]

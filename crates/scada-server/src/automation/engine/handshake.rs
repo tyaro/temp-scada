@@ -742,7 +742,9 @@ impl StepTask {
                 Err(Unwritten::Unsent(reason) | Unwritten::Rejected(reason)) => {
                     (ResultWrite::Rejected, Some(reason))
                 }
-                Err(Unwritten::Unknown(reason)) => (ResultWrite::Unknown, Some(reason)),
+                Err(Unwritten::Unknown(reason) | Unwritten::Unanswered(reason)) => {
+                    (ResultWrite::Unknown, Some(reason))
+                }
             };
             break;
         }
@@ -775,8 +777,10 @@ impl StepTask {
     }
 
     /// Steps 4 and 5 of §4.9. It is cleared only when a write of 0 was
-    /// accepted: one before it whose result is not known has then ended, and
-    /// cannot clear the next answer.
+    /// accepted. One the Hub answered as uncertain has ended in the Hub, and
+    /// goes before the next. One without an answer may still be on its way
+    /// and clear the next answer, whatever is accepted after it: 0 is written
+    /// again only where that does no harm.
     async fn clear(self, bit: Option<String>) -> StepEnd {
         if let Some(bit) = bit {
             // Once per attempt: one after a restart or a retry is another.
@@ -787,7 +791,12 @@ impl StepTask {
             match written {
                 Ok(()) => {}
                 Err(Unwritten::Unsent(_)) if self.hub_lost() => return StepEnd::HubLost,
-                Err(Unwritten::Unknown(reason)) => return StepEnd::ClearAgain(reason),
+                Err(Unwritten::Unanswered(reason)) if !self.asks_again_safely() => {
+                    return StepEnd::ClearFailed(reason);
+                }
+                Err(Unwritten::Unknown(reason) | Unwritten::Unanswered(reason)) => {
+                    return StepEnd::ClearAgain(reason);
+                }
                 Err(Unwritten::Unsent(reason) | Unwritten::Rejected(reason)) => {
                     return if NOT_REACHED.contains(&reason.as_str()) {
                         StepEnd::ClearAgain(reason)
@@ -814,6 +823,13 @@ impl StepTask {
             }
             tokio::time::sleep(CLEAR_READ_AGAIN).await;
         }
+    }
+
+    /// Whether the PLC may ask for the same again when it missed the answer: a
+    /// batch already kept is only answered again, another action runs twice.
+    fn asks_again_safely(&self) -> bool {
+        let automation = self.origin.find(&self.row.automation_id);
+        automation.is_some_and(|a| matches!(a.action, Action::BatchRecord { .. }))
     }
 
     /// Whether `done` or `ng` is on now; `None` unless both are read with a
@@ -871,11 +887,13 @@ impl StepTask {
                 match result.outcome {
                     RelayOutcome::Accepted => Ok(()),
                     RelayOutcome::Rejected => Err(Unwritten::Rejected(reason)),
-                    _ => Err(Unwritten::Unknown(reason)),
+                    // Only an answer of the Hub names its audit row.
+                    _ if result.audit_id.is_some() => Err(Unwritten::Unknown(reason)),
+                    _ => Err(Unwritten::Unanswered(reason)),
                 }
             }
             Err(error) if error.code == ErrorCode::WriteUncertain => {
-                Err(Unwritten::Unknown(error.code.as_str().into()))
+                Err(Unwritten::Unanswered(error.code.as_str().into()))
             }
             Err(error) => Err(Unwritten::Unsent(error.code.as_str().into())),
         }
@@ -897,7 +915,10 @@ enum Unwritten {
     /// Refused before any send.
     Unsent(String),
     Rejected(String),
+    /// The Hub answered that it does not know.
     Unknown(String),
+    /// No answer came: the Hub may still write it, also after a later write.
+    Unanswered(String),
 }
 
 fn error_code_of(reason: Option<&str>) -> i32 {

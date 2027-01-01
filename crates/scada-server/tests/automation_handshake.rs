@@ -180,6 +180,14 @@ fn unknown() -> HubAnswer {
     }
 }
 
+/// The Hub's own answer that it does not know, which names its audit row.
+fn told_unknown() -> HubAnswer {
+    HubAnswer::Uncertain {
+        reason: "write_uncertain".into(),
+        audit_id: Some(1),
+    }
+}
+
 async fn settle() {
     tokio::time::sleep(Duration::from_millis(100)).await;
 }
@@ -587,7 +595,11 @@ async fn a_clean_up_that_did_not_reach_the_plc_is_tried_again() {
         reason: reason.into(),
         audit_id: None,
     };
-    for answer in [unknown(), not_sent("write_failed"), not_sent("transport")] {
+    for answer in [
+        told_unknown(),
+        not_sent("write_failed"),
+        not_sent("transport"),
+    ] {
         let (profile, plant) = (TempProfile::new(), Plant::new());
         let core = running(&profile, &plant).await;
         plant.set("REQ", 1.0).await;
@@ -621,10 +633,10 @@ async fn a_clean_up_that_did_not_reach_the_plc_is_tried_again() {
     }
 }
 
-/// The same for `done` and `ng`, whether the write whose answer was lost
+/// The same for `done` and `ng`, whether the write the Hub does not know of
 /// reached the PLC or not; a refusal after it is left to the user.
 #[tokio::test(start_paused = true)]
-async fn a_lost_answer_of_a_clean_up_says_nothing_of_the_bit() {
+async fn an_unknown_clean_up_says_nothing_of_the_bit() {
     for (bit, off) in [("DONE", "DONE=0"), ("NG", "NG=0")] {
         for reached in [true, false] {
             let name = format!("{bit}, reached: {reached}");
@@ -636,7 +648,7 @@ async fn a_lost_answer_of_a_clean_up_says_nothing_of_the_bit() {
             plant.set("REQ", 1.0).await;
             assert_eq!(plant.value(bit), 1.0, "{name}");
             plant.writes();
-            plant.answer(bit, false, unknown());
+            plant.answer(bit, false, told_unknown());
             if !reached {
                 plant.stuck.lock().unwrap().push(bit);
             }
@@ -663,6 +675,24 @@ async fn a_lost_answer_of_a_clean_up_says_nothing_of_the_bit() {
             assert_eq!(runs(&core).len(), 1, "{name}");
         }
     }
+}
+
+/// No answer came at all: that 0 may still reach the PLC and clear the next
+/// answer, and the PLC would have the action run twice. It is left to the user.
+#[tokio::test(start_paused = true)]
+async fn a_clean_up_without_an_answer_is_left_to_the_user() {
+    let (profile, plant) = (TempProfile::new(), Plant::new());
+    let core = running(&profile, &plant).await;
+    plant.set("REQ", 1.0).await;
+    plant.writes();
+    plant.answer("DONE", false, unknown());
+    plant.set("REQ", 0.0).await;
+    plant.set("REQ", 1.0).await;
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(plant.writes(), ["DONE=0"]);
+    let row = open(&core).unwrap();
+    assert_eq!(row.state, ExecutionState::ClearFailed);
+    assert_eq!(runs(&core).len(), 1);
 }
 
 /// 0 was accepted, but the PLC cannot be read after it.
