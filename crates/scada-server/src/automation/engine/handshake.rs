@@ -34,6 +34,7 @@ use crate::api::{HubLink, HubLinkState};
 use crate::automation::batch::{is_of_the_values, HUB_SETTINGS_CHANGED};
 use crate::automation::batch_db::{BATCH_NO_KEY, BATCH_OTHER_VALUES, BATCH_QUEUE_FULL};
 use crate::automation::definition::{Action, Definition};
+use crate::automation::done_id::BATCH_TAG_MOVED;
 use crate::automation::ledger::{
     now_ms, CloseNote, ExecutionState, OpenExecution, ResultWrite, RunOutcome, RUN_INTERRUPTED,
 };
@@ -41,7 +42,9 @@ use crate::automation::signal::Signal;
 use crate::core::Shared;
 use crate::error::{ErrorCode, ServerError};
 use crate::hub_read::HubReadRequest;
-use crate::relay::{AutomationWrite, GivenUp, RelayOutcome, WriteValue, GIVEN_UP_LIMIT};
+use crate::relay::{
+    same_hub_id, AutomationWrite, GivenUp, RelayOutcome, WriteValue, GIVEN_UP_LIMIT,
+};
 use crate::values::{self, TapView};
 
 /// The reason of a clean-up whose bit was still on when read back.
@@ -779,6 +782,10 @@ impl StepTask {
         if !self.store(ResultWrite::Sending, None) {
             return StepEnd::NotStored;
         }
+        if let Some(reason) = self.not_to_be_told().await {
+            self.store(ResultWrite::Rejected, Some(&reason));
+            return StepEnd::Stored;
+        }
         let run = &self.row.run_id;
         // The relay takes a correlation id once, also of a write put off.
         let again = match self.row.put_off {
@@ -817,6 +824,30 @@ impl StepTask {
         // Left `sending` when it is not stored: the PLC may have it.
         self.store(answer.0, answer.1.as_deref());
         StepEnd::Stored
+    }
+
+    /// Why `done` is not told although the batch was kept: its number is not
+    /// known, or the Hub has the tags the PLC compares elsewhere by now. The
+    /// PLC asks again.
+    async fn not_to_be_told(&self) -> Option<String> {
+        if self.row.state != ExecutionState::Done || self.row.tags.done_id.is_none() {
+            return None;
+        }
+        if self.row.done_id.is_none() {
+            return Some(ErrorCode::Internal.as_str().into());
+        }
+        let hub = match self.shared.hub_catalog().await {
+            Ok(hub) => hub,
+            Err(error) => return Some(error.code.as_str().into()),
+        };
+        if !same_hub_id(&hub.hub_id, &self.row.hub_id) || hub.hub_generation != self.link.generation
+        {
+            return Some(ErrorCode::HubChanged.as_str().into());
+        }
+        let stays = self
+            .origin
+            .done_id_stays(&self.row.automation_id, &hub.catalog.tags);
+        (!stays).then(|| BATCH_TAG_MOVED.into())
     }
 
     fn put_off(&self, code_accepted: bool) -> StepEnd {

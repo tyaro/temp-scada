@@ -9,6 +9,7 @@ pub(crate) mod batch;
 pub(crate) mod batch_db;
 pub(crate) mod dataset;
 mod definition;
+pub(crate) mod done_id;
 pub(crate) mod engine;
 pub(crate) mod ledger;
 pub(crate) mod queue;

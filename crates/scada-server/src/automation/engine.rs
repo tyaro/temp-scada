@@ -47,6 +47,7 @@ use super::batch_db::{
     BATCH_TAG_TYPE_CHANGED, BATCH_VALUE_NOT_FIT,
 };
 use super::definition::{Action, Automation, BatchColumn, Constant, Definition, Source, Trigger};
+use super::done_id::BATCH_TAG_MOVED;
 use super::ledger::batches::{Kept, OPEN_BATCHES};
 use super::ledger::{
     now_ms, NewRun, OpenExecution, RunOutcome, StoppedAutomation, RUN_INTERRUPTED,
@@ -915,6 +916,9 @@ impl Run {
         }
         if !target.has_types(batch_id, columns, &read.types) {
             return Err(BATCH_TAG_TYPE_CHANGED.into());
+        }
+        if !self.definition.done_id_stays(&self.automation, &read.tags) {
+            return Err(BATCH_TAG_MOVED.into());
         }
         let (batch_id, values) = plan.take(&read.values)?;
         let done_id = match batch_id {

@@ -12,16 +12,16 @@
 //! with `as_admin` (server-settings-permission design §3); there is no
 //! HTTP route. The host names the user who applied, kept in the ledger.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use banto_tagclient::CatalogTag;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::batch_db::{self, BatchRecorder, BatchTargets};
 use super::definition::Definition;
+use super::done_id;
 use super::engine::on_hub;
 use super::ledger::{NewDefinition, OpenExecution};
 use crate::api::{HubLink, HubLinkState};
@@ -235,13 +235,13 @@ pub(crate) async fn prepare(
             hub_id: catalog.hub_id.clone(),
         }
     })?;
-    done_ids_are_apart(&automations, &catalog.catalog.tags).map_err(invalid)?;
     let batch_targets = match &recorder {
         Some(recorder) => {
             let read = Definition::read(&automations).map_err(|error| invalid(error.message))?;
-            batch_db::targets(&**recorder, &catalog.hub_id, &read, &types)
-                .await
-                .map_err(invalid)?
+            let targets = batch_db::targets(&**recorder, &catalog.hub_id, &read, &types);
+            let mut targets = targets.await.map_err(invalid)?;
+            done_id::fix(&mut targets, &read, &catalog.catalog.tags).map_err(invalid)?;
+            targets
         }
         None => BatchTargets::new(),
     };
@@ -265,53 +265,6 @@ pub(crate) async fn prepare(
         batch_targets,
         warnings,
     })
-}
-
-/// What the PLC compares its number with must be written by the server alone:
-/// a `doneId` the Hub does not write, or at the address of another tag of the
-/// definition, is refused. Addresses that only overlap are not seen here.
-fn done_ids_are_apart(automations: &Value, catalog: &[CatalogTag]) -> Result<(), String> {
-    let of = |name: &str| catalog.iter().find(|tag| tag.external_name == name);
-    let automations = automations.as_array().map(Vec::as_slice).unwrap_or(&[]);
-    for automation in automations {
-        let Some(name) = automation["handshake"]["doneId"].as_str() else {
-            continue;
-        };
-        let Some(done_id) = of(name) else { continue };
-        if !done_id.writable {
-            return Err(format!(
-                "済んだ番号（doneId）のタグ {name} は、Hub で書込みを許可していません"
-            ));
-        }
-        let mut used = BTreeSet::new();
-        automations.iter().for_each(|a| texts(a, &mut used));
-        let same = used
-            .into_iter()
-            .filter(|other| *other != name)
-            .find(|other| {
-                of(other).is_some_and(|other| {
-                    !other.address.is_empty()
-                        && other.connection == done_id.connection
-                        && other.address == done_id.address
-                })
-            });
-        if let Some(other) = same {
-            return Err(format!(
-                "済んだ番号（doneId）のタグ {name} は、{other} と同じ番地です"
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Every text of a definition: its tags are among them.
-fn texts<'a>(value: &'a Value, out: &mut BTreeSet<&'a str>) {
-    match value {
-        Value::String(text) => drop(out.insert(text)),
-        Value::Array(items) => items.iter().for_each(|item| texts(item, out)),
-        Value::Object(items) => items.values().for_each(|item| texts(item, out)),
-        _ => {}
-    }
 }
 
 /// The reservations and the ledger, without a wait. Refused when another
